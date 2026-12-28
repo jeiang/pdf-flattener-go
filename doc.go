@@ -20,6 +20,8 @@ var (
 	ErrEncryption = errors.New("flatten: unsupported encryption")
 	// ErrTooLarge reports a result beyond the 10 GB a classic cross-reference table can address.
 	ErrTooLarge = errors.New("flatten: output too large")
+	// ErrChanged reports that the input became shorter while it was read.
+	ErrChanged = errors.New("flatten: input changed while it was read")
 )
 
 // maxObject bounds object numbers, so that a tiny file cannot ask for a huge table.

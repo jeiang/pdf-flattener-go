@@ -115,7 +115,11 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 		}
 		// An object was not where the table says: start over with a table made
 		// from the objects themselves.
-		if err := d.rebuild(o.Password); err != nil {
+		e.parallel(1, func(int) { err = d.rebuild(o.Password) })
+		if err == nil {
+			err = e.err()
+		}
+		if err != nil {
 			return Report{}, err
 		}
 	}

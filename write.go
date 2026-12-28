@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"sync"
@@ -59,12 +60,17 @@ type engine struct {
 }
 
 // parallel runs f on n goroutines. A panic, which only an unforeseen input can
-// cause, becomes the engine's error instead of ending the process.
+// cause, becomes the engine's error instead of ending the process. So does a fault, which
+// is what reading a mapped file leads to once someone cuts it short.
 func (e *engine) parallel(n int, f func(i int)) {
 	guarded := func(i int) {
+		defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
 		defer func() {
 			if r := recover(); r != nil {
 				err := fmt.Errorf("flatten: internal error: %v", r)
+				if _, ok := r.(interface{ Addr() uintptr }); ok {
+					err = ErrChanged
+				}
 				e.failure.CompareAndSwap(nil, &err)
 			}
 		}()
@@ -289,14 +295,18 @@ func (c *chunk) buffers(list [][]byte) [][]byte {
 	return append(list, c.buf[pos:])
 }
 
-// split cuts e.seq into chunks of comparable work and returns their bounds.
-func (e *engine) split() []int {
-	bounds := []int{0}
+// split cuts e.seq into chunks of comparable work and returns their bounds, and how many
+// bytes the objects are likely to take.
+func (e *engine) split() (bounds []int, total int) {
+	bounds = []int{0}
 	size, count := 0, 0
 	for i, s := range e.seq {
 		r := e.rec(s)
-		size += int(r.end-r.pos) + len(r.data)
+		n := int(r.end-r.pos) + len(r.data)
+		total += n + 64
+		size += n
 		if r.job != nil {
+			total += len(r.job.raw)
 			size += 8*len(r.job.raw) + 4096
 		}
 		count++
@@ -308,7 +318,7 @@ func (e *engine) split() []int {
 	if count > 0 {
 		bounds = append(bounds, len(e.seq))
 	}
-	return bounds
+	return bounds, total
 }
 
 // sink receives the output in order.
@@ -333,12 +343,9 @@ type writer struct {
 
 // writeTo renders all objects and writes the complete file to out.
 func (e *engine) writeTo(out sink) error {
-	o := &writer{e: e, out: out, bounds: e.split()}
+	bounds, _ := e.split()
+	o := &writer{e: e, out: out, bounds: bounds, pos: int64(len(header))}
 	o.moved.L = &o.mu
-	if err := out.write([][]byte{[]byte(header)}); err != nil {
-		return err
-	}
-	o.pos = int64(len(header))
 	chunks := len(o.bounds) - 1
 	workers := min(e.workers, chunks)
 	o.ready = make([]*chunk, windowPer*workers)
@@ -366,14 +373,7 @@ func (e *engine) writeTo(out sink) error {
 	if err := e.err(); err != nil {
 		return err
 	}
-	if o.failed != nil {
-		return o.failed
-	}
-	tail, err := e.trailer(nil, o.pos)
-	if err != nil {
-		return err
-	}
-	return out.write([][]byte{tail})
+	return o.failed
 }
 
 var errStopped = errors.New("flatten: worker stopped")
@@ -381,10 +381,11 @@ var errStopped = errors.New("flatten: worker stopped")
 // appendTo renders all objects and appends the complete file to dst.
 func (e *engine) appendTo(dst []byte) ([]byte, error) {
 	base := len(dst)
-	bounds := e.split()
+	bounds, total := e.split()
 	workers := min(e.workers, len(bounds)-1)
 	if workers <= 1 {
 		s := scratches.Get().(*scratch)
+		dst = slices.Grow(dst, len(header)+total+trailerSize(len(e.offs), len(e.pages)))
 		c := chunk{buf: append(dst, header...), base: base}
 		e.parallel(1, func(int) { e.render(&c, 0, len(e.seq), true, s) })
 		if err := e.err(); err != nil {
@@ -419,7 +420,7 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 		}
 		at[i+1] = at[i] + chunks[i].size()
 	}
-	total := at[len(chunks)]
+	total = at[len(chunks)]
 	dst = slices.Grow(dst, total+trailerSize(len(e.offs), len(e.pages)))
 	out := dst[base : base+total]
 	copy(out, header)
@@ -498,13 +499,26 @@ func (o *writer) commit(i int, c *chunk) {
 	o.mu.Unlock()
 }
 
-func (o *writer) flush(i int, c *chunk) error {
+// flush writes chunk i, and what comes before the first and behind the last.
+func (o *writer) flush(i int, c *chunk) (err error) {
 	for _, s := range o.e.seq[o.bounds[i]:o.bounds[i+1]] {
 		o.e.offs[s.num] += o.pos
 	}
 	o.pos += int64(c.size())
-	o.list = c.buffers(o.list[:0])
-	err := o.out.write(o.list)
+	o.list = o.list[:0]
+	if i == 0 {
+		o.list = append(o.list, []byte(header))
+	}
+	o.list = c.buffers(o.list)
+	if i == len(o.bounds)-2 {
+		tail := getBuf(trailerSize(len(o.e.offs), len(o.e.pages)))
+		defer putBuf(tail)
+		if tail, err = o.e.trailer(tail, o.pos); err != nil {
+			return err
+		}
+		o.list = append(o.list, tail)
+	}
+	err = o.out.write(o.list)
 	c.recycle()
 	return err
 }
