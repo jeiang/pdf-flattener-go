@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/binary"
+	"unicode/utf8"
 )
 
 type cipherMethod uint8
@@ -96,7 +97,11 @@ func (d *doc) openCrypt(trailer val, password string) (*crypt, error) {
 	o, u := d.get(enc, "O").text(), d.get(enc, "U").text()
 	if v >= 5 {
 		oe, ue := d.get(enc, "OE").text(), d.get(enc, "UE").text()
-		c.key = keyAES256([]byte(password), o, u, oe, ue, r)
+		for _, p := range [...][]byte{[]byte(password), prepared(password)} {
+			if c.key = keyAES256(p, o, u, oe, ue, r); c.key != nil {
+				break
+			}
+		}
 	} else {
 		perm, _ := d.get(enc, "P").integer()
 		var id []byte
@@ -105,12 +110,50 @@ func (d *doc) openCrypt(trailer val, password string) (*crypt, error) {
 			break
 		}
 		k := legacyKey{o: o, u: u, perm: uint32(perm), id: id, r: r, n: min(length/8, 16), metadata: c.metadata}
-		c.key = k.open([]byte(password))
+		for _, p := range [...][]byte{docEncoded(password), []byte(password)} {
+			if c.key = k.open(p); c.key != nil {
+				break
+			}
+		}
 	}
 	if c.key == nil {
 		return nil, ErrPassword
 	}
 	return c, nil
+}
+
+// docEncoded returns s in PDFDocEncoding, which old revisions want passwords in,
+// as far as that is the same as Latin-1.
+func docEncoded(s string) (b []byte) {
+	for _, r := range s {
+		if r > 0xff {
+			return []byte(s)
+		}
+		b = append(b, byte(r))
+	}
+	return b
+}
+
+// prepared applies what SASLprep (RFC 4013) does to Latin-1 characters.
+func prepared(s string) (b []byte) {
+	for _, r := range s {
+		switch r {
+		case 0xad:
+		case 0xa0:
+			b = append(b, ' ')
+		case 0xaa:
+			b = append(b, 'a')
+		case 0xba:
+			b = append(b, 'o')
+		case 0xb9:
+			b = append(b, '1')
+		case 0xb2, 0xb3:
+			b = append(b, byte('2'+r-0xb2))
+		default:
+			b = utf8.AppendRune(b, r)
+		}
+	}
+	return b
 }
 
 // legacyKey derives keys for security handler revisions 2 to 4.
