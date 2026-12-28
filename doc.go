@@ -1,0 +1,683 @@
+package flatten
+
+import (
+	"bytes"
+	"errors"
+	"sync"
+	"sync/atomic"
+
+	"github.com/jeiang/pdf-flattener-go/internal/flate"
+)
+
+var (
+	// ErrNotPDF reports input in which no PDF objects can be found.
+	ErrNotPDF = errors.New("flatten: not a PDF file")
+	// ErrNoPages reports a document without a single usable page.
+	ErrNoPages = errors.New("flatten: document has no pages")
+	// ErrPassword reports an encrypted document that Options.Password does not open.
+	ErrPassword = errors.New("flatten: password required")
+	// ErrEncryption reports an encryption scheme this package does not know.
+	ErrEncryption = errors.New("flatten: unsupported encryption")
+	// ErrTooLarge reports a result beyond the 10 GB a classic cross-reference table can address.
+	ErrTooLarge = errors.New("flatten: output too large")
+)
+
+// maxObject bounds object numbers, so that a tiny file cannot ask for a huge table.
+const maxObject = 1<<23 - 1
+
+// An xref entry holds its kind in the low two bits. Offsets keep the generation in
+// bits 2-17 and the offset above; members of object streams keep the index in bits
+// 2-33 and the stream's object number above.
+type entry uint64
+
+const (
+	entryNone = iota
+	entryFree
+	entryOffset
+	entryMember
+)
+
+func offsetEntry(off, gen int) entry { return entry(off)<<18 | entry(uint16(gen))<<2 | entryOffset }
+func memberEntry(stm, idx int) entry { return entry(stm)<<34 | entry(uint32(idx))<<2 | entryMember }
+
+func (e entry) kind() int { return int(e & 3) }
+
+// doc is a parsed input file. After load it is safe for concurrent reads.
+type doc struct {
+	data    []byte
+	base    int // offset of the header, which some files' offsets are relative to
+	xref    []entry
+	trailer val
+	root    val
+	crypt   *crypt
+	limit   int // most bytes one stream may decode to
+
+	broken  atomic.Bool // an object was not where the table says
+	rebuilt bool
+
+	mu   sync.Mutex
+	stms map[int]*objStm // nil hides members of object streams, see flat
+	bufs [][]byte        // decoded data to recycle in release
+	scan endScan
+	flat *doc // the same file seen without object streams, to load those with
+}
+
+type objStm struct {
+	once sync.Once
+	data []byte
+	nums []uint32
+	offs []uint32
+}
+
+func (d *doc) release() {
+	for _, b := range d.bufs {
+		putBuf(b)
+	}
+	d.bufs = nil
+}
+
+func (d *doc) keep(b []byte) []byte {
+	d.mu.Lock()
+	d.bufs = append(d.bufs, b)
+	d.mu.Unlock()
+	return b
+}
+
+var decoders = sync.Pool{New: func() any { return new(flate.Decoder) }}
+
+// index makes the parsed cross-reference data available for object lookups.
+func (d *doc) index(password string) error {
+	d.stms = make(map[int]*objStm)
+	d.flat = &doc{data: d.data, base: d.base, xref: d.xref, limit: d.limit}
+	c, err := d.flat.openCrypt(d.trailer, password)
+	d.crypt, d.flat.crypt = c, c
+	return err
+}
+
+// load reads the cross-reference data and finds the catalog.
+func (d *doc) load(password string) error {
+	if i := bytes.Index(d.data[:min(len(d.data), 4096)], []byte("%PDF-")); i > 0 {
+		d.base = i
+	}
+	if d.readXrefs() {
+		err := d.index(password)
+		if err == nil {
+			d.root = d.get(d.trailer, "Root")
+			if d.get(d.root, "Pages").isDict() && !d.broken.Load() {
+				return nil
+			}
+		} else if !d.flat.broken.Load() {
+			return err
+		}
+	}
+	return d.rebuild(password)
+}
+
+func (d *doc) set(num int, e entry) {
+	if num < 0 || num > maxObject {
+		return
+	}
+	if num >= len(d.xref) {
+		d.growXref(num + 1)
+	}
+	if d.xref[num] == 0 {
+		d.xref[num] = e
+	}
+}
+
+func (d *doc) growXref(n int) {
+	if n <= cap(d.xref) {
+		d.xref = d.xref[:n]
+		return
+	}
+	bigger := make([]entry, n, max(n, 2*cap(d.xref)))
+	copy(bigger, d.xref)
+	d.xref = bigger
+}
+
+// readXrefs follows the chain of cross-reference sections from startxref.
+func (d *doc) readXrefs() bool {
+	tail := d.data[max(0, len(d.data)-2048):]
+	i := bytes.LastIndex(tail, []byte("startxref"))
+	if i < 0 {
+		return false
+	}
+	i += len(d.data) - len(tail) + len("startxref")
+	pos, end := scanUint(d.data, skipSpace(d.data, i))
+	if end == i {
+		return false
+	}
+	if !d.xrefAt(pos) {
+		if d.base == 0 || !d.xrefAt(pos+d.base) {
+			return false
+		}
+	} else {
+		d.base = 0
+	}
+	seen := make([]int, 0, 8)
+	for section := 0; ; section++ {
+		pos += d.base
+		for _, s := range seen {
+			if s == pos {
+				return !d.trailer.isNull()
+			}
+		}
+		if len(seen) > 4096 {
+			return false
+		}
+		seen = append(seen, pos)
+		trailer, ok := d.readSection(pos)
+		if !ok {
+			return false
+		}
+		if d.trailer.isNull() && !trailer.raw("Root").isNull() {
+			d.trailer = trailer
+		}
+		if hybrid, ok := trailer.raw("XRefStm").integer(); ok {
+			d.readSection(hybrid + d.base)
+		}
+		pos, ok = trailer.raw("Prev").integer()
+		if !ok || pos <= 0 {
+			return !d.trailer.isNull()
+		}
+	}
+}
+
+func (d *doc) xrefAt(pos int) bool {
+	if pos < 0 || pos >= len(d.data) {
+		return false
+	}
+	i := skipSpace(d.data, pos)
+	if hasAt(d.data, i, "xref") {
+		return true
+	}
+	_, _, _, ok := scanHeader(d.data, i)
+	return ok
+}
+
+// readSection reads the table or cross-reference stream at pos and returns its trailer.
+func (d *doc) readSection(pos int) (val, bool) {
+	if !d.xrefAt(pos) {
+		return val{}, false
+	}
+	i := skipSpace(d.data, pos)
+	if hasAt(d.data, i, "xref") {
+		return d.readTable(i + 4)
+	}
+	_, _, i, _ = scanHeader(d.data, i)
+	v := val{b: d.data, i: skipSpace(d.data, i)}
+	return v, v.isDict() && d.readXrefStream(v)
+}
+
+func (d *doc) readTable(i int) (val, bool) {
+	b := d.data
+	for {
+		i = skipSpace(b, i)
+		if hasAt(b, i, "trailer") {
+			v := val{b: b, i: skipSpace(b, i+len("trailer"))}
+			return v, v.isDict()
+		}
+		first, end := scanUint(b, i)
+		if end == i {
+			return val{}, false
+		}
+		i = skipSpace(b, end)
+		count, end := scanUint(b, i)
+		if end == i {
+			return val{}, false
+		}
+		i = skipSpace(b, end)
+		if n := min(count, (len(b)-i)/19); n > 0 && first <= maxObject {
+			d.growXref(max(len(d.xref), min(first+n, maxObject+1)))
+		}
+		for k := 0; k < count; k++ {
+			off, gen, kind, next := tableEntry(b, i)
+			if next < 0 {
+				return val{}, false
+			}
+			i = next
+			switch {
+			case kind == 'f':
+				d.set(first+k, entryFree)
+			case off == 0:
+				d.set(first+k, entryFree)
+			default:
+				d.set(first+k, offsetEntry(off+d.base, gen))
+			}
+		}
+	}
+}
+
+// tableEntry reads "oooooooooo ggggg n" at i and returns the start of the next one.
+func tableEntry(b []byte, i int) (off, gen int, kind byte, next int) {
+	if len(b)-i >= 20 && b[i+10] == ' ' && b[i+16] == ' ' && b[i+17]|8 == 'n' && class[b[i+19]] == chSpace {
+		high, ok := eightDigits(b, i)
+		gen, end := scanUint(b[:i+16], i+11)
+		if ok && isDigit(b[i+8]) && isDigit(b[i+9]) && end == i+16 {
+			return high*100 + int(b[i+8]-'0')*10 + int(b[i+9]-'0'), gen, b[i+17], i + 20
+		}
+	}
+	off, end := scanUint(b, i)
+	if end == i {
+		return 0, 0, 0, -1
+	}
+	i = skipSpace(b, end)
+	gen, end = scanUint(b, i)
+	if end == i {
+		return 0, 0, 0, -1
+	}
+	i = skipSpace(b, end)
+	if i >= len(b) || b[i]|8 != 'n' {
+		return 0, 0, 0, -1
+	}
+	return off, gen, b[i], skipSpace(b, i+1)
+}
+
+func eightDigits(b []byte, i int) (int, bool) {
+	x := le64(b, i)
+	if (x&0xf0f0f0f0f0f0f0f0)|((x+0x0606060606060606)&0xf0f0f0f0f0f0f0f0)>>4 != 0x3333333333333333 {
+		return 0, false
+	}
+	x &= 0x0f0f0f0f0f0f0f0f
+	x = x*10 + x>>8
+	x = ((x&0x000000ff000000ff)*0x000f424000000064 + (x>>16&0x000000ff000000ff)*0x0000271000000001) >> 32
+	return int(uint32(x)), true
+}
+
+// readXrefStream adds the entries of the cross-reference stream whose dictionary is v.
+func (d *doc) readXrefStream(v val) bool {
+	data, err := d.streamBytes(v)
+	if err != nil && len(data) == 0 {
+		return false
+	}
+	defer putBuf(data)
+	var w [3]int
+	n := 0
+	for e := range d.get(v, "W").elems() {
+		x, ok := e.integer()
+		if !ok || x < 0 || x > 8 || n == 3 {
+			break
+		}
+		w[n] = x
+		n++
+	}
+	size := w[0] + w[1] + w[2]
+	if n < 3 || size == 0 {
+		return false
+	}
+	total, _ := v.raw("Size").integer()
+	add := func(first, count int) {
+		count = min(count, len(data)/size)
+		if first < 0 || first > maxObject || count <= 0 {
+			return
+		}
+		d.growXref(max(len(d.xref), min(first+count, maxObject+1)))
+		for k := range count {
+			f := data[k*size:]
+			kind := 1
+			if w[0] > 0 {
+				kind = bigEndian(f, 0, w[0])
+			}
+			a, b := bigEndian(f, w[0], w[1]), bigEndian(f, w[0]+w[1], w[2])
+			switch kind {
+			case 0:
+				d.set(first+k, entryFree)
+			case 1:
+				d.set(first+k, offsetEntry(a+d.base, b))
+			case 2:
+				if a <= maxObject {
+					d.set(first+k, memberEntry(a, b))
+				}
+			}
+		}
+		data = data[count*size:]
+	}
+	index := d.get(v, "Index")
+	if !index.isArray() {
+		add(0, total)
+		return true
+	}
+	first, have := 0, false
+	for e := range index.elems() {
+		x, ok := e.integer()
+		if !ok {
+			return false
+		}
+		if have {
+			add(first, x)
+		}
+		first, have = x, !have
+	}
+	return true
+}
+
+func bigEndian(b []byte, i, n int) int {
+	v := 0
+	for _, c := range b[i : i+n] {
+		v = v<<8 | int(c)
+	}
+	return v
+}
+
+// object returns the value of an object, null when it does not exist.
+func (d *doc) object(num int) val {
+	if num < 0 || num >= len(d.xref) {
+		return val{}
+	}
+	e := d.xref[num]
+	switch e.kind() {
+	case entryOffset:
+		off := int(e >> 18)
+		if off < len(d.data) {
+			if n, gen, i, ok := scanHeader(d.data, off); ok && n == num {
+				return val{b: d.data, i: skipSpace(d.data, i), num: uint32(num), gen: uint16(gen)}
+			}
+		}
+		d.broken.Store(true)
+	case entryMember:
+		if d.stms == nil {
+			break
+		}
+		s := d.stream(int(e >> 34))
+		if s == nil {
+			break
+		}
+		idx := int(uint32(e >> 2))
+		if idx >= len(s.nums) || s.nums[idx] != uint32(num) {
+			idx = -1
+			for k, n := range s.nums {
+				if n == uint32(num) {
+					idx = k
+				}
+			}
+		}
+		if idx >= 0 {
+			return val{b: s.data, i: skipSpace(s.data, int(s.offs[idx]))}
+		}
+	}
+	return val{}
+}
+
+// stream returns the decoded object stream num, nil when it is unusable.
+func (d *doc) stream(num int) *objStm {
+	d.mu.Lock()
+	s := d.stms[num]
+	if s == nil {
+		s = new(objStm)
+		d.stms[num] = s
+	}
+	d.mu.Unlock()
+	s.once.Do(func() { d.loadStream(num, s) })
+	if s.data == nil {
+		return nil
+	}
+	return s
+}
+
+func (d *doc) loadStream(num int, s *objStm) {
+	if num >= len(d.xref) || d.xref[num].kind() != entryOffset {
+		return
+	}
+	v := d.flat.object(num)
+	if !v.isDict() {
+		d.broken.Store(true)
+		return
+	}
+	n, ok1 := d.flat.get(v, "N").integer()
+	first, ok2 := d.flat.get(v, "First").integer()
+	data, err := d.flat.streamBytes(v)
+	if err != nil && len(data) == 0 || !ok1 || !ok2 || first < 0 || first > len(data) {
+		d.broken.Store(true)
+		return
+	}
+	d.keep(data)
+	n = min(max(n, 0), first/2+1)
+	s.nums = make([]uint32, 0, n)
+	s.offs = make([]uint32, 0, n)
+	i := 0
+	for range n {
+		num, end := scanUint(data[:first], skipSpace(data[:first], i))
+		off, end := scanUint(data[:first], skipSpace(data[:first], end))
+		if end == i {
+			break
+		}
+		i = end
+		if off += first; off > len(data) {
+			off = len(data)
+		}
+		s.nums = append(s.nums, uint32(min(num, maxObject+1)))
+		s.offs = append(s.offs, uint32(off))
+	}
+	s.data = data
+}
+
+// endScan remembers the last search for "endstream", so that a file full of
+// unterminated streams is not searched over and over.
+type endScan struct {
+	mu       sync.Mutex
+	from, at int
+	valid    bool
+}
+
+func (d *doc) findEnd(i int) int {
+	d.scan.mu.Lock()
+	if d.scan.valid && i >= d.scan.from && i <= d.scan.at {
+		at := d.scan.at
+		d.scan.mu.Unlock()
+		return at
+	}
+	d.scan.mu.Unlock()
+	at := len(d.data)
+	if n := bytes.Index(d.data[i:], []byte("endstream")); n >= 0 {
+		at = i + n
+	}
+	d.scan.mu.Lock()
+	d.scan.from, d.scan.at, d.scan.valid = i, at, true
+	d.scan.mu.Unlock()
+	return at
+}
+
+// rawStream returns the undecoded data of the stream whose dictionary is v and
+// ends at end, without the dictionary's Length being trusted.
+func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
+	i := skipSpace(b, end)
+	if len(b)-i < 6 || string(b[i:i+6]) != "stream" {
+		return nil, false
+	}
+	i += 6
+	for i < len(b) && b[i] == ' ' {
+		i++
+	}
+	if i < len(b) && b[i] == '\r' {
+		i++
+	}
+	if i < len(b) && b[i] == '\n' {
+		i++
+	}
+	if n, ok := d.deref(length).integer(); ok && n >= 0 && n <= len(b)-i {
+		if j := skipEOL(b, i+n); len(b)-j >= 9 && string(b[j:j+9]) == "endstream" {
+			return b[i : i+n], true
+		}
+	}
+	e := d.findEnd(i)
+	if n := bytes.Index(b[i:e], []byte("endobj")); n >= 0 && e == len(b) {
+		e = i + n
+	}
+	if e > i && b[e-1] == '\n' {
+		e--
+	}
+	if e > i && b[e-1] == '\r' {
+		e--
+	}
+	return b[i:e], true
+}
+
+func skipEOL(b []byte, i int) int {
+	for i < len(b) && class[b[i]] == chSpace {
+		i++
+	}
+	return i
+}
+
+// streamBytes returns the decrypted and fully decoded data of the stream object
+// whose dictionary is v, in a buffer the caller owns.
+func (d *doc) streamBytes(v val) ([]byte, error) {
+	raw, ok := d.rawStream(v.b, skipValue(v.b, v.i), v.raw("Length"))
+	if !ok {
+		return nil, errNotStream
+	}
+	chain := d.filters(v)
+	raw, owned := d.decrypt(raw, v, &chain)
+	out, err := d.decodeAll(raw, &chain)
+	if owned {
+		putBuf(raw)
+	}
+	return out, err
+}
+
+var errNotStream = errors.New("not a stream")
+
+// rebuild makes a new table by scanning the whole file for objects.
+func (d *doc) rebuild(password string) error {
+	d.rebuilt = true
+	d.base = 0
+	d.trailer, d.root = val{}, val{}
+	clear(d.xref)
+	d.xref = d.xref[:0]
+	d.stms, d.crypt = nil, nil
+	b := d.data
+
+	var members []int // object streams, in file order
+	var catalog int
+	for i := 0; i < len(b); {
+		n := bytes.Index(b[i:], []byte("obj"))
+		t := i
+		if n < 0 {
+			d.scanTrailers(b[t:], t)
+			break
+		}
+		at := i + n
+		i = at + 3
+		num, gen, start, ok := headerBefore(b, at)
+		if !ok {
+			continue
+		}
+		d.scanTrailers(b[t:start], t)
+		if num > maxObject {
+			continue
+		}
+		if num >= len(d.xref) {
+			d.growXref(num + 1)
+		}
+		d.xref[num] = offsetEntry(start, gen)
+		v := val{b: b, i: skipSpace(b, i)}
+		if !v.isDict() {
+			continue
+		}
+		end := skipValue(b, v.i)
+		kind := v.raw("Type").name()
+		switch string(kind) {
+		case "Catalog":
+			catalog = num
+		case "ObjStm":
+			members = append(members, num)
+		case "XRef":
+			if !v.raw("Root").isNull() {
+				d.trailer = v
+			}
+		}
+		i = max(i, end)
+		length := v.raw("Length")
+		if length.ref() != 0 {
+			length = val{} // the target may not be known yet
+		}
+		if data, ok := d.rawStream(b, end, length); ok {
+			i = max(i, len(b)-cap(data[len(data):]))
+		}
+	}
+	d.broken.Store(false)
+	if len(d.xref) == 0 {
+		return ErrNotPDF
+	}
+	if err := d.index(password); err != nil {
+		return err
+	}
+	for _, num := range members {
+		at := d.xref[num]
+		s := d.stream(num)
+		if s == nil {
+			continue
+		}
+		for idx, n := range s.nums {
+			if int(n) > maxObject {
+				continue
+			}
+			if int(n) >= len(d.xref) {
+				d.growXref(int(n) + 1)
+			}
+			// A later definition in the file wins over an earlier one.
+			if e := d.xref[n]; e.kind() != entryOffset || e < at {
+				d.xref[n] = memberEntry(num, idx)
+			}
+		}
+	}
+	d.broken.Store(false)
+	d.root = d.get(d.trailer, "Root")
+	if d.get(d.root, "Pages").isDict() {
+		return nil
+	}
+	if catalog != 0 {
+		d.root = d.object(catalog)
+		if d.get(d.root, "Pages").isDict() {
+			return nil
+		}
+	}
+	for num := range d.xref {
+		v := d.object(num)
+		if v.isDict() && string(v.raw("Type").name()) == "Catalog" && d.get(v, "Pages").isDict() {
+			d.root = v
+		}
+	}
+	d.broken.Store(false)
+	return nil
+}
+
+// scanTrailers keeps the last trailer dictionary with a Root in the gap b between objects.
+func (d *doc) scanTrailers(b []byte, off int) {
+	for i := 0; ; {
+		n := bytes.Index(b[i:], []byte("trailer"))
+		if n < 0 {
+			return
+		}
+		i += n + len("trailer")
+		v := val{b: d.data, i: skipSpace(d.data, off+i)}
+		if v.isDict() && !v.raw("Root").isNull() {
+			d.trailer = v
+		}
+	}
+}
+
+// headerBefore reads backwards from "obj" at i over the generation and object numbers.
+func headerBefore(b []byte, i int) (num, gen, start int, ok bool) {
+	back := func(i int) (int, int) {
+		for i > 0 && class[b[i-1]] == chSpace {
+			i--
+		}
+		end := i
+		for i > 0 && isDigit(b[i-1]) && end-i < 12 {
+			i--
+		}
+		return i, end
+	}
+	g, gEnd := back(i)
+	if g == gEnd {
+		return 0, 0, 0, false
+	}
+	n, nEnd := back(g)
+	if n == nEnd || nEnd == g {
+		return 0, 0, 0, false
+	}
+	num, _ = scanUint(b, n)
+	gen, _ = scanUint(b, g)
+	return num, gen, n, true
+}

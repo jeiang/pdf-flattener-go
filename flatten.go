@@ -1,0 +1,155 @@
+// Package flatten rewrites a PDF as a static set of pages, the way a print-to-PDF
+// driver would: what a page draws is kept as it is, everything interactive or
+// descriptive is dropped, and image and stream encodings are reduced to the two
+// every reader has, Flate and DCT.
+package flatten
+
+import (
+	"io"
+	"runtime"
+	"sync"
+)
+
+// Options adjusts flattening. The zero value is ready to use.
+type Options struct {
+	// Password opens an encrypted document, as its user or owner password.
+	Password string
+
+	// Workers bounds the goroutines working on one document. 0 picks up to
+	// GOMAXPROCS by the size of the document; the output does not depend on it.
+	Workers int
+
+	// MaxStream bounds the bytes a single stream or image may decode to, against
+	// inputs that unpack to far more than they are worth. 0 means 1 GiB.
+	MaxStream int
+}
+
+// Report describes what flattening did.
+type Report struct {
+	Pages     int
+	Objects   int  // objects in the output
+	Rebuilt   bool // the cross-reference data was damaged and was reconstructed
+	Decrypted bool
+}
+
+// Bytes returns the flattened form of the PDF in src.
+func Bytes(src []byte, o Options) ([]byte, error) {
+	out, _, err := Append(nil, src, o)
+	return out, err
+}
+
+// Append appends the flattened form of the PDF in src to dst, which may be reused
+// between calls to avoid allocation.
+func Append(dst, src []byte, o Options) ([]byte, Report, error) {
+	out := dst
+	r, err := run(src, o, func(e *engine) (err error) {
+		out, err = e.appendTo(dst)
+		return err
+	})
+	if err != nil {
+		return dst, r, err
+	}
+	return out, r, nil
+}
+
+// Write writes the flattened form of the PDF in src to w, as it is produced.
+func Write(w io.Writer, src []byte, o Options) (Report, error) {
+	return run(src, o, func(e *engine) error { return e.writeTo(stream{w}) })
+}
+
+type stream struct{ w io.Writer }
+
+func (s stream) write(pieces [][]byte) error {
+	for _, p := range pieces {
+		if _, err := s.w.Write(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var scratches = sync.Pool{New: func() any { return new(scratch) }}
+
+var walkerPool = sync.Pool{New: func() any { return new(walker) }}
+
+// run flattens src and has finish put the result where it belongs.
+func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
+	src = src[:len(src):len(src)]
+	limit := o.MaxStream
+	if limit <= 0 {
+		limit = 1 << 30
+	}
+	d := &doc{data: src, limit: limit}
+	defer d.release()
+	e := &engine{d: d}
+	var err error
+	e.parallel(1, func(int) { err = d.load(o.Password) })
+	if err == nil {
+		err = e.err()
+	}
+	if err != nil {
+		return Report{}, err
+	}
+	e.workers = workersFor(len(src), o.Workers)
+	defer func() {
+		for _, w := range e.walkers {
+			w.d, w.mark = nil, nil
+			walkerPool.Put(w)
+		}
+	}()
+	for {
+		e.parallel(1, func(int) { e.collect() })
+		if err := e.err(); err != nil {
+			return Report{}, err
+		}
+		if !d.broken.Load() || d.rebuilt {
+			break
+		}
+		// An object was not where the table says: start over with a table made
+		// from the objects themselves.
+		if err := d.rebuild(o.Password); err != nil {
+			return Report{}, err
+		}
+	}
+	if len(e.pages) == 0 {
+		return Report{}, ErrNoPages
+	}
+	if err := e.assign(); err != nil {
+		return Report{}, err
+	}
+	r := Report{Pages: len(e.pages), Objects: len(e.offs) - 1, Rebuilt: d.rebuilt, Decrypted: d.crypt != nil}
+	return r, finish(e)
+}
+
+// collect finds the pages and copies them with all they need.
+func (e *engine) collect() {
+	d := e.d
+	e.pages, e.nodes = d.collectPages()
+	if len(e.pages) == 0 {
+		if !d.rebuilt {
+			d.broken.Store(true)
+			return
+		}
+		e.pages, e.nodes = d.loosePages(), nil
+	}
+	if d.broken.Load() && !d.rebuilt {
+		return
+	}
+	e.mark = make([]uint32, len(d.xref))
+	for len(e.walkers) < e.workers {
+		e.walkers = append(e.walkers, walkerPool.Get().(*walker))
+	}
+	for _, w := range e.walkers {
+		w.reset(d, e.mark, e.workers > 1)
+	}
+	e.copyPages()
+}
+
+// workersFor picks how many goroutines are worth starting for size bytes of input.
+func workersFor(size, limit int) int {
+	n := runtime.GOMAXPROCS(0)
+	if limit > 0 {
+		n = min(n, limit)
+	}
+	return max(1, min(n, size>>18))
+}

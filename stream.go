@@ -1,0 +1,151 @@
+package flatten
+
+import (
+	"strconv"
+	"sync"
+
+	"github.com/jeiang/pdf-flattener-go/internal/flate"
+)
+
+// stream finishes the record of a stream object whose dictionary was just copied.
+func (w *walker) stream(raw []byte, h *held, r *rec) {
+	d := w.d
+	c := d.filterChain(h.val(h.filter), h.val(h.parms))
+	encrypted := d.crypt != nil && w.num != 0
+	if !encrypted && c.passthrough() {
+		w.out = appendFilter(w.out, &c)
+		if c.n == 1 {
+			if p := c.f[0].parms; p.isDict() {
+				w.out = append(w.out, "/DecodeParms"...)
+				w.value(p.b, p.i, kAny, 1)
+			}
+		}
+		r.data = raw
+		return
+	}
+	r.job = &job{d: d, v: h.v, raw: raw, chain: c}
+}
+
+// passthrough reports whether the data needs no work: it is plain, or behind a
+// single filter that every reader supports.
+func (c *chain) passthrough() bool {
+	return c.n == 0 || c.n == 1 && (c.f[0].id == filterFlate || c.f[0].id == filterDCT)
+}
+
+func appendFilter(out []byte, c *chain) []byte {
+	if c.n == 0 {
+		return out
+	}
+	if c.f[0].id == filterDCT {
+		return append(out, "/Filter/DCTDecode"...)
+	}
+	return append(out, "/Filter/FlateDecode"...)
+}
+
+// job turns a stream into one behind a standard filter.
+type job struct {
+	once  sync.Once
+	d     *doc
+	v     val // the stream's dictionary in the input
+	raw   []byte
+	chain chain
+
+	out   []byte // resulting data
+	tail  []byte // dictionary entries that describe it
+	owned bool   // out is a pooled buffer
+}
+
+func (j *job) run(s *scratch) {
+	j.once.Do(func() { j.convert(s) })
+}
+
+func (j *job) convert(s *scratch) {
+	c := &j.chain
+	data, owned := j.d.decrypt(j.raw, j.v, c)
+	replace := func(b []byte) {
+		if owned {
+			putBuf(data)
+		}
+		data, owned = b, true
+	}
+	var kept filter // the last filter, whose prediction the data still carries
+	for !c.passthrough() {
+		f := c.f[0]
+		out, err := j.d.decodeOne(f, data)
+		if err == errFilter {
+			break
+		}
+		if f.id == filterFlate || f.id == filterLZW || f.id == filterBrotli {
+			if c.n > 1 {
+				out = j.d.predictor(f.parms).Undo(out)
+			} else {
+				kept = f
+			}
+		}
+		replace(out)
+		c.drop(1)
+	}
+	switch {
+	case c.n > 0 && c.passthrough():
+		j.tail = appendFilter(j.tail, c)
+		j.tail = j.d.appendParms(j.tail, c.f[0])
+	case c.n > 0:
+		j.tail = appendOriginal(j.tail, c)
+	case len(data) > 64:
+		replace(s.enc.Zlib(getBuf(len(data)/2+1024), data))
+		j.tail = append(j.tail, "/Filter/FlateDecode"...)
+		j.tail = j.d.appendParms(j.tail, kept)
+	default:
+		if p := j.d.predictor(kept.parms); p.Kind > 1 {
+			data = p.Undo(data)
+		}
+	}
+	j.out, j.owned = data, owned
+}
+
+// appendParms writes the parameters of f that matter to a Flate or DCT stream.
+func (d *doc) appendParms(out []byte, f filter) []byte {
+	if !f.parms.isDict() {
+		return out
+	}
+	start := len(out)
+	out = append(out, "/DecodeParms<<"...)
+	empty := len(out)
+	keys := []string{"Predictor", "Colors", "BitsPerComponent", "Columns"}
+	if f.id == filterDCT {
+		keys = []string{"ColorTransform"}
+	}
+	for _, key := range keys {
+		if n, ok := d.get(f.parms, key).integer(); ok {
+			out = append(append(out, '/'), key...)
+			out = append(out, ' ')
+			out = strconv.AppendInt(out, int64(n), 10)
+		}
+	}
+	if len(out) == empty {
+		return out[:start]
+	}
+	return append(out, ">>"...)
+}
+
+// appendOriginal writes the filters left in c under their own names, for data
+// this package cannot convert.
+func appendOriginal(out []byte, c *chain) []byte {
+	out = append(out, "/Filter["...)
+	for _, f := range c.list() {
+		out = append(append(out, '/'), filterNames[f.id]...)
+	}
+	return append(out, ']')
+}
+
+var filterNames = [...]string{
+	filterUnknown: "Unknown", filterFlate: "FlateDecode", filterDCT: "DCTDecode", filterLZW: "LZWDecode",
+	filterA85: "ASCII85Decode", filterHex: "ASCIIHexDecode", filterRun: "RunLengthDecode",
+	filterCCITT: "CCITTFaxDecode", filterJBIG2: "JBIG2Decode", filterJPX: "JPXDecode", filterBrotli: "BrotliDecode",
+	filterCrypt: "Crypt",
+}
+
+// scratch is the reusable codec state of one worker.
+type scratch struct {
+	enc flate.Encoder
+}
