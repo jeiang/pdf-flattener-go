@@ -1,0 +1,17 @@
+//go:build !amd64 || purego
+
+package jpx
+
+func lift53EvenWide(dst, a, b []int32) int              { return 0 }
+func lift53OddWide(dst, a, b []int32) int               { return 0 }
+func lift53Wide(a, b, c, d []int32) int                 { return 0 }
+func lift97StepWide(dst, a, b []float32, f float32) int { return 0 }
+func lift97Wide(r0, r1, r2, r3, r4, r5 []float32) int   { return 0 }
+func interleaveWide(dst, a, b []int32) int              { return 0 }
+func scaleIntsWide(p []int32, scale float32) int        { return 0 }
+func scaleFloatsWide(p []float32, scale float32) int    { return 0 }
+func mixFloatsWide(r, g, b []float32) int               { return 0 }
+func unmixIntsWide(y, u, v []int32) int                 { return 0 }
+func unmixFloatsWide(y, cb, cr []float32) int           { return 0 }
+func clipIntsWide(p []int32, half, top int32) int       { return 0 }
+func clipFloatsWide(p []float32, half, top float32) int { return 0 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	stdflate "compress/flate"
 	"compress/zlib"
+	"hash/adler32"
 	"io"
 	"math/rand/v2"
 	"testing"
@@ -136,4 +137,20 @@ func FuzzDeflate(f *testing.F) {
 			t.Fatalf("round trip failed: %v", err)
 		}
 	})
+}
+
+func TestChecksum(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	b := bytes.Repeat([]byte{255}, 100_000)
+	for i := range 2000 {
+		p := b[rng.IntN(100):][:rng.IntN(1<<rng.IntN(17))]
+		if i == 1000 {
+			for k := range b {
+				b[k] = byte(rng.Uint32())
+			}
+		}
+		if got, want := checksum(p), adler32.Checksum(p); got != want {
+			t.Fatalf("%d bytes: %#x, want %#x", len(p), got, want)
+		}
+	}
 }

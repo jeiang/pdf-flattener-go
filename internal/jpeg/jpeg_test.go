@@ -8,6 +8,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"testing"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cpu"
 )
 
 // encode writes an image whose samples come from at, already centered.
@@ -71,6 +73,34 @@ func TestDecodes(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// TestWide compares vector code with what it stands for.
+func TestWide(t *testing.T) {
+	if !cpu.AVX2 {
+		t.Skip("no vector code for this machine")
+	}
+	defer func() { cpu.AVX2 = true }()
+	r := rand.New(rand.NewPCG(3, 4))
+	for range 5000 {
+		stride := 8 + r.IntN(30)
+		src := make([]float32, 7*stride+8)
+		size := math.Exp2(r.Float64()*20 - 6)
+		for i := range src {
+			src[i] = float32(r.NormFloat64() * size)
+		}
+		var scale [64]float32
+		for i := range scale {
+			scale[i] = r.Float32()
+		}
+		var want, got [64]int16
+		cpu.AVX2 = false
+		mask := transform(&want, src, stride, &scale)
+		cpu.AVX2 = true
+		if m := transform(&got, src, stride, &scale); m != mask || got != want {
+			t.Fatalf("size %v: mask %x, want %x\n%v\n%v", size, m, mask, got, want)
 		}
 	}
 }

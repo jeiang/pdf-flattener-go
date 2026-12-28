@@ -218,14 +218,14 @@ var lifting97 = [4]float32{-0.443506852043971, -0.882911075530934, 0.05298011857
 
 func lift53Even(dst, a, b []int32) {
 	a, b = a[:len(dst)], b[:len(dst)]
-	for i := range dst {
+	for i := lift53EvenWide(dst, a, b); i < len(dst); i++ {
 		dst[i] -= (a[i] + b[i] + 2) >> 2
 	}
 }
 
 func lift53Odd(dst, a, b []int32) {
 	a, b = a[:len(dst)], b[:len(dst)]
-	for i := range dst {
+	for i := lift53OddWide(dst, a, b); i < len(dst); i++ {
 		dst[i] += (a[i] + b[i]) >> 1
 	}
 }
@@ -234,16 +234,16 @@ func lift53Odd(dst, a, b []int32) {
 // and d odd. Rows b and c become final.
 func lift53(a, b, c, d []int32) {
 	b, c, d = b[:len(a)], c[:len(a)], d[:len(a)]
-	for i, x := range a {
+	for i := lift53Wide(a, b, c, d); i < len(a); i++ {
 		e := c[i] - (b[i]+d[i]+2)>>2
 		c[i] = e
-		b[i] += (x + e) >> 1
+		b[i] += (a[i] + e) >> 1
 	}
 }
 
 func lift97Step(dst, a, b []float32, f float32) {
 	a, b = a[:len(dst)], b[:len(dst)]
-	for i := range dst {
+	for i := lift97StepWide(dst, a, b, f); i < len(dst); i++ {
 		dst[i] += float32(f * (a[i] + b[i])) // the conversion keeps the result the same on every CPU
 	}
 }
@@ -253,7 +253,7 @@ func lift97(ring *[8][]int32, v, w int) {
 	r0, r1 := floats(ring[(v-5)&7])[1:w+1], floats(ring[(v-4)&7])[1:w+1]
 	r2, r3 := floats(ring[(v-3)&7])[1:w+1], floats(ring[(v-2)&7])[1:w+1]
 	r4, r5 := floats(ring[(v-1)&7])[1:w+1], floats(ring[v&7])[1:w+1]
-	for i := range r0 {
+	for i := lift97Wide(r0, r1, r2, r3, r4, r5); i < w; i++ {
 		e4 := r4[i] + float32(lifting97[0]*(r3[i]+r5[i]))
 		e3 := r3[i] + float32(lifting97[1]*(r2[i]+e4))
 		e2 := r2[i] + float32(lifting97[2]*(r1[i]+e3))
@@ -269,7 +269,7 @@ func interleave(dst, lo, hi []int32, odd int) {
 	}
 	n := len(dst) / 2
 	a, b := lo[:n], hi[:n]
-	for i := range a {
+	for i := interleaveWide(dst, a, b); i < n; i++ {
 		d := dst[2*i:][:2]
 		d[0], d[1] = a[i], b[i]
 	}

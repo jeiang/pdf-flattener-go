@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cpu"
 )
 
 // digest decodes b in strips of the given height and hashes all samples.
@@ -74,6 +76,29 @@ func TestConformance(t *testing.T) {
 			got, err := digest(b, Samples, height, 1<<28)
 			if err != nil || got != sum {
 				t.Errorf("%s in strips of %d: %s, %v, want %s", name, height, got, err, sum)
+			}
+		}
+	}
+}
+
+// TestWide compares vector code with what it stands for.
+func TestWide(t *testing.T) {
+	if !cpu.AVX2 {
+		t.Skip("no vector code for this machine")
+	}
+	defer func() { cpu.AVX2 = true }()
+	names, _ := filepath.Glob("testdata/*.j2*")
+	for _, name := range names {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, form := range []Form{Samples, Centered, Luma} {
+			cpu.AVX2 = false
+			want, _ := digest(b, form, 8, 1<<28)
+			cpu.AVX2 = true
+			if got, _ := digest(b, form, 8, 1<<28); got != want {
+				t.Errorf("%s in form %d differs", name, form)
 			}
 		}
 	}

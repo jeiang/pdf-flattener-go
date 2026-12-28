@@ -6,20 +6,24 @@ import "math"
 var aan = [8]float64{1, 1.387039845, 1.306562965, 1.175875602, 1, 0.785694958, 0.541196100, 0.275899379}
 
 // transform applies the forward DCT to the 8x8 samples at src, whose rows are
-// stride apart, multiplies by scale, and rounds to dst. Bit i of the result says
-// whether dst[i] is nonzero.
+// stride apart, multiplies by scale, and rounds to dst. Both are column by column.
+// Bit i of the result says whether dst[i] is nonzero.
 func transform(dst *[64]int16, src []float32, stride int, scale *[64]float32) uint64 {
+	src = src[:7*stride+8]
+	if mask, ok := transformWide(dst, src, stride, scale); ok {
+		return mask
+	}
 	var b [64]float32
+	for x := range 8 {
+		c := src[x:]
+		d := (*[8]float32)(b[8*x:])
+		d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7] = butterfly(c[0], c[stride], c[2*stride], c[3*stride], c[4*stride], c[5*stride], c[6*stride], c[7*stride])
+	}
 	for y := range 8 {
-		s := (*[8]float32)(src[y*stride:])
-		d := (*[8]float32)(b[8*y:])
-		d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7] = butterfly(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7])
+		r := (*[57]float32)(b[y:])
+		r[0], r[8], r[16], r[24], r[32], r[40], r[48], r[56] = butterfly(r[0], r[8], r[16], r[24], r[32], r[40], r[48], r[56])
 	}
 	mask := uint64(0)
-	for x := range 8 {
-		c := (*[57]float32)(b[x:])
-		c[0], c[8], c[16], c[24], c[32], c[40], c[48], c[56] = butterfly(c[0], c[8], c[16], c[24], c[32], c[40], c[48], c[56])
-	}
 	for i, v := range b {
 		// Adding this constant leaves the rounded value in the low bits.
 		n := int32(math.Float32bits(float32(min(max(v*scale[i], -1023), 1023))+12582912)) - 0x4b400000

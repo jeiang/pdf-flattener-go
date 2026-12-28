@@ -36,21 +36,26 @@ func center(p []int32, depth int, ints bool) {
 	f, scale := floats(p), float32(pow2(8-depth))
 	switch {
 	case ints:
-		for i, v := range p {
-			f[i] = float32(v) * scale
+		for i := scaleIntsWide(p, scale); i < len(p); i++ {
+			f[i] = float32(p[i]) * scale
 		}
 	case depth != 8:
-		for i, v := range f {
-			f[i] = v * scale
+		for i := scaleFloatsWide(f, scale); i < len(f); i++ {
+			f[i] *= scale
 		}
 	}
 }
 
+// mixing has the weights of red, green, and blue in luma, and what brings blue and
+// red minus luma into the range of samples.
+var mixing = [5]float32{0.299, 0.587, 0.114, 1 / 1.772, 1 / 1.402}
+
 func mixFloats(r, g, b []float32) {
 	g, b = g[:len(r)], b[:len(r)]
-	for i, x := range r {
-		y := float32(0.299*x) + float32(0.587*g[i]) + float32(0.114*b[i])
-		r[i], g[i], b[i] = y, float32((b[i]-y)*(1/1.772)), float32((x-y)*(1/1.402))
+	for i := mixFloatsWide(r, g, b); i < len(r); i++ {
+		x := r[i]
+		y := float32(mixing[0]*x) + float32(mixing[1]*g[i]) + float32(mixing[2]*b[i])
+		r[i], g[i], b[i] = y, float32((b[i]-y)*mixing[3]), float32((x-y)*mixing[4])
 	}
 }
 
@@ -78,19 +83,23 @@ func mixed(rows []row) bool {
 
 func unmixInts(y, u, v []int32) {
 	u, v = u[:len(y)], v[:len(y)]
-	for i := range y {
+	for i := unmixIntsWide(y, u, v); i < len(y); i++ {
 		g := y[i] - (u[i]+v[i])>>2
 		y[i], u[i], v[i] = v[i]+g, g, u[i]+g
 	}
 }
 
+// unmixing has the weights of the red difference in red, of the blue and the red
+// one in green, and of the blue one in blue.
+var unmixing = [4]float32{1.402, 0.344136, 0.714136, 1.772}
+
 func unmixFloats(y, cb, cr []float32) {
 	cb, cr = cb[:len(y)], cr[:len(y)]
-	for i, l := range y {
-		b, r := cb[i], cr[i]
-		y[i] = l + float32(1.402*r)
-		cb[i] = l - float32(0.344136*b) - float32(0.714136*r)
-		cr[i] = l + float32(1.772*b)
+	for i := unmixFloatsWide(y, cb, cr); i < len(y); i++ {
+		l, b, r := y[i], cb[i], cr[i]
+		y[i] = l + float32(unmixing[0]*r)
+		cb[i] = l - float32(unmixing[1]*b) - float32(unmixing[2]*r)
+		cr[i] = l + float32(unmixing[3]*b)
 	}
 }
 
@@ -98,8 +107,8 @@ func clipInts(p []int32, depth int) {
 	depth = min(depth, 31)
 	half := int32(1) << (depth - 1)
 	top := int32(1<<depth - 1)
-	for i, v := range p {
-		p[i] = min(max(v+half, 0), top)
+	for i := clipIntsWide(p, half, top); i < len(p); i++ {
+		p[i] = min(max(p[i]+half, 0), top)
 	}
 }
 
@@ -108,7 +117,7 @@ func clipFloats(p []int32, depth int) {
 	half := float32(int(1) << (depth - 1))
 	top := float32(int(1)<<depth - 1)
 	f := floats(p)
-	for i := range p {
+	for i := clipFloatsWide(f, half, top); i < len(p); i++ {
 		p[i] = int32(math.RoundToEven(float64(min(max(f[i]+half, 0), top))))
 	}
 }

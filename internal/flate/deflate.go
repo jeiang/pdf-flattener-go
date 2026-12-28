@@ -1,7 +1,6 @@
 package flate
 
 import (
-	"hash/adler32"
 	"math/bits"
 	"unsafe"
 )
@@ -95,7 +94,7 @@ func distSym(d uint16) uint8 {
 func (e *Encoder) Zlib(dst, src []byte) []byte {
 	dst = append(dst, 0x78, 0x01)
 	dst = e.Deflate(dst, src)
-	a := adler32.Checksum(src)
+	a := checksum(src)
 	return append(dst, byte(a>>24), byte(a>>16), byte(a>>8), byte(a))
 }
 

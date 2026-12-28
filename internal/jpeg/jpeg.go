@@ -27,8 +27,8 @@ type Encoder struct {
 	acc    uint64 // bits not written yet, from the top
 	n      uint   // how many
 	dc     [4]int32
-	scale  [2][64]float32 // by kind, what to multiply the transform's output by
-	coef   [64]int16      // quantized coefficients of the current block, row by row
+	scale  [2][64]float32 // by kind, what to multiply the transform's output by, column by column
+	coef   [64]int16      // quantized coefficients of the current block, column by column
 	tokens []uint32       // each a table and symbol, and above them the bits that follow
 	begun  bool           // codes are settled and the scan has begun
 	codes  [1024]uint32   // by table and symbol: a code, shifted left by eight, and its length
@@ -67,7 +67,7 @@ func (e *Encoder) Start(dst []byte) {
 		for _, at := range zigzag {
 			q := max(1, e.Quant[k][at])
 			e.out = append(e.out, q)
-			e.scale[k][at] = float32(1 / (float64(q) * 8 * aan[at>>3] * aan[at&7]))
+			e.scale[k][flip(at)] = float32(1 / (float64(q) * 8 * aan[at>>3] * aan[at&7]))
 		}
 	}
 	e.out = append(e.out, 0xff, 0xc0, 0, byte(8+3*e.Components), 8,
@@ -133,7 +133,7 @@ func (e *Encoder) block(nonzero uint64, table uint32, dc *int32) {
 			t[n] = table | zeros16
 			n++
 		}
-		size, v := magnitude(int32(e.coef[zigzag[i&63]&63]))
+		size, v := magnitude(int32(e.coef[columns[i&63]&63]))
 		t[n] = v<<tokenBits | table | run<<4 | size
 		n++
 	}
@@ -232,7 +232,7 @@ func (e *Encoder) flush() {
 	e.tokens = e.tokens[:0]
 }
 
-// scanOrder permutes the bits of m from row order to zigzag order.
+// scanOrder permutes the bits of m from column by column to zigzag order.
 func scanOrder(m uint64) (z uint64) {
 	for i := 0; m != 0; i, m = i+1, m>>8 {
 		z |= spread[i&7][m&0xff]
@@ -240,10 +240,18 @@ func scanOrder(m uint64) (z uint64) {
 	return z
 }
 
-var spread [8][256]uint64
+// flip swaps rows and columns.
+func flip(at uint8) uint8 { return at>>3 | at&7<<3 }
+
+var (
+	columns [64]uint8 // like zigzag for positions column by column
+	spread  [8][256]uint64
+)
 
 func init() {
 	for z, at := range zigzag {
+		at = flip(at)
+		columns[z] = at
 		for b := range 256 {
 			if b>>(at&7)&1 != 0 {
 				spread[at>>3][b] |= 1 << z
