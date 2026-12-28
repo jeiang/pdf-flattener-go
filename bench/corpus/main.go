@@ -108,7 +108,10 @@ func collect() (files []string) {
 		if err != nil {
 			panic(err)
 		}
-		return strings.Fields(string(b))
+		for l := range strings.Lines(string(b)) {
+			files = append(files, strings.TrimSpace(l))
+		}
+		return files
 	}
 	for _, dir := range flag.Args() {
 		filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
@@ -305,10 +308,17 @@ func open(ctx context.Context, kind, path string) *images {
 
 func (m *images) next() bool {
 	var maxval int
-	if _, err := fmt.Fscanf(m.r, "P6\n%d %d\n%d\n", &m.w, &m.h, &maxval); err != nil {
+	if _, err := fmt.Fscanf(m.r, "P6\n"); err != nil {
 		if err != io.EOF {
 			m.failed = err
 		}
+		return false
+	}
+	for b, _ := m.r.Peek(1); len(b) > 0 && b[0] == '#'; b, _ = m.r.Peek(1) {
+		m.r.ReadString('\n')
+	}
+	if _, err := fmt.Fscanf(m.r, "%d %d\n%d\n", &m.w, &m.h, &maxval); err != nil {
+		m.failed = err
 		return false
 	}
 	n := 3 * m.w * m.h
