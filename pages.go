@@ -7,12 +7,14 @@ import (
 
 // page is a leaf of the page tree and the node it inherits from.
 type page struct {
-	num  uint32
+	num  uint32 // its object, 0 for one that is written inside the node's Kids
 	node int32
+	at   int // where it is there
 }
 
 // node holds the attributes a page tree node hands down.
 type node struct {
+	kids  val
 	num   uint32 // object that holds a direct Resources, else 0
 	res   val
 	media val
@@ -26,18 +28,15 @@ func (d *doc) collectPages() ([]page, []node) {
 	if !root.isDict() {
 		return nil, nil
 	}
-	type item struct {
-		num    uint32
-		parent int32
-	}
 	var (
 		pages []page
 		nodes = []node{{}}
-		stack []item
+		stack []page // or nodes
 		seen  = make(map[uint32]bool)
 	)
 	expand := func(v val, num uint32, parent int32, kids val) {
 		n := nodes[parent]
+		n.kids = kids
 		for key, e := range v.entries() {
 			switch string(key) {
 			case "Resources":
@@ -56,8 +55,8 @@ func (d *doc) collectPages() ([]page, []node) {
 		nodes = append(nodes, n)
 		at := len(stack)
 		for kid := range kids.elems() {
-			if num := kid.ref(); num != 0 {
-				stack = append(stack, item{uint32(num), int32(len(nodes) - 1)})
+			if num := kid.ref(); num != 0 || kid.isDict() {
+				stack = append(stack, page{uint32(num), int32(len(nodes) - 1), kid.i})
 			}
 		}
 		for i, j := at, len(stack)-1; i < j; i, j = i+1, j-1 {
@@ -74,20 +73,27 @@ func (d *doc) collectPages() ([]page, []node) {
 	for len(stack) > 0 {
 		it := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		v := d.object(int(it.num))
+		v := d.pageDict(it, nodes)
 		if !v.isDict() {
 			continue
 		}
 		if kids := d.get(v, "Kids"); kids.isArray() {
-			if !seen[it.num] {
+			if it.num == 0 || !seen[it.num] {
 				seen[it.num] = true
-				expand(v, it.num, it.parent, kids)
+				expand(v, it.num, it.node, kids)
 			}
 			continue
 		}
-		pages = append(pages, page{it.num, it.parent})
+		pages = append(pages, it)
 	}
 	return pages, nodes
+}
+
+func (d *doc) pageDict(p page, nodes []node) val {
+	if p.num == 0 {
+		return nodes[p.node].kids.at(p.at)
+	}
+	return d.object(int(p.num))
 }
 
 // loosePages lists every page object in the file, for documents whose tree is unusable.
@@ -148,7 +154,7 @@ var letter = [4]float64{0, 0, 612, 792} // what viewers assume for a page withou
 // page writes the record of one page: only what determines its appearance.
 func (w *walker) page(p page, nodes []node) rec {
 	d := w.d
-	v := d.object(int(p.num))
+	v := d.pageDict(p, nodes)
 	var a node
 	if len(nodes) > 0 {
 		a = nodes[p.node]

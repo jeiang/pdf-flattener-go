@@ -50,6 +50,9 @@ func (d *doc) openCrypt(trailer val, password string) (*crypt, error) {
 	if length < 40 {
 		length *= 8 // some writers count bytes
 	}
+	if v == 0 && r < 4 {
+		v = r - 1 // some writers leave out V
+	}
 	c := &crypt{metadata: true, streams: cryptRC4, strings: cryptRC4}
 	if m := d.get(enc, "EncryptMetadata"); hasAt(m.b, m.i, "false") {
 		c.metadata = false
@@ -86,6 +89,9 @@ func (d *doc) openCrypt(trailer val, password string) (*crypt, error) {
 			case "AESV4":
 				m = cryptAESV4
 			}
+			if v >= 5 && (m == cryptRC4 || m == cryptAESV2) {
+				m = cryptAESV3 // the key is too long for the method it is said to be for
+			}
 			c.named[string(decodeName(name))] = m
 		}
 		c.streams = c.named[string(d.get(enc, "StmF").name())]
@@ -116,8 +122,8 @@ func (d *doc) openCrypt(trailer val, password string) (*crypt, error) {
 			}
 		}
 	}
-	if c.key == nil {
-		return nil, ErrPassword
+	if c.key == nil && (c.streams != cryptIdentity || c.strings != cryptIdentity) {
+		return nil, ErrPassword // otherwise only attached files are encrypted
 	}
 	return c, nil
 }
