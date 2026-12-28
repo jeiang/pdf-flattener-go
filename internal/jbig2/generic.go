@@ -87,7 +87,7 @@ func (l *layout) contextBit(x, y int) uint {
 }
 
 // generic decodes a generic region into b, which must be clear.
-func (d *decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
+func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	if b.W == 0 || b.H == 0 {
 		return
 	}
@@ -387,7 +387,7 @@ func (b *Bitmap) slowRow(y int, m *mq.Decoder, cx []uint8, l *layout, away []mov
 }
 
 // mmr decodes a region coded like Group 4 fax into b and returns the bytes used.
-func (d *decoder) mmr(b *Bitmap, src []byte) (int, error) {
+func (d *Decoder) mmr(b *Bitmap, src []byte) (int, error) {
 	stride := (b.W + 7) / 8
 	d.fax = d.fax[:0]
 	out, used, err := d.ccitt.Decode(d.fax, src, ccitt.Params{K: -1, Columns: b.W, Rows: b.H, BlackIs1: true}, len(b.pix)*8)

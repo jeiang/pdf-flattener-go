@@ -264,9 +264,11 @@ func (e *Encoder) header(w *bitWriter, last bool) {
 // rowScanner lists the bytes in which rows of an image differ from the row above.
 type rowScanner struct {
 	rows     []byte
-	stride   int
+	words    []uint64 // instead of rows
+	step     int      // from one row to the next in either
+	stride   int      // bytes of a row
 	y, count int
-	first    []byte
+	first    []byte // the first row filtered with itself, behind which it is
 	pos      []uint32
 	val      []uint8
 }
@@ -275,28 +277,50 @@ type rowScanner struct {
 // colors, whose rows mostly equal the one above. If so, they carry the filters of PNG.
 func (e *Encoder) Rows(dst, rows []byte, stride int) (out []byte, filtered bool) {
 	r := &e.rows
-	if n := partLimit + stride + 1 + slack; len(r.pos) < n {
-		r.pos, r.val = make([]uint32, n), make([]uint8, n)
-	}
-	r.rows, r.stride, r.y, r.count = rows, stride, 0, len(rows)/stride
-	out, filtered = e.Sparse(dst, stride+1, r.next)
-	r.rows = nil
-	if !filtered {
+	r.rows, r.step, r.count = rows, stride, len(rows)/stride
+	r.first = append(append(append(r.first[:0], 0), rows[:stride-1]...), rows[:stride]...)
+	if out, filtered = e.scanned(dst, stride); !filtered {
 		out = e.Zlib(dst, rows)
 	}
 	return out, filtered
 }
 
+// Words is like Rows for the rows of stride bytes that words has inverted, step words
+// each with the first byte on top. Bytes behind a row do not matter if all rows have the
+// same. It returns nil if filters are no use.
+func (e *Encoder) Words(dst []byte, words []uint64, step, stride int) []byte {
+	r := &e.rows
+	r.words, r.step, r.count = words, step, len(words)/step
+	r.first = append(r.first[:0], make([]byte, 2*stride+8)...)
+	for i, v := range words[:step] {
+		if 8*i < stride {
+			binary.BigEndian.PutUint64(r.first[stride+8*i:], ^v)
+		}
+	}
+	copy(r.first[1:stride], r.first[stride:])
+	out, _ := e.scanned(dst, stride)
+	return out
+}
+
+func (e *Encoder) scanned(dst []byte, stride int) (out []byte, ok bool) {
+	r := &e.rows
+	if n := partLimit + stride + 1 + slack; len(r.pos) < n {
+		r.pos, r.val = make([]uint32, n), make([]uint8, n)
+	}
+	r.stride, r.y = stride, 0
+	out, ok = e.Sparse(dst, stride+1, r.next)
+	r.rows, r.words = nil, nil
+	return out, ok
+}
+
 func (r *rowScanner) next() Sparse {
 	n, size := 0, 0
 	if r.y == 0 {
-		// The first row is filtered with itself, moved by a byte.
-		r.first = append(append(append(r.first[:0], 0), r.rows[:r.stride-1]...), r.rows[:r.stride]...)
 		n = r.scan(r.first, r.stride, tagSub, 0, 0)
 		r.y, size = 1, r.stride+1
 	}
 	for r.y < r.count && n <= partLimit && size < 1<<30 {
-		listed, done := r.scanMany(r.y*r.stride, min(r.count-r.y, 1<<30/r.stride), n, size)
+		listed, done := r.scanMany(r.y*r.step, min(r.count-r.y, 1<<30/r.stride), n, size)
 		n = listed
 		r.y += done
 		size += done * (r.stride + 1)
@@ -305,17 +329,42 @@ func (r *rowScanner) next() Sparse {
 }
 
 // scanMany lists the bytes of up to count rows that differ from the row above, behind the
-// n that are listed already. The first row starts at start in rows, and at position at in
-// the part. It returns how many are listed then and how many rows it did.
+// n that are listed already. The first row starts at start in its slice, and at position
+// at in the part. It returns how many are listed then and how many rows it did.
 func (r *rowScanner) scanMany(start, count, n, at int) (listed, done int) {
 	listed, done = r.scanWide(start, count, n, at)
 	for ; done < count && listed <= partLimit; done++ {
-		listed = r.scan(r.rows, start+done*r.stride, tagUp, listed, at+done*(r.stride+1))
+		if from, to := start+done*r.step, at+done*(r.stride+1); r.words != nil {
+			listed = r.scanWords(from, listed, to)
+		} else {
+			listed = r.scan(r.rows, from, tagUp, listed, to)
+		}
 	}
 	return listed, done
 }
 
-// scan does so for a single row, whose tag comes first.
+// scanWords does so for a single row in words.
+func (r *rowScanner) scanWords(start, n, at int) int {
+	r.pos[n], r.val[n] = uint32(at), tagUp
+	n++
+	cur, prev := r.words[start:start+r.step], r.words[start-r.step:start]
+	for i, v := range cur {
+		w := prev[i]
+		if v == w {
+			continue
+		}
+		for k := 1; k <= 8; k++ {
+			v, w = bits.RotateLeft64(v, 8), bits.RotateLeft64(w, 8)
+			if d := uint8(w) - uint8(v); d != 0 {
+				r.pos[n], r.val[n] = uint32(at+8*i+k), d
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// scan does so for a single row in bytes.
 func (r *rowScanner) scan(rows []byte, start int, tag uint8, n, at int) int {
 	cur, prev := rows[start:start+r.stride], rows[start-r.stride:start]
 	pos, val := r.pos, r.val

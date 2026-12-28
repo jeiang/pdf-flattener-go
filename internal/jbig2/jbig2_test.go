@@ -20,12 +20,13 @@ func TestSuiteDecodesToOneImage(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatal("no test files", err)
 	}
+	var d Decoder
 	decode := func(name string) []byte {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := Decode(data, nil, 399, 400, 1<<24)
+		b, err := d.Decode(data, nil, 399, 400, 1<<24)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -51,7 +52,7 @@ func TestGenericMatchesPixelByPixel(t *testing.T) {
 	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
 	for _, wide := range []bool{false, cpu.AVX2} {
 		cpu.AVX2 = wide
-		d := &decoder{}
+		d := &Decoder{}
 		for seed := range int64(1500) {
 			r := rand.New(rand.NewSource(seed))
 			data := make([]byte, 3000)
@@ -117,11 +118,12 @@ func FuzzDecode(f *testing.F) {
 		}
 		f.Add(data, []byte(nil))
 	}
+	var d Decoder
 	f.Fuzz(func(t *testing.T, data, globals []byte) {
 		const limit = 1 << 20
 		slow := time.AfterFunc(3*time.Second, func() { panic("takes too long") })
 		defer slow.Stop()
-		b, err := Decode(data, ParseGlobals(globals, limit), 64, 64, limit)
+		b, err := d.Decode(data, ParseGlobals(globals, limit), 64, 64, limit)
 		if b == nil && err == nil {
 			t.Fatal("neither image nor error")
 		}

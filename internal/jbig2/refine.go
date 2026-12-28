@@ -19,7 +19,7 @@ const (
 
 // refine decodes a refinement region into b, which must be clear. The reference is
 // ref with its upper left corner at dx, dy.
-func (d *decoder) refine(b, ref *Bitmap, dx, dy int, m *mq.Decoder, cx []uint8, r *refinement) {
+func (d *Decoder) refine(b, ref *Bitmap, dx, dy int, m *mq.Decoder, cx []uint8, r *refinement) {
 	if b.W == 0 || b.H == 0 {
 		return
 	}

@@ -45,7 +45,7 @@ func (c *textContexts) reset(idBits int) {
 
 // text draws the symbol instances of a text region into b. m supplies arithmetic
 // coded data, r Huffman coded data.
-func (d *decoder) text(b *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textContexts, pixels []uint8) error {
+func (d *Decoder) text(b *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textContexts, pixels []uint8) error {
 	value := func(cx *intContext, h *huffman) (int, bool) {
 		if t.huffman {
 			return h.read(r)
@@ -158,7 +158,7 @@ func (d *decoder) text(b *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textC
 func abs(v int) int { return max(v, -v) }
 
 // refinedInstance decodes what a symbol instance changes about its symbol.
-func (d *decoder) refinedInstance(sym *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textContexts, pixels []uint8) (*Bitmap, error) {
+func (d *Decoder) refinedInstance(sym *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textContexts, pixels []uint8) (*Bitmap, error) {
 	changed := 0
 	if t.huffman {
 		changed = int(r.bit())
@@ -194,7 +194,7 @@ func (d *decoder) refinedInstance(sym *Bitmap, t *text, m *mq.Decoder, r *bitRea
 }
 
 // refineHuffman decodes a refinement bitmap embedded in Huffman coded data.
-func (d *decoder) refineHuffman(b, ref *Bitmap, dx, dy int, r *bitReader, length *huffman, pixels []uint8, f *refinement) error {
+func (d *Decoder) refineHuffman(b, ref *Bitmap, dx, dy int, r *bitReader, length *huffman, pixels []uint8, f *refinement) error {
 	size, ok := length.read(r)
 	data := r.rest()
 	if !ok || size < 0 || size > len(data) {

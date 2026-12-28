@@ -4,6 +4,7 @@ import (
 	"bytes"
 	stdflate "compress/flate"
 	"compress/zlib"
+	"encoding/binary"
 	"hash/adler32"
 	"io"
 	"math/rand/v2"
@@ -198,6 +199,22 @@ func TestRows(t *testing.T) {
 		cpu.AVX2 = false
 		if plain, _ := e.Rows([]byte("prefix"), rows, stride); !bytes.Equal(out, plain) {
 			t.Fatalf("seed %d: vector code differs", seed)
+		}
+		step := (stride + 7) / 8
+		words := make([]uint64, 0, len(rows)/stride*step)
+		for y := 0; y < len(rows); y += stride {
+			row := make([]byte, 8*step)
+			for x, v := range rows[y : y+stride] {
+				row[x] = ^v
+			}
+			for ; len(row) > 0; row = row[8:] {
+				words = append(words, binary.BigEndian.Uint64(row))
+			}
+		}
+		for _, cpu.AVX2 = range []bool{false, wide} {
+			if got := e.Words([]byte("prefix"), words, step, stride); filtered && !bytes.Equal(got, out) || !filtered && got != nil {
+				t.Fatalf("seed %d, vectors %v: rows of words give something else", seed, cpu.AVX2)
+			}
 		}
 		r, err := zlib.NewReader(bytes.NewReader(out[6:]))
 		if err != nil {

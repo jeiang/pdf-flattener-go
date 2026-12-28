@@ -251,6 +251,7 @@ func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
 
 var (
 	faxDecoders    = sync.Pool{New: func() any { return new(ccitt.Decoder) }}
+	jbig2Decoders  = sync.Pool{New: func() any { return new(jbig2.Decoder) }}
 	brotliDecoders = sync.Pool{New: func() any { return new(brotli.Decoder) }}
 )
 
@@ -261,6 +262,18 @@ type sharedJBIG2 struct {
 }
 
 func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
+	c := jbig2Decoders.Get().(*jbig2.Decoder)
+	defer jbig2Decoders.Put(c)
+	b, w, h, err := d.bitmap(c, parms, data, v)
+	if b == nil {
+		return nil, err
+	}
+	return b.Append(getBuf((w+7)/8*h+8), w, h), err
+}
+
+// bitmap decodes the JBIG2 image v and returns the size it should have. The bitmap can
+// be used until c is.
+func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.Bitmap, w, h int, err error) {
 	var globals *jbig2.Globals
 	if ref := parms.raw("JBIG2Globals"); !ref.isNull() {
 		num := uint32(ref.ref())
@@ -282,18 +295,15 @@ func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
 		})
 		globals = s.g
 	}
-	w, h := d.intOr(v, "Width", 0), d.intOr(v, "Height", 0)
-	b, err := jbig2.Decode(data, globals, w, h, d.limit)
-	if b == nil {
-		return nil, err
-	}
-	if w <= 0 || h <= 0 {
+	w, h = d.intOr(v, "Width", 0), d.intOr(v, "Height", 0)
+	b, err = c.Decode(data, globals, w, h, d.limit)
+	if b != nil && (w <= 0 || h <= 0) {
 		w, h = b.W, b.H
 	}
-	if (w+7)/8 > d.limit/h {
-		return nil, errFilter
+	if b != nil && h > 0 && (w+7)/8 > d.limit/h {
+		return nil, 0, 0, errFilter
 	}
-	return b.Append(getBuf((w+7)/8*h+8), w, h), err
+	return b, w, h, err
 }
 
 // decodeAll applies every filter of c and undoes predictions. The result is a

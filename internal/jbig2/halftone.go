@@ -3,7 +3,7 @@ package jbig2
 import "github.com/jeiang/pdf-flattener-go/internal/mq"
 
 // patterns decodes a pattern dictionary segment.
-func (d *decoder) patterns(s *segment) (*result, error) {
+func (d *Decoder) patterns(s *segment) (*result, error) {
 	f := fields{b: s.data}
 	flags := f.u8()
 	w, h := int(f.u8()), int(f.u8())
@@ -41,7 +41,7 @@ func (d *decoder) patterns(s *segment) (*result, error) {
 }
 
 // halftone decodes a halftone region into b.
-func (d *decoder) halftone(b *Bitmap, f *fields, refs []uint32) error {
+func (d *Decoder) halftone(b *Bitmap, f *fields, refs []uint32) error {
 	flags := f.u8()
 	gw, gh := int(f.u32()), int(f.u32())
 	gx, gy := int(int32(f.u32())), int(int32(f.u32()))

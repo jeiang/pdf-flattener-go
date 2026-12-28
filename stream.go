@@ -6,6 +6,7 @@ import (
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
+	"github.com/jeiang/pdf-flattener-go/internal/jbig2"
 	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
 )
 
@@ -86,17 +87,23 @@ func (j *job) convert(s *scratch) {
 	columns := 0
 	for !c.passthrough() {
 		f := c.f[0]
+		var out []byte
+		packed := 0
 		if f.id == filterCCITT && c.n == 1 {
-			if out := j.d.recodeCCITT(s, f.parms, data, j.v); out != nil {
-				replace(out)
-				j.tail = appendRows(j.tail, j.d.twoColors(f, j.v, 0))
-				j.out, j.owned = data, owned
-				return
-			}
+			out, packed = j.d.recodeCCITT(s, f.parms, data, j.v)
+		} else if f.id == filterJBIG2 && c.n == 1 {
+			out, packed = j.d.recodeJBIG2(s, f.parms, data, j.v)
+		} else {
+			out, _ = j.d.decodeOne(f, data, j.v)
 		}
-		out, _ := j.d.decodeOne(f, data, j.v)
 		if out == nil {
 			break
+		}
+		if packed > 0 {
+			replace(out)
+			j.tail = appendRows(j.tail, packed)
+			j.out, j.owned = data, owned
+			return
 		}
 		if c.n > 1 {
 			out = j.d.unpredict(f, out)
@@ -135,25 +142,43 @@ func (j *job) convert(s *scratch) {
 // leastRows is the size from which an image with two colors is compressed row by row.
 const leastRows = 4096
 
-// recodeCCITT compresses the image that data holds without going through its pixels. It
-// returns nil if that is not possible or not worthwhile, otherwise a pooled buffer.
-func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) []byte {
+// recodeCCITT compresses the image that data holds row by row, without going through its
+// pixels, and returns how many a row has. If that is not possible or not worthwhile, it
+// returns the pixels and 0. The buffer is a pooled one.
+func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte, columns int) {
 	p := d.faxParams(parms, v)
 	size := (p.Columns + 7) / 8
-	if size*p.Rows < leastRows {
-		return nil
-	}
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
-	if !c.Start(data, p, d.limit) {
-		return nil
-	}
-	buf := getBuf(2*len(data) + 4096)
-	out, ok := s.enc.Sparse(buf, size+1, func() flate.Sparse { return flate.Sparse(c.Next()) })
-	if !ok {
+	if size*p.Rows >= leastRows && c.Start(data, p, d.limit) {
+		buf := getBuf(2*len(data) + 4096)
+		if out, ok := s.enc.Sparse(buf, size+1, func() flate.Sparse { return flate.Sparse(c.Next()) }); ok {
+			return out, p.Columns
+		}
 		putBuf(buf)
 	}
-	return out
+	out, _, _ = c.Decode(getBuf(p.Rows*size+size+64), data, p, d.limit)
+	return out, 0
+}
+
+// recodeJBIG2 does so for a JBIG2 image.
+func (d *doc) recodeJBIG2(s *scratch, parms val, data []byte, v val) (out []byte, columns int) {
+	c := jbig2Decoders.Get().(*jbig2.Decoder)
+	defer jbig2Decoders.Put(c)
+	b, w, h, _ := d.bitmap(c, parms, data, v)
+	if b == nil {
+		return nil, 0
+	}
+	size := (w + 7) / 8
+	if size*h >= leastRows && w == b.W && h == b.H {
+		words, step := b.Words()
+		buf := getBuf(size*h/8 + 1<<16)
+		if out := s.enc.Words(buf, words, step, size); out != nil {
+			return out, w
+		}
+		putBuf(buf)
+	}
+	return b.Append(getBuf(size*h+8), w, h), 0
 }
 
 // appendRows describes an image that the encoder compressed, with filters for its rows

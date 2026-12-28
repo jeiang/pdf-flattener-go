@@ -7,7 +7,7 @@ import (
 )
 
 // symbols decodes a symbol dictionary segment.
-func (d *decoder) symbols(s *segment) (*result, error) {
+func (d *Decoder) symbols(s *segment) (*result, error) {
 	f := fields{b: s.data}
 	flags := f.u16()
 	huff, aggregate := flags&1 != 0, flags&2 != 0
@@ -201,7 +201,7 @@ func (d *decoder) symbols(s *segment) (*result, error) {
 }
 
 // refinedSymbol decodes a symbol that is a changed copy of a single other one.
-func (d *decoder) refinedSymbol(b *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textContexts) error {
+func (d *Decoder) refinedSymbol(b *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textContexts) error {
 	var id, dx, dy int
 	if t.huffman {
 		id = r.bits(t.idBits)
@@ -223,7 +223,7 @@ func (d *decoder) refinedSymbol(b *Bitmap, t *text, m *mq.Decoder, r *bitReader,
 }
 
 // collective decodes the symbols of a height class, which follow as one bitmap.
-func (d *decoder) collective(w, h int, r *bitReader, sizes *huffman) (*Bitmap, error) {
+func (d *Decoder) collective(w, h int, r *bitReader, sizes *huffman) (*Bitmap, error) {
 	size, ok := sizes.read(r)
 	data := r.rest()
 	b, err := d.bitmap(w, h)

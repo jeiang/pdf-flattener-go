@@ -143,36 +143,78 @@ type Globals struct {
 	results map[uint32]*result
 }
 
-// decoder decodes one image or one set of globals.
-type decoder struct {
-	globals *Globals
-	results map[uint32]*result
-	page    *Bitmap
-	w, h    int  // size of a page without information
-	grows   bool // the page's height is not known yet
-	used    int  // rows of a growing page that are complete
-	budget  int  // words that may still be allocated
-	work    int  // words that may still be drawn, against small symbols used absurdly often
-	pixel   uint // default pixel value
-	err     error
-
-	arena []uint64
-	blank []uint64
-	lines lines
-	fax   []byte
-	ccitt ccitt.Decoder
-	gb    []uint8
-	gr    []uint8
-	tc    textContexts
+// Decoder decodes one image after another, or one set of globals. The zero value is ready.
+type Decoder struct {
+	image
+	buffers
 }
 
-func (d *decoder) warn(err error) {
+// image is the state that belongs to one image.
+type image struct {
+	globals *Globals
+	results map[uint32]*result
+	page    *Bitmap // without pixels until something is drawn
+	w, h    int     // size of a page without information
+	grows   bool    // the page's height is not known yet
+	used    int     // rows of a growing page that are complete
+	budget  int     // words that may still be allocated
+	work    int     // words that may still be drawn, against small symbols used absurdly often
+	pixel   uint    // default pixel value
+	err     error
+}
+
+// buffers is memory that the next image uses again.
+type buffers struct {
+	words   slab[uint64]
+	bitmaps slab[Bitmap]
+	blank   []uint64
+	lines   lines
+	fax     []byte
+	ccitt   ccitt.Decoder
+	gb      []uint8
+	gr      []uint8
+	tc      textContexts
+}
+
+// slab hands out parts of the chunks that it holds.
+type slab[T any] struct {
+	chunks [][]T
+	at, n  int // the chunk in use, and how much of it is taken
+}
+
+// take returns n elements that may hold anything. New chunks have room for size.
+func (s *slab[T]) take(n, size int) []T {
+	for ; s.at < len(s.chunks); s.at, s.n = s.at+1, 0 {
+		if c := s.chunks[s.at]; n <= len(c)-s.n {
+			s.n += n
+			return c[s.n-n : s.n : s.n]
+		}
+	}
+	s.chunks = append(s.chunks, make([]T, max(n, size)))
+	s.n = n
+	return s.chunks[s.at][:n:n]
+}
+
+// reset takes everything back, and lets go of more than most elements.
+func (s *slab[T]) reset(most int) {
+	held := 0
+	for i, c := range s.chunks {
+		if held += len(c); held > most {
+			clear(s.chunks[i:])
+			s.chunks = s.chunks[:i]
+			break
+		}
+	}
+	s.at, s.n = 0, 0
+}
+
+func (d *Decoder) warn(err error) {
 	if d.err == nil {
 		d.err = err
 	}
 }
 
-func (d *decoder) result(num uint32) *result {
+func (d *Decoder) result(num uint32) *result {
 	if r := d.results[num]; r != nil {
 		return r
 	}
@@ -190,48 +232,67 @@ func grow[T any](s []T, n int) []T {
 }
 
 // contexts returns n adaptive states in their initial condition.
-func (d *decoder) contexts(s []uint8, n int) []uint8 {
+func (d *Decoder) contexts(s []uint8, n int) []uint8 {
 	s = grow(s, n)
 	clear(s)
 	return s
 }
 
-// bitmap returns a white bitmap.
-func (d *decoder) bitmap(w, h int) (*Bitmap, error) {
+// outline returns a bitmap without pixels.
+func (d *Decoder) outline(w, h int) (*Bitmap, error) {
 	if w < 0 || h < 0 || w > maxSide || h > maxSide {
 		return nil, errCorrupt
 	}
 	stride := (w + 63) / 64
-	n := stride * h
-	if n > d.budget {
+	if stride*h > d.budget {
 		return nil, errTooLarge
 	}
-	d.budget -= n
-	const slab = 4096
-	if n > slab/4 {
-		return &Bitmap{w, h, stride, make([]uint64, n)}, nil
-	}
-	if n > len(d.arena) {
-		d.arena = make([]uint64, slab)
-	}
-	b := &Bitmap{w, h, stride, d.arena[:n:n]}
-	d.arena = d.arena[n:]
+	d.budget -= stride * h
+	b := &d.bitmaps.take(1, 256)[0]
+	*b = Bitmap{W: w, H: h, stride: stride}
 	return b, nil
+}
+
+// bitmap returns a white bitmap.
+func (d *Decoder) bitmap(w, h int) (*Bitmap, error) {
+	b, err := d.outline(w, h)
+	if err == nil {
+		d.fill(b, 0)
+	}
+	return b, err
+}
+
+// fill gives a bitmap pixels of one color.
+func (d *Decoder) fill(b *Bitmap, v uint) {
+	b.pix = d.words.take(b.stride*b.H, 4096)
+	b.fill(v)
+}
+
+// canvas returns the page for drawing.
+func (d *Decoder) canvas() *Bitmap {
+	if d.page.pix == nil {
+		d.fill(d.page, d.pixel)
+	}
+	return d.page
 }
 
 // ParseGlobals decodes the segments of a JBIG2Globals stream. limit bounds the
 // memory for decoded data in bytes.
 func ParseGlobals(data []byte, limit int) *Globals {
-	d := &decoder{budget: limit / 8, work: min(limit, maxWork)}
+	d := &Decoder{image: image{budget: limit / 8, work: min(limit, maxWork)}}
 	d.run(data)
 	return &Globals{d.results}
 }
 
 // Decode decodes the image in data. An image without page information takes the size
 // w by h. After an error the image holds what could be decoded; it is nil when that
-// is nothing.
-func Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
-	d := &decoder{globals: g, budget: limit / 8, work: min(limit, maxWork), w: w, h: h}
+// is nothing. It can be used until the next call.
+func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
+	const kept = 1 << 23 // words
+	d.words.reset(kept)
+	d.bitmaps.reset(kept / 64)
+	d.image = image{globals: g, budget: limit / 8, work: min(limit, maxWork), w: w, h: h}
+	defer func() { d.image = image{} }()
 	d.run(data)
 	if d.page == nil {
 		if d.err == nil {
@@ -246,11 +307,11 @@ func Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
 		}
 		d.resize(min(rows, max(d.page.H, h)))
 	}
-	return d.page, d.err
+	return d.canvas(), d.err
 }
 
 // draw combines src into b as part of a region with many such parts.
-func (d *decoder) draw(b, src *Bitmap, x, y int, o op) error {
+func (d *Decoder) draw(b, src *Bitmap, x, y int, o op) error {
 	if d.work -= len(src.pix) + 16; d.work < 0 {
 		return errTooLarge
 	}
@@ -258,7 +319,7 @@ func (d *decoder) draw(b, src *Bitmap, x, y int, o op) error {
 	return nil
 }
 
-func (d *decoder) run(data []byte) {
+func (d *Decoder) run(data []byte) {
 	d.results = make(map[uint32]*result)
 	data = data[fileHeader(data):]
 	for len(data) > 0 {
@@ -287,7 +348,7 @@ func fileHeader(b []byte) int {
 	return 13
 }
 
-func (d *decoder) segment(s *segment) error {
+func (d *Decoder) segment(s *segment) error {
 	var err error
 	var r *result
 	switch s.kind {
@@ -313,7 +374,7 @@ func (d *decoder) segment(s *segment) error {
 	return err
 }
 
-func (d *decoder) pageInfo(s *segment) error {
+func (d *Decoder) pageInfo(s *segment) error {
 	f := fields{b: s.data}
 	w, h := int(f.u32()), int(f.u32())
 	f.take(8)
@@ -327,33 +388,32 @@ func (d *decoder) pageInfo(s *segment) error {
 		h = stripes & 0x7fff
 	}
 	d.pixel = uint(flags >> 2 & 1)
-	page, err := d.bitmap(w, h)
+	page, err := d.outline(w, h)
 	if err != nil {
 		return err
 	}
-	page.fill(d.pixel)
 	d.page = page
 	return nil
 }
 
 // resize changes the height of the page.
-func (d *decoder) resize(h int) {
-	p := d.page
+func (d *Decoder) resize(h int) {
+	p := d.canvas()
 	if h <= p.H {
 		p.H, p.pix = h, p.pix[:h*p.stride]
 		return
 	}
-	b, err := d.bitmap(p.W, max(h, 2*p.H))
+	b, err := d.outline(p.W, max(h, 2*p.H))
 	if err != nil {
 		d.warn(err)
 		return
 	}
-	b.fill(d.pixel)
+	d.fill(b, d.pixel)
 	copy(b.pix, p.pix)
 	d.page = b
 }
 
-func (d *decoder) region(s *segment) error {
+func (d *Decoder) region(s *segment) error {
 	f := fields{b: s.data}
 	w, h := int(f.u32()), int(f.u32())
 	x, y := int(int32(f.u32())), int(int32(f.u32()))
@@ -367,7 +427,7 @@ func (d *decoder) region(s *segment) error {
 	}
 	if d.page == nil {
 		d.warn(errCorrupt)
-		if d.page, err = d.bitmap(d.w, d.h); err != nil {
+		if d.page, err = d.outline(d.w, d.h); err != nil {
 			return err
 		}
 	}
@@ -392,11 +452,15 @@ func (d *decoder) region(s *segment) error {
 	if d.grows && y+h > d.page.H {
 		d.resize(y + h)
 	}
-	d.page.combine(b, x, y, o)
+	if p := d.page; p.pix == nil && d.pixel == 0 && x == 0 && y == 0 && b.W == p.W && b.H == p.H && o != opAnd && o != opXnor {
+		d.page = b // the same as drawing it on a white page
+		return err
+	}
+	d.canvas().combine(b, x, y, o)
 	return err
 }
 
-func (d *decoder) genericRegion(b *Bitmap, f *fields) error {
+func (d *Decoder) genericRegion(b *Bitmap, f *fields) error {
 	flags := f.u8()
 	if flags&1 != 0 {
 		_, err := d.mmr(b, f.b)
@@ -417,7 +481,7 @@ func (d *decoder) genericRegion(b *Bitmap, f *fields) error {
 	return nil
 }
 
-func (d *decoder) refinementRegion(b *Bitmap, f *fields, refs []uint32, x, y int) error {
+func (d *Decoder) refinementRegion(b *Bitmap, f *fields, refs []uint32, x, y int) error {
 	flags := f.u8()
 	r := refinement{template: int(flags & 1), typical: flags&2 != 0, at: nominalRefinement}
 	if r.template == 0 {
@@ -437,7 +501,7 @@ func (d *decoder) refinementRegion(b *Bitmap, f *fields, refs []uint32, x, y int
 		if ref, err = d.bitmap(b.W, b.H); err != nil {
 			return err
 		}
-		ref.combine(d.page, -x, -y, opOr)
+		ref.combine(d.canvas(), -x, -y, opOr)
 	}
 	var m mq.Decoder
 	m.Reset(f.b)
@@ -449,14 +513,16 @@ func (d *decoder) refinementRegion(b *Bitmap, f *fields, refs []uint32, x, y int
 	return nil
 }
 
-func (d *decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
+func (d *Decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
 	flags := f.u16()
 	t := text{
 		huffman: flags&1 != 0, refine: flags&2 != 0, logStrips: uint(flags >> 2 & 3), corner: corner(flags >> 4 & 3),
 		transposed: flags&64 != 0, op: op(flags >> 7 & 3), offset: int(int16(flags<<1) >> 11),
 		refinement: refinement{template: int(flags >> 15), at: nominalRefinement},
 	}
-	b.fill(uint(flags >> 9 & 1))
+	if flags>>9&1 != 0 {
+		b.fill(1)
+	}
 	var choice uint16
 	if t.huffman {
 		choice = f.u16()

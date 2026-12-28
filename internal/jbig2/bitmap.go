@@ -121,6 +121,10 @@ func (b *Bitmap) combine(src *Bitmap, x, y int, o op) {
 	}
 }
 
+// Words returns the pixels and how many words make a row. The leftmost pixel is in the
+// highest bit, and bits past the width are 0.
+func (b *Bitmap) Words() (pix []uint64, stride int) { return b.pix, b.stride }
+
 // Append appends the image to dst as rows of whole bytes in which 0 is black, cut or
 // extended with white to w by h pixels.
 func (b *Bitmap) Append(dst []byte, w, h int) []byte {

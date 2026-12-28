@@ -6,24 +6,48 @@
 // GROUP compares 64 bytes at offset R14 of the rows at SI and DI and sets AX to those that
 // differ.
 #define GROUP \
-VMOVDQU (SI)(R14*1), Y0                \
-	VMOVDQU 32(SI)(R14*1), Y1      \
-	VPCMPEQB (DI)(R14*1), Y0, Y2   \
-	VPCMPEQB 32(DI)(R14*1), Y1, Y3 \
-	VPMOVMSKB Y2, AX               \
-	VPMOVMSKB Y3, BX               \
-	SHLQ    $32, BX                \
-	ORQ     BX, AX                 \
+VMOVDQU   (SI)(R14*1), Y0               \
+	VMOVDQU 32(SI)(R14*1), Y1       \
+	VPCMPEQB (DI)(R14*1), Y0, Y2    \
+	VPCMPEQB 32(DI)(R14*1), Y1, Y3  \
+	VPMOVMSKB Y2, AX                \
+	VPMOVMSKB Y3, BX                \
+	SHLQ    $32, BX                 \
+	ORQ     BX, AX                  \
 	XORQ    $-1, AX
 
-// LIST lists the bytes in AX, at least one.
+
+// BYTES sets Y0 and Y1 to how the bytes differ.
+#define BYTES(VALID) \
+VPSUBB (DI)(R14*1), Y0, Y0           \
+	VPSUBB  32(DI)(R14*1), Y1, Y1
+
+
+// WORDS does so for words that have the first byte on top and all bits inverted, and sets AX
+// to the bytes in VALID that differ, in their order.
+#define WORDS(VALID) \
+VMOVDQU   (DI)(R14*1), Y2           \
+	VMOVDQU 32(DI)(R14*1), Y3   \
+	VPSUBB  Y0, Y2, Y0          \
+	VPSUBB  Y1, Y3, Y1          \
+	VPSHUFB Y15, Y0, Y0         \
+	VPSHUFB Y15, Y1, Y1         \
+	VPCMPEQB Y14, Y0, Y2        \
+	VPCMPEQB Y14, Y1, Y3        \
+	VPMOVMSKB Y2, BX            \
+	VPMOVMSKB Y3, CX            \
+	SHLQ    $32, CX             \
+	ORQ     CX, BX              \
+	MOVQ    VALID, AX           \
+	ANDNQ   AX, BX, AX
+
+
+// LIST lists the bytes in AX, at least one, from Y0 and Y1.
 #define LIST(MORE) \
-VPSUBB (DI)(R14*1), Y0, Y0            \
-	VPSUBB  32(DI)(R14*1), Y1, Y1 \
-	VMOVDQU Y0, diff-64(SP)       \
+VMOVDQU Y0, diff-64(SP)               \
 	VMOVDQU Y1, diff-32(SP)       \
 	POPCNTQ AX, CX                \
-	LEAL    1(R11)(R14*1), R15    \ // position of the first byte
+	LEAL    1(R11)(R14*1), R15    \
 MORE:                                 \
 	TZCNTQ  AX, BX                \
 	BLSRQ   AX, AX                \
@@ -54,73 +78,93 @@ MORE:                                 \
 	JGT     MORE                  \
 	ADDQ    CX, R10
 
-// func scanAVX2(cur *byte, stride, count int, pos *uint32, val *uint8, n, at int) (listed, done int)
-TEXT ·scanAVX2(SB), NOSPLIT, $80-72
-	MOVQ cur+0(FP), SI
-	MOVQ stride+8(FP), R12
-	MOVQ SI, DI
-	SUBQ R12, DI
-	MOVQ pos+24(FP), R8
-	MOVQ val+32(FP), R9
-	MOVQ n+40(FP), R10
-	MOVQ at+48(FP), R11
-	LEAQ -1(R12), R13
-	ANDQ $-64, R13 // offset of the last group
-	MOVQ count+16(FP), AX
-	MOVQ AX, left-80(SP)
-	MOVL R12, CX
-	NEGL CX
-	MOVQ $-1, AX
-	SHRXQ CX, AX, AX // its bytes that belong to the row
-	MOVQ AX, valid-72(SP)
-	PCALIGN $32
 
-row:
-	MOVL R11, (R8)(R10*4)
-	MOVB $const_tagUp, (R9)(R10*1)
-	INCQ R10
-	XORL R14, R14
-	CMPQ R14, R13
-	JEQ  end
+// SCAN is the body of the two functions below. Its registers:
+//
+//	SI, DI  this row and the one above
+//	R12     from one row to the next
+//	R13     offset of the last group, in which only the bytes in valid belong to the row
+//	R14     offset of a group
+//	R8, R9  lists of positions and bytes, R10 their length
+//	R11     position of the row in the part
+#define SCAN(CHANGES) \
+MOVQ  cur+0(FP), SI                    \
+	MOVQ    step+8(FP), R12        \
+	MOVQ    SI, DI                 \
+	SUBQ    R12, DI                \
+	MOVQ    pos+32(FP), R8         \
+	MOVQ    val+40(FP), R9         \
+	MOVQ    n+48(FP), R10          \
+	MOVQ    at+56(FP), R11         \
+	LEAQ    -1(R12), R13           \
+	ANDQ    $-64, R13              \
+	MOVQ    count+24(FP), AX       \
+	MOVQ    AX, left-80(SP)        \
+	MOVL    R12, CX                \
+	NEGL    CX                     \
+	MOVQ    $-1, AX                \
+	SHRXQ   CX, AX, AX             \
+	MOVQ    AX, valid-72(SP)       \
+	PCALIGN $32                    \
+row:                                   \
+	MOVL    R11, (R8)(R10*4)       \
+	MOVB    $const_tagUp, (R9)(R10*1) \
+	INCQ    R10                    \
+	XORL    R14, R14               \
+	CMPQ    R14, R13               \
+	JEQ     end                    \
+group:                                 \
+	GROUP                          \
+	JNE     busy                   \
+next:                                  \
+	ADDQ    $64, R14               \
+	CMPQ    R14, R13               \
+	JNE     group                  \
+end:                                   \
+	GROUP                          \
+	ANDQ    valid-72(SP), AX       \
+	JNE     busyEnd                \
+done:                                  \
+	ADDQ    R12, SI                \
+	ADDQ    R12, DI                \
+	ADDQ    stride+16(FP), R11     \
+	INCQ    R11                    \
+	DECQ    left-80(SP)            \
+	JEQ     out                    \
+	CMPQ    R10, $const_partLimit  \
+	JLE     row                    \
+out:                                   \
+	MOVQ    R10, listed+64(FP)     \
+	MOVQ    count+24(FP), AX       \
+	SUBQ    left-80(SP), AX        \
+	MOVQ    AX, done+72(FP)        \
+	VZEROUPPER                     \
+	RET                            \
+busy:                                  \
+	CHANGES($-1)                   \
+	LIST(more)                     \
+	JMP     next                   \
+busyEnd:                               \
+	CHANGES(valid-72(SP))          \
+	LIST(moreEnd)                  \
+	JMP     done
 
-group:
-	GROUP
-	JNE  busy
 
-next:
-	ADDQ $64, R14
-	CMPQ R14, R13
-	JNE  group
+// func scanAVX2(cur unsafe.Pointer, step, stride, count int, pos *uint32, val *uint8, n, at int) (listed, done int)
+TEXT ·scanAVX2(SB), NOSPLIT, $80-80
+	SCAN(BYTES)
 
-end:
-	GROUP
-	ANDQ valid-72(SP), AX
-	JNE  busyEnd
+DATA swap<>+0(SB)/8, $0x0001020304050607
+DATA swap<>+8(SB)/8, $0x08090a0b0c0d0e0f
+DATA swap<>+16(SB)/8, $0x0001020304050607
+DATA swap<>+24(SB)/8, $0x08090a0b0c0d0e0f
+GLOBL swap<>(SB), RODATA|NOPTR, $32
 
-done:
-	ADDQ R12, SI
-	ADDQ R12, DI
-	LEAQ 1(R11)(R12*1), R11
-	DECQ left-80(SP)
-	JEQ  out
-	CMPQ R10, $const_partLimit
-	JLE  row
-
-out:
-	MOVQ R10, listed+56(FP)
-	MOVQ count+16(FP), AX
-	SUBQ left-80(SP), AX
-	MOVQ AX, done+64(FP)
-	VZEROUPPER
-	RET
-
-busy:
-	LIST(more)
-	JMP  next
-
-busyEnd:
-	LIST(moreEnd)
-	JMP  done
+// func scanWordsAVX2(cur unsafe.Pointer, step, stride, count int, pos *uint32, val *uint8, n, at int) (listed, done int)
+TEXT ·scanWordsAVX2(SB), NOSPLIT, $80-80
+	VMOVDQU swap<>(SB), Y15
+	VPXOR   Y14, Y14, Y14
+	SCAN(WORDS)
 
 #define FLUSH \
 MOVQ R8, (DI)            \
