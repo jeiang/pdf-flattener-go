@@ -1,0 +1,149 @@
+package jbig2
+
+import "encoding/binary"
+
+// Bitmap is a bilevel image in which 1 is black. A row takes stride words of 64
+// pixels, the leftmost in the highest bit. Bits past the width are 0.
+type Bitmap struct {
+	W, H   int
+	stride int
+	pix    []uint64
+}
+
+func (b *Bitmap) row(y int) []uint64 { return b.pix[y*b.stride : (y+1)*b.stride] }
+
+// at returns the pixel at x, y, which is 0 outside the image.
+func (b *Bitmap) at(x, y int) uint {
+	if uint(x) >= uint(b.W) || uint(y) >= uint(b.H) {
+		return 0
+	}
+	return uint(b.pix[y*b.stride+x>>6]>>(63-x&63)) & 1
+}
+
+func (b *Bitmap) fill(v uint) {
+	if v == 0 {
+		clear(b.pix)
+		return
+	}
+	last := lastMask(b.W)
+	for y := range b.H {
+		r := b.row(y)
+		for i := range r {
+			r[i] = ^uint64(0)
+		}
+		if len(r) > 0 {
+			r[len(r)-1] = last
+		}
+	}
+}
+
+// lastMask covers the pixels in the last word of a row of width w.
+func lastMask(w int) uint64 { return ^uint64(0) << (-w & 63) }
+
+// op is a combination operator.
+type op uint8
+
+const (
+	opOr op = iota
+	opAnd
+	opXor
+	opXnor
+	opReplace
+)
+
+// fetch returns the 64 pixels of row starting at bit offset off, which may be
+// negative or reach past the end.
+func fetch(row []uint64, off int) uint64 {
+	k, r := off>>6, uint(off&63)
+	var hi, lo uint64
+	if uint(k) < uint(len(row)) {
+		hi = row[k]
+	}
+	if uint(k+1) < uint(len(row)) {
+		lo = row[k+1]
+	}
+	return hi<<r | lo>>1>>(63-r)
+}
+
+// combine draws src into b with its upper left corner at x, y.
+func (b *Bitmap) combine(src *Bitmap, x, y int, o op) {
+	x0, x1 := max(x, 0), min(x+src.W, b.W)
+	y0, y1 := max(y, 0), min(y+src.H, b.H)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	first, last := x0>>6, (x1-1)>>6
+	if o == opOr && src.stride == 1 && x >= 0 && x+src.W <= b.W {
+		// The usual symbol: a word per row, landing in one or two words.
+		s := src.pix[y0-y : y1-y]
+		r := uint(x & 63)
+		at := y0*b.stride + first
+		if first == last {
+			for _, v := range s {
+				b.pix[at] |= v >> r
+				at += b.stride
+			}
+			return
+		}
+		for _, v := range s {
+			d := b.pix[at : at+2 : at+2]
+			d[0] |= v >> r
+			d[1] |= v << (64 - r)
+			at += b.stride
+		}
+		return
+	}
+	firstMask, endMask := ^uint64(0)>>(x0&63), lastMask(x1)
+	for yy := y0; yy < y1; yy++ {
+		s, d := src.row(yy-y), b.row(yy)
+		for i := first; i <= last; i++ {
+			mask := ^uint64(0)
+			if i == first {
+				mask = firstMask
+			}
+			if i == last {
+				mask &= endMask
+			}
+			v := fetch(s, i<<6-x) & mask
+			switch o {
+			case opOr:
+				d[i] |= v
+			case opAnd:
+				d[i] &= v | ^mask
+			case opXor:
+				d[i] ^= v
+			case opXnor:
+				d[i] ^= ^v & mask
+			default:
+				d[i] = d[i]&^mask | v
+			}
+		}
+	}
+}
+
+// Append appends the image to dst as rows of whole bytes in which 0 is black, cut or
+// extended with white to w by h pixels.
+func (b *Bitmap) Append(dst []byte, w, h int) []byte {
+	stride := (w + 7) / 8
+	at := len(dst)
+	need := stride*h + 8
+	if cap(dst)-at < need {
+		dst = append(make([]byte, 0, at+need), dst...)
+	}
+	out := dst[at : at+need]
+	rows := min(h, b.H)
+	words := min(b.stride, (w+63)/64)
+	for y := range rows {
+		o := out[y*stride:]
+		for i, v := range b.row(y)[:words] {
+			binary.BigEndian.PutUint64(o[8*i:], ^v)
+		}
+		for i := 8 * words; i < stride; i++ {
+			o[i] = 0xff
+		}
+	}
+	for i := rows * stride; i < h*stride; i++ {
+		out[i] = 0xff
+	}
+	return dst[:at+stride*h]
+}

@@ -1,0 +1,547 @@
+// Package jbig2 decodes JBIG2 images (ITU-T T.88) as PDF files embed them.
+package jbig2
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+
+	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
+	"github.com/jeiang/pdf-flattener-go/internal/mq"
+)
+
+var (
+	errCorrupt  = errors.New("jbig2: corrupt data")
+	errTooLarge = errors.New("jbig2: image exceeds the limit")
+)
+
+const (
+	maxSide = 1 << 26 // pixels along one side of a bitmap, and the reach of coordinates
+	maxWork = 1 << 28 // words drawn for one image, some hundred times a large page
+	maxIdle = 1 << 12 // empty parts, which cost next to no data
+)
+
+func be32(b []byte) uint32 { return binary.BigEndian.Uint32(b) }
+
+// fields reads a segment's header. After running out of data it yields zeros.
+type fields struct {
+	b     []byte
+	short bool
+}
+
+func (f *fields) take(n int) []byte {
+	if len(f.b) < n {
+		f.short = true
+		f.b = nil
+		return make([]byte, n)
+	}
+	b := f.b[:n]
+	f.b = f.b[n:]
+	return b
+}
+
+func (f *fields) u8() uint8   { return f.take(1)[0] }
+func (f *fields) u16() uint16 { return binary.BigEndian.Uint16(f.take(2)) }
+func (f *fields) u32() uint32 { return be32(f.take(4)) }
+
+func (f *fields) places(at []offset) {
+	for i := range at {
+		b := f.take(2)
+		at[i] = offset{int16(int8(b[0])), int16(int8(b[1]))}
+	}
+}
+
+type segment struct {
+	num  uint32
+	kind uint8
+	refs []uint32
+	data []byte
+	rows int // height of a region written without knowing its length, else -1
+}
+
+// next splits the first segment off b.
+func next(b []byte) (s segment, rest []byte, ok bool) {
+	f := fields{b: b}
+	s.num = f.u32()
+	flags := f.u8()
+	s.kind = flags & 63
+	var count int
+	if len(f.b) > 0 && f.b[0]>>5 == 7 {
+		count = int(f.u32() & (1<<29 - 1))
+		f.take(min((count+8)/8, len(b)))
+	} else {
+		count = int(f.u8() >> 5)
+	}
+	size := 1
+	if s.num > 65536 {
+		size = 4
+	} else if s.num > 256 {
+		size = 2
+	}
+	if count*size > len(f.b) {
+		return s, nil, false
+	}
+	s.refs = make([]uint32, count)
+	for i := range s.refs {
+		switch size {
+		case 1:
+			s.refs[i] = uint32(f.u8())
+		case 2:
+			s.refs[i] = uint32(f.u16())
+		default:
+			s.refs[i] = f.u32()
+		}
+	}
+	if flags&64 != 0 {
+		f.u32()
+	} else {
+		f.u8()
+	}
+	length := int(f.u32())
+	if f.short {
+		return s, nil, false
+	}
+	s.rows = -1
+	if length == 0xffffffff {
+		length = unknownLength(f.b)
+		if length >= 4 {
+			s.rows = int(be32(f.b[length-4:]))
+		}
+	}
+	length = min(length, len(f.b))
+	s.data = f.b[:length:length]
+	return s, f.b[length:], true
+}
+
+// unknownLength finds the end of a generic region written without its length.
+func unknownLength(b []byte) int {
+	if len(b) < 18 {
+		return len(b)
+	}
+	end := []byte{0xff, 0xac}
+	if b[17]&1 != 0 {
+		end = []byte{0, 0}
+	}
+	if i := bytes.Index(b[18:], end); i >= 0 {
+		return min(18+i+2+4, len(b))
+	}
+	return len(b)
+}
+
+// result is what other segments may refer to.
+type result struct {
+	symbols   []*Bitmap
+	isSymbols bool
+	patterns  []*Bitmap
+	table     *huffman
+	region    *Bitmap
+	gb, gr    []uint8 // states kept for another symbol dictionary
+}
+
+// Globals holds segments that several images share. It is not modified by decoding.
+type Globals struct {
+	results map[uint32]*result
+}
+
+// decoder decodes one image or one set of globals.
+type decoder struct {
+	globals *Globals
+	results map[uint32]*result
+	page    *Bitmap
+	w, h    int  // size of a page without information
+	grows   bool // the page's height is not known yet
+	used    int  // rows of a growing page that are complete
+	budget  int  // words that may still be allocated
+	work    int  // words that may still be drawn, against small symbols used absurdly often
+	pixel   uint // default pixel value
+	err     error
+
+	arena []uint64
+	blank []uint64
+	fax   []byte
+	ccitt ccitt.Decoder
+	gb    []uint8
+	gr    []uint8
+	tc    textContexts
+}
+
+func (d *decoder) warn(err error) {
+	if d.err == nil {
+		d.err = err
+	}
+}
+
+func (d *decoder) result(num uint32) *result {
+	if r := d.results[num]; r != nil {
+		return r
+	}
+	if d.globals != nil {
+		return d.globals.results[num]
+	}
+	return nil
+}
+
+func grow[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	return s[:n]
+}
+
+// contexts returns n adaptive states in their initial condition.
+func (d *decoder) contexts(s []uint8, n int) []uint8 {
+	s = grow(s, n)
+	clear(s)
+	return s
+}
+
+// bitmap returns a white bitmap.
+func (d *decoder) bitmap(w, h int) (*Bitmap, error) {
+	if w < 0 || h < 0 || w > maxSide || h > maxSide {
+		return nil, errCorrupt
+	}
+	stride := (w + 63) / 64
+	n := stride * h
+	if n > d.budget {
+		return nil, errTooLarge
+	}
+	d.budget -= n
+	const slab = 4096
+	if n > slab/4 {
+		return &Bitmap{w, h, stride, make([]uint64, n)}, nil
+	}
+	if n > len(d.arena) {
+		d.arena = make([]uint64, slab)
+	}
+	b := &Bitmap{w, h, stride, d.arena[:n:n]}
+	d.arena = d.arena[n:]
+	return b, nil
+}
+
+// ParseGlobals decodes the segments of a JBIG2Globals stream. limit bounds the
+// memory for decoded data in bytes.
+func ParseGlobals(data []byte, limit int) *Globals {
+	d := &decoder{budget: limit / 8, work: min(limit, maxWork)}
+	d.run(data)
+	return &Globals{d.results}
+}
+
+// Decode decodes the image in data. An image without page information takes the size
+// w by h. After an error the image holds what could be decoded; it is nil when that
+// is nothing.
+func Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
+	d := &decoder{globals: g, budget: limit / 8, work: min(limit, maxWork), w: w, h: h}
+	d.run(data)
+	if d.page == nil {
+		if d.err == nil {
+			d.err = errCorrupt
+		}
+		return nil, d.err
+	}
+	if d.grows {
+		rows := d.used
+		if rows == 0 {
+			rows = h
+		}
+		d.resize(min(rows, max(d.page.H, h)))
+	}
+	return d.page, d.err
+}
+
+// draw combines src into b as part of a region with many such parts.
+func (d *decoder) draw(b, src *Bitmap, x, y int, o op) error {
+	if d.work -= len(src.pix) + 16; d.work < 0 {
+		return errTooLarge
+	}
+	b.combine(src, x, y, o)
+	return nil
+}
+
+func (d *decoder) run(data []byte) {
+	d.results = make(map[uint32]*result)
+	data = data[fileHeader(data):]
+	for len(data) > 0 {
+		s, rest, ok := next(data)
+		if !ok {
+			break
+		}
+		data = rest
+		if err := d.segment(&s); err != nil {
+			d.warn(err)
+		}
+		if s.kind == 49 || s.kind == 51 {
+			break
+		}
+	}
+}
+
+// fileHeader returns the length of a file header, which embedded data should not have.
+func fileHeader(b []byte) int {
+	if !bytes.HasPrefix(b, []byte("\x97JB2\r\n\x1a\n")) || len(b) < 13 {
+		return 0
+	}
+	if b[8]&2 != 0 {
+		return 9
+	}
+	return 13
+}
+
+func (d *decoder) segment(s *segment) error {
+	var err error
+	var r *result
+	switch s.kind {
+	case 0:
+		r, err = d.symbols(s)
+	case 16:
+		r, err = d.patterns(s)
+	case 53:
+		r = new(result)
+		r.table, err = parseTable(s.data)
+	case 4, 6, 7, 20, 22, 23, 36, 38, 39, 40, 42, 43:
+		return d.region(s)
+	case 48:
+		return d.pageInfo(s)
+	case 50:
+		if len(s.data) >= 4 {
+			d.used = int(be32(s.data)) + 1
+		}
+	}
+	if err == nil && r != nil {
+		d.results[s.num] = r
+	}
+	return err
+}
+
+func (d *decoder) pageInfo(s *segment) error {
+	f := fields{b: s.data}
+	w, h := int(f.u32()), int(f.u32())
+	f.take(8)
+	flags := f.u8()
+	stripes := int(f.u16())
+	if f.short || d.page != nil {
+		return errCorrupt
+	}
+	if h == 0xffffffff {
+		d.grows = true
+		h = stripes & 0x7fff
+	}
+	d.pixel = uint(flags >> 2 & 1)
+	page, err := d.bitmap(w, h)
+	if err != nil {
+		return err
+	}
+	page.fill(d.pixel)
+	d.page = page
+	return nil
+}
+
+// resize changes the height of the page.
+func (d *decoder) resize(h int) {
+	p := d.page
+	if h <= p.H {
+		p.H, p.pix = h, p.pix[:h*p.stride]
+		return
+	}
+	b, err := d.bitmap(p.W, max(h, 2*p.H))
+	if err != nil {
+		d.warn(err)
+		return
+	}
+	b.fill(d.pixel)
+	copy(b.pix, p.pix)
+	d.page = b
+}
+
+func (d *decoder) region(s *segment) error {
+	f := fields{b: s.data}
+	w, h := int(f.u32()), int(f.u32())
+	x, y := int(int32(f.u32())), int(int32(f.u32()))
+	o := op(f.u8() & 7)
+	if s.rows >= 0 {
+		h = min(h, s.rows)
+	}
+	b, err := d.bitmap(w, h)
+	if err != nil {
+		return err
+	}
+	if d.page == nil {
+		d.warn(errCorrupt)
+		if d.page, err = d.bitmap(d.w, d.h); err != nil {
+			return err
+		}
+	}
+	if f.short {
+		return errCorrupt
+	}
+	switch s.kind {
+	case 4, 6, 7:
+		err = d.textRegion(b, &f, s.refs)
+	case 20, 22, 23:
+		err = d.halftone(b, &f, s.refs)
+	case 36, 38, 39:
+		err = d.genericRegion(b, &f)
+	default:
+		err = d.refinementRegion(b, &f, s.refs, x, y)
+	}
+	if s.kind&3 == 0 {
+		// An intermediate region, which only another one uses.
+		d.results[s.num] = &result{region: b}
+		return err
+	}
+	if d.grows && y+h > d.page.H {
+		d.resize(y + h)
+	}
+	d.page.combine(b, x, y, o)
+	return err
+}
+
+func (d *decoder) genericRegion(b *Bitmap, f *fields) error {
+	flags := f.u8()
+	if flags&1 != 0 {
+		_, err := d.mmr(b, f.b)
+		return err
+	}
+	g := generic{template: int(flags >> 1 & 3), typical: flags&8 != 0, extended: flags&16 != 0 && flags&6 == 0}
+	f.places(g.at[:g.adaptives()])
+	if f.short {
+		return errCorrupt
+	}
+	var m mq.Decoder
+	m.Reset(f.b)
+	d.gb = d.contexts(d.gb, 1<<16)
+	d.generic(b, &m, d.gb, &g)
+	if m.Exhausted() {
+		return errCorrupt
+	}
+	return nil
+}
+
+func (d *decoder) refinementRegion(b *Bitmap, f *fields, refs []uint32, x, y int) error {
+	flags := f.u8()
+	r := refinement{template: int(flags & 1), typical: flags&2 != 0, at: nominalRefinement}
+	if r.template == 0 {
+		f.places(r.at[:])
+	}
+	if f.short {
+		return errCorrupt
+	}
+	var ref *Bitmap
+	for _, num := range refs {
+		if res := d.result(num); res != nil && res.region != nil {
+			ref = res.region
+		}
+	}
+	if ref == nil {
+		var err error
+		if ref, err = d.bitmap(b.W, b.H); err != nil {
+			return err
+		}
+		ref.combine(d.page, -x, -y, opOr)
+	}
+	var m mq.Decoder
+	m.Reset(f.b)
+	d.gr = d.contexts(d.gr, 1<<13)
+	d.refine(b, ref, 0, 0, &m, d.gr, &r)
+	if m.Exhausted() {
+		return errCorrupt
+	}
+	return nil
+}
+
+func (d *decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
+	flags := f.u16()
+	t := text{
+		huffman: flags&1 != 0, refine: flags&2 != 0, logStrips: uint(flags >> 2 & 3), corner: corner(flags >> 4 & 3),
+		transposed: flags&64 != 0, op: op(flags >> 7 & 3), offset: int(int16(flags<<1) >> 11),
+		refinement: refinement{template: int(flags >> 15), at: nominalRefinement},
+	}
+	b.fill(uint(flags >> 9 & 1))
+	var choice uint16
+	if t.huffman {
+		choice = f.u16()
+	}
+	if t.refine && t.refinement.template == 0 {
+		f.places(t.refinement.at[:])
+	}
+	t.instances = int(f.u32())
+	if f.short {
+		return errCorrupt
+	}
+	var tables []*huffman
+	for _, ref := range refs {
+		switch r := d.result(ref); {
+		case r == nil:
+			d.warn(errCorrupt)
+		case r.table != nil:
+			tables = append(tables, r.table)
+		default:
+			t.symbols = append(t.symbols, r.symbols...)
+		}
+	}
+	d.gr = d.contexts(d.gr, 1<<13)
+	if !t.huffman {
+		t.idBits = log2(len(t.symbols))
+		d.tc.reset(t.idBits)
+		var m mq.Decoder
+		m.Reset(f.b)
+		return d.text(b, &t, &m, nil, &d.tc, d.gr)
+	}
+	for _, c := range []struct {
+		dst   **huffman
+		shift uint
+		mask  uint16
+		first int
+	}{{&t.firstS, 0, 3, 6}, {&t.deltaS, 2, 3, 8}, {&t.deltaT, 4, 3, 11}, {&t.width, 6, 3, 14}, {&t.height, 8, 3, 14},
+		{&t.shiftX, 10, 3, 14}, {&t.shiftY, 12, 3, 14}, {&t.length, 14, 1, 1}} {
+		v := choice >> c.shift & c.mask
+		if v != c.mask {
+			*c.dst = standard[min(c.first+int(v), 15)]
+			continue
+		}
+		if len(tables) == 0 {
+			return errCorrupt
+		}
+		*c.dst = tables[0]
+		tables = tables[1:]
+	}
+	r := &bitReader{src: f.b}
+	if t.ids = symbolCodes(r, len(t.symbols)); t.ids == nil {
+		return errCorrupt
+	}
+	r = &bitReader{src: r.rest()}
+	return d.text(b, &t, nil, r, &d.tc, d.gr)
+}
+
+// symbolCodes reads the codewords for n symbol numbers, as in 7.4.3.1.7.
+func symbolCodes(r *bitReader, n int) *prefixCode {
+	var runs [35]uint8
+	for i := range runs {
+		runs[i] = uint8(r.bits(4))
+	}
+	code := newPrefixCode(runs[:])
+	lengths := make([]uint8, 0, n)
+	for len(lengths) < n {
+		v := code.read(r)
+		if r.over {
+			return nil
+		}
+		repeat, l := 1, uint8(0)
+		switch v {
+		case 32:
+			if len(lengths) == 0 {
+				return nil
+			}
+			repeat, l = r.bits(2)+3, lengths[len(lengths)-1]
+		case 33:
+			repeat = r.bits(3) + 3
+		case 34:
+			repeat = r.bits(7) + 11
+		default:
+			l = uint8(v)
+		}
+		for range min(repeat, n-len(lengths)) {
+			lengths = append(lengths, l)
+		}
+	}
+	return newPrefixCode(lengths)
+}
