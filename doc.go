@@ -55,11 +55,12 @@ type doc struct {
 	broken  atomic.Bool // an object was not where the table says
 	rebuilt bool
 
-	mu   sync.Mutex
-	stms map[int]*objStm // nil hides members of object streams, see flat
-	bufs [][]byte        // decoded data to recycle in release
-	scan endScan
-	flat *doc // the same file seen without object streams, to load those with
+	mu     sync.Mutex
+	stms   map[int]*objStm // nil hides members of object streams, see flat
+	shared map[uint32]*sharedJBIG2
+	bufs   [][]byte // decoded data to recycle in release
+	scan   endScan
+	flat   *doc // the same file seen without object streams, to load those with
 }
 
 type objStm struct {
@@ -528,7 +529,7 @@ func (d *doc) streamBytes(v val) ([]byte, error) {
 	}
 	chain := d.filters(v)
 	raw, owned := d.decrypt(raw, v, &chain)
-	out, err := d.decodeAll(raw, &chain)
+	out, err := d.decodeAll(raw, &chain, v)
 	if owned {
 		putBuf(raw)
 	}
@@ -544,7 +545,7 @@ func (d *doc) rebuild(password string) error {
 	d.trailer, d.root = val{}, val{}
 	clear(d.xref)
 	d.xref = d.xref[:0]
-	d.stms, d.crypt = nil, nil
+	d.stms, d.crypt, d.shared = nil, nil, nil
 	b := d.data
 
 	var members []int // object streams, in file order

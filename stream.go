@@ -71,8 +71,8 @@ func (j *job) convert(s *scratch) {
 	var kept filter // the last filter, whose prediction the data still carries
 	for !c.passthrough() {
 		f := c.f[0]
-		out, err := j.d.decodeOne(f, data)
-		if err == errFilter {
+		out, _ := j.d.decodeOne(f, data, j.v)
+		if out == nil {
 			break
 		}
 		if f.id == filterFlate || f.id == filterLZW || f.id == filterBrotli {

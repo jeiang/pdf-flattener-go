@@ -2,9 +2,12 @@ package flatten
 
 import (
 	"errors"
+	"sync"
 
+	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/codec"
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
+	"github.com/jeiang/pdf-flattener-go/internal/jbig2"
 )
 
 type filterID uint8
@@ -177,22 +180,22 @@ func (d *doc) decrypt(raw []byte, v val, c *chain) (out []byte, owned bool) {
 var errFilter = errors.New("filter does not produce plain data")
 
 func (d *doc) predictor(parms val) codec.Predictor {
-	p := codec.Predictor{Kind: 1, Colors: 1, Bits: 8, Columns: 1}
-	if !parms.isDict() {
-		return p
+	return codec.Predictor{
+		Kind:    d.intOr(parms, "Predictor", 1),
+		Colors:  d.intOr(parms, "Colors", 1),
+		Bits:    d.intOr(parms, "BitsPerComponent", 8),
+		Columns: d.intOr(parms, "Columns", 1),
 	}
-	for key, dst := range map[string]*int{"Predictor": &p.Kind, "Colors": &p.Colors, "BitsPerComponent": &p.Bits, "Columns": &p.Columns} {
-		if n, ok := d.get(parms, key).integer(); ok {
-			*dst = n
-		}
-	}
-	return p
 }
 
-// decodeOne applies one general-purpose filter, leaving any prediction in place.
+// decodeOne applies one filter of the stream v, leaving any prediction in place.
 // The result is a pooled buffer.
-func (d *doc) decodeOne(f filter, data []byte) ([]byte, error) {
+func (d *doc) decodeOne(f filter, data []byte, v val) ([]byte, error) {
 	switch f.id {
+	case filterCCITT:
+		return d.decodeCCITT(f.parms, data, v)
+	case filterJBIG2:
+		return d.decodeJBIG2(f.parms, data, v)
 	case filterFlate:
 		z := decoders.Get().(*flate.Decoder)
 		defer decoders.Put(z)
@@ -210,16 +213,86 @@ func (d *doc) decodeOne(f filter, data []byte) ([]byte, error) {
 	return nil, errFilter
 }
 
+func (d *doc) intOr(v val, key string, otherwise int) int {
+	if n, ok := d.get(v, key).integer(); ok {
+		return n
+	}
+	return otherwise
+}
+
+func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
+	p := ccitt.Params{
+		K:         d.intOr(parms, "K", 0),
+		Columns:   d.intOr(parms, "Columns", 1728),
+		Rows:      d.intOr(parms, "Rows", 0),
+		ByteAlign: d.get(parms, "EncodedByteAlign").boolean(),
+		BlackIs1:  d.get(parms, "BlackIs1").boolean(),
+	}
+	if w, h := d.intOr(v, "Width", 0), d.intOr(v, "Height", 0); w > 0 && h > 0 && p.Columns > 0 {
+		// The image takes as many bytes as it needs, however they divide into rows.
+		stride := (p.Columns + 7) / 8
+		p.Rows = ((w+7)/8*h + stride - 1) / stride
+	}
+	c := faxDecoders.Get().(*ccitt.Decoder)
+	defer faxDecoders.Put(c)
+	out, _, err := c.Decode(getBuf(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, d.limit)
+	return out, err
+}
+
+var faxDecoders = sync.Pool{New: func() any { return new(ccitt.Decoder) }}
+
+// sharedJBIG2 is a JBIG2Globals stream, decoded once for all images that use it.
+type sharedJBIG2 struct {
+	once sync.Once
+	g    *jbig2.Globals
+}
+
+func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
+	var globals *jbig2.Globals
+	if ref := parms.raw("JBIG2Globals"); !ref.isNull() {
+		num := uint32(ref.ref())
+		d.mu.Lock()
+		s := d.shared[num]
+		if s == nil {
+			if d.shared == nil {
+				d.shared = make(map[uint32]*sharedJBIG2)
+			}
+			s = new(sharedJBIG2)
+			d.shared[num] = s
+		}
+		d.mu.Unlock()
+		s.once.Do(func() {
+			if b, _ := d.streamBytes(d.deref(ref)); b != nil {
+				s.g = jbig2.ParseGlobals(b, d.limit)
+				putBuf(b)
+			}
+		})
+		globals = s.g
+	}
+	w, h := d.intOr(v, "Width", 0), d.intOr(v, "Height", 0)
+	b, err := jbig2.Decode(data, globals, w, h, d.limit)
+	if b == nil {
+		return nil, err
+	}
+	if w <= 0 || h <= 0 {
+		w, h = b.W, b.H
+	}
+	if (w+7)/8 > d.limit/h {
+		return nil, errFilter
+	}
+	return b.Append(getBuf((w+7)/8*h+8), w, h), err
+}
+
 // decodeAll applies every filter of c and undoes predictions. The result is a
 // pooled buffer that does not share memory with data. On error it holds what
 // could be decoded.
-func (d *doc) decodeAll(data []byte, c *chain) ([]byte, error) {
+func (d *doc) decodeAll(data []byte, c *chain, v val) ([]byte, error) {
 	if c.n == 0 {
 		return append(getBuf(len(data)), data...), nil
 	}
 	var firstErr error
 	for i, f := range c.list() {
-		out, err := d.decodeOne(f, data)
+		out, err := d.decodeOne(f, data, v)
 		if i > 0 {
 			putBuf(data)
 		}
