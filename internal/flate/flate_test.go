@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
 )
 
 // samples covers the shapes that select different decoder paths: runs, short
@@ -126,6 +127,28 @@ func TestDeflateDecodesWithStandardLibrary(t *testing.T) {
 	}
 }
 
+// TestStaysInside has input and output end where nothing may be read or written.
+func TestStaysInside(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	in, out := guard.New(1<<19), guard.New(1<<19)
+	var e Encoder
+	var d Decoder
+	for name, want := range samples() {
+		want = want[:min(len(want), 1<<19-rng.IntN(20))]
+		enc := e.Zlib(nil, in.Put(want))
+		for i := range 60 {
+			src, size := enc, len(want)
+			if i > 0 {
+				src, size = enc[:rng.IntN(len(enc))], rng.IntN(len(want)+1)
+			}
+			got, err := d.Zlib(out.Put(make([]byte, size))[:0], in.Put(src), 0)
+			if n := min(len(got), len(want)); !bytes.Equal(got[:n], want[:n]) || i == 0 && (err != nil || n < len(want)) {
+				t.Fatalf("%s: %d of %d bytes: %v", name, len(src), len(enc), err)
+			}
+		}
+	}
+}
+
 func FuzzDeflate(f *testing.F) {
 	for _, s := range samples() {
 		f.Add(s[:min(len(s), 5000)])
@@ -167,6 +190,7 @@ func unfilter(t *testing.T, b []byte, stride int) (rows []byte) {
 func TestRows(t *testing.T) {
 	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
 	wide := cpu.AVX2
+	region, other := guard.New(1<<20), guard.New(1<<20)
 	var e Encoder
 	for seed := range uint64(1500) {
 		rng := rand.New(rand.NewPCG(seed, 0))
@@ -174,7 +198,7 @@ func TestRows(t *testing.T) {
 		if seed%50 == 0 {
 			stride += 2000 // more than one code covers
 		}
-		rows := make([]byte, stride*(1+rng.IntN(300)))
+		rows := region.Put(make([]byte, stride*(1+rng.IntN(300))))
 		same, busy := rng.IntN(100), 1+rng.IntN(stride+1)
 		for y := 0; y < len(rows); y += stride {
 			row := rows[y : y+stride]
@@ -211,6 +235,7 @@ func TestRows(t *testing.T) {
 				words = append(words, binary.BigEndian.Uint64(row))
 			}
 		}
+		words = guard.Put(other, words)
 		for _, cpu.AVX2 = range []bool{false, wide} {
 			if got := e.Words([]byte("prefix"), words, step, stride); filtered && !bytes.Equal(got, out) || !filtered && got != nil {
 				t.Fatalf("seed %d, vectors %v: rows of words give something else", seed, cpu.AVX2)
@@ -235,9 +260,10 @@ func TestRows(t *testing.T) {
 
 func TestChecksum(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
+	region := guard.New(1 << 17)
 	b := bytes.Repeat([]byte{255}, 100_000)
 	for i := range 2000 {
-		p := b[rng.IntN(100):][:rng.IntN(1<<rng.IntN(17))]
+		p := region.Put(b[rng.IntN(100):][:rng.IntN(1<<rng.IntN(17))])
 		if i == 1000 {
 			for k := range b {
 				b[k] = byte(rng.Uint32())

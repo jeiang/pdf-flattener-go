@@ -352,6 +352,9 @@ func (d *Decoder) block(r *lsb.Reader, out []byte, op, limit int) ([]byte, int, 
 		}
 		n := int(e >> 16)
 		if e&eLitLen != 0 {
+			if r.Overrun() {
+				return out, op, ErrCorrupt
+			}
 			out[op] = byte(e >> lit2Shift)
 			op++
 			n &= 0x7f

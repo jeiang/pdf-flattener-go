@@ -61,6 +61,7 @@ func (d *Decoder) reset(src []byte, columns int) {
 	*d = Decoder{src: src, columns: int32(columns), ref: d.ref, cur: d.cur, row: d.row, list: d.list}
 	size := columns + lead + padding
 	if cap(d.ref) < size {
+		// The vector code tells colors by the address, for which Go aligns these to 8 bytes.
 		d.ref, d.cur = make([]int32, size), make([]int32, size)
 	}
 	d.ref, d.cur = d.ref[:size], d.cur[:size]

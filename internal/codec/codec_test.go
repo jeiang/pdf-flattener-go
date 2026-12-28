@@ -1,0 +1,138 @@
+package codec
+
+import (
+	"bytes"
+	"compress/lzw"
+	"encoding/ascii85"
+	"encoding/hex"
+	"math/rand/v2"
+	"testing"
+
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
+)
+
+// text returns n bytes with repetitions of all kinds.
+func text(r *rand.Rand, n int) (b []byte) {
+	for len(b) < n {
+		switch k := 1 + r.IntN(300); r.IntN(4) {
+		case 0:
+			b = append(b, bytes.Repeat([]byte{byte(r.Uint32())}, k)...)
+		case 1:
+			for range k {
+				b = append(b, byte(r.Uint32()))
+			}
+		default:
+			if len(b) > 0 {
+				at := r.IntN(len(b))
+				b = append(b, b[at:min(len(b), at+k)]...)
+			}
+		}
+	}
+	return b[:n]
+}
+
+// tiffLZW compresses the way PDF wants it by default: codes get longer one code early.
+func tiffLZW(b []byte) (out []byte) {
+	var acc uint32
+	var bits uint
+	width := uint(9)
+	put := func(code int) {
+		acc = acc<<width | uint32(code)
+		for bits += width; bits >= 8; bits -= 8 {
+			out = append(out, byte(acc>>(bits-8)))
+		}
+	}
+	table := map[string]int{}
+	put(256)
+	cur := []byte{}
+	code := func(s []byte) int {
+		if len(s) == 1 {
+			return int(s[0])
+		}
+		return table[string(s)]
+	}
+	for _, c := range b {
+		next := append(cur[:len(cur):len(cur)], c)
+		if _, ok := table[string(next)]; ok || len(next) == 1 {
+			cur = next
+			continue
+		}
+		put(code(cur))
+		table[string(next)] = 258 + len(table)
+		switch len(table) + 258 {
+		case 512, 1024, 2048:
+			width++
+		case 4095:
+			put(256)
+			clear(table)
+			width = 9
+		}
+		cur = []byte{c}
+	}
+	if len(cur) > 0 {
+		put(code(cur))
+		if n := len(table) + 259; n == 512 || n == 1024 || n == 2048 { // the decoder adds one more
+			width++
+		}
+	}
+	put(257)
+	return append(out, byte(acc<<(8-bits)))
+}
+
+// TestDecoders compares the decoders with what encoders were given, also for input that
+// is cut short, and with input and output that end where nothing may be touched.
+func TestDecoders(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	in, out := guard.New(1<<18), guard.New(1<<17)
+	decoders := map[string]struct {
+		encode func([]byte) []byte
+		decode func(dst, src []byte, limit int) ([]byte, error)
+	}{
+		"LZW": {tiffLZW, func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, true, limit) }},
+		"LZW, late": {func(b []byte) []byte {
+			var w bytes.Buffer
+			e := lzw.NewWriter(&w, lzw.MSB, 8)
+			e.Write(b)
+			e.Close()
+			return w.Bytes()
+		}, func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, false, limit) }},
+		"ASCII85": {func(b []byte) []byte {
+			var w bytes.Buffer
+			e := ascii85.NewEncoder(&w)
+			e.Write(b)
+			e.Close()
+			return append(w.Bytes(), "~>"...)
+		}, func(dst, src []byte, _ int) ([]byte, error) { return ASCII85(dst, src) }},
+		"hexadecimal": {func(b []byte) []byte { return append(hex.AppendEncode(nil, b), '>') },
+			func(dst, src []byte, _ int) ([]byte, error) { return Hex(dst, src) }},
+		"run lengths": {func(b []byte) (out []byte) {
+			for len(b) > 0 {
+				n := 1
+				for n < 128 && n < len(b) && b[n] == b[0] {
+					n++
+				}
+				if n > 1 {
+					out, b = append(out, byte(257-n), b[0]), b[n:]
+					continue
+				}
+				n = min(len(b), 1+r.IntN(128))
+				out, b = append(append(out, byte(n-1)), b[:n]...), b[n:]
+			}
+			return append(out, 128)
+		}, RunLength},
+	}
+	for name, d := range decoders {
+		for i := range 300 {
+			want := text(r, r.IntN(1<<(1+i%16)))
+			src := d.encode(want)
+			got, err := d.decode(out.Put(make([]byte, len(want)))[:0], in.Put(src), 1<<20)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("%s: %d bytes come back as %d: %v", name, len(want), len(got), err)
+			}
+			got, _ = d.decode(out.Put(make([]byte, r.IntN(len(want)+1)))[:0], in.Put(src[:r.IntN(len(src))]), 1<<20)
+			if len(got) > len(want) && name != "ASCII85" && name != "hexadecimal" || !bytes.HasPrefix(want, got[:min(len(got), max(0, len(want)-4), max(0, len(got)-4))]) {
+				t.Fatalf("%s: input cut short gives %d other bytes", name, len(got))
+			}
+		}
+	}
+}

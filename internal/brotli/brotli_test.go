@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
 )
 
 // The tables of the specification come with check values.
@@ -47,6 +49,7 @@ func TestDecode(t *testing.T) {
 		t.Fatal("no test files")
 	}
 	var d Decoder
+	region := guard.New(1 << 17)
 	for _, name := range names {
 		src, err := os.ReadFile(name)
 		if err != nil {
@@ -65,7 +68,7 @@ func TestDecode(t *testing.T) {
 			t.Errorf("%s: %v for a limit that is too low", name, err)
 		}
 		for n := 0; n < len(src); n += 1 + n/9 {
-			short, err := d.Decode(nil, src[:n], want.size)
+			short, err := d.Decode(nil, region.Put(src[:n]), want.size)
 			if err != ErrCorrupt {
 				t.Errorf("%s: %v for the first %d bytes", name, err, n)
 			}

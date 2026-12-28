@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
 )
 
 // The test sequence of T.88, H.2.
@@ -149,6 +150,7 @@ func TestWide(t *testing.T) {
 		t.Skip("no vector code here")
 	}
 	defer func() { cpu.AVX2 = true }()
+	region := guard.New(400)
 	for seed := range int64(3000) {
 		r := rand.New(rand.NewSource(seed))
 		src := make([]byte, r.Intn(400))
@@ -160,6 +162,7 @@ func TestWide(t *testing.T) {
 				src[i] = 0xff >> (i & 1)
 			}
 		}
+		src = region.Put(src)
 		bits := 2 + seed%3
 		mask := uint64(1)<<bits - 1
 		u := make([]uint16, 63)

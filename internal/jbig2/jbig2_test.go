@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
 )
 
@@ -44,12 +45,21 @@ func TestSuiteDecodesToOneImage(t *testing.T) {
 			t.Errorf("%s: differs in %d of %d bytes", name, differences(got, want), len(want))
 		}
 	}
+	// What is cut short must not lead beyond its end.
+	region := guard.New(1 << 20)
+	for _, name := range files {
+		data, _ := os.ReadFile(name)
+		for n := len(data); n > 0; n -= 1 + n/23 {
+			d.Decode(region.Put(data[:n]), nil, 399, 400, 1<<24)
+		}
+	}
 }
 
 // Generic regions decode by runs and vector code. The result has to be what decoding
 // pixel by pixel gives, down to the contexts and the position in the data.
 func TestGenericMatchesPixelByPixel(t *testing.T) {
 	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
+	region := guard.New(1 << 12)
 	for _, wide := range []bool{false, cpu.AVX2} {
 		cpu.AVX2 = wide
 		d := &Decoder{}
@@ -72,6 +82,7 @@ func TestGenericMatchesPixelByPixel(t *testing.T) {
 			got, want := &Bitmap{w, h, stride, make([]uint64, stride*h)}, &Bitmap{w, h, stride, make([]uint64, stride*h)}
 			g := &generic{template: int(seed & 3), typical: seed&16 != 0}
 			g.at = g.places()
+			data = region.Put(data[:r.Intn(len(data))])
 			var m1, m2 mq.Decoder
 			m1.Reset(data)
 			m2.Reset(data)

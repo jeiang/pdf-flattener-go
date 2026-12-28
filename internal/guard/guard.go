@@ -6,6 +6,7 @@ package guard
 import (
 	"os"
 	"syscall"
+	"unsafe"
 )
 
 // Region is memory that ends at a page nothing can access.
@@ -26,8 +27,15 @@ func New(size int) Region {
 }
 
 // Put copies b to the end of the region, over what was there.
-func (r Region) Put(b []byte) []byte {
-	out := r[len(r)-len(b):]
-	copy(out, b)
+func (r Region) Put(b []byte) []byte { return Put(r, b) }
+
+// Put is like the method for other types than bytes.
+func Put[T any](r Region, v []T) []T {
+	if len(v) == 0 {
+		return v
+	}
+	size := len(v) * int(unsafe.Sizeof(v[0]))
+	out := unsafe.Slice((*T)(unsafe.Pointer(&r[len(r)-size])), len(v))
+	copy(out, v)
 	return out
 }
