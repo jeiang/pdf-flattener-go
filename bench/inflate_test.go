@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jeiang/pdf-flattener-go/internal/brotli"
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 )
 
@@ -44,6 +45,24 @@ func BenchmarkInflate(b *testing.B) {
 	for b.Loop() {
 		for _, s := range streams {
 			buf, _ = d.Zlib(buf[:0], s, 0)
+		}
+	}
+}
+
+func BenchmarkBrotli(b *testing.B) {
+	streams := readPack(b)
+	var d brotli.Decoder
+	var buf []byte
+	total := 0
+	for _, s := range streams {
+		buf, _ = d.Decode(buf[:0], s, 1<<30)
+		total += len(buf)
+	}
+	b.SetBytes(int64(total))
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, s := range streams {
+			buf, _ = d.Decode(buf[:0], s, 1<<30)
 		}
 	}
 }

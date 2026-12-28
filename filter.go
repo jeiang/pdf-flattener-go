@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/jeiang/pdf-flattener-go/internal/brotli"
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/codec"
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
@@ -200,6 +201,10 @@ func (d *doc) decodeOne(f filter, data []byte, v val) ([]byte, error) {
 		z := decoders.Get().(*flate.Decoder)
 		defer decoders.Put(z)
 		return z.Zlib(getBuf(4*len(data)+512), data, d.limit)
+	case filterBrotli:
+		b := brotliDecoders.Get().(*brotli.Decoder)
+		defer brotliDecoders.Put(b)
+		return b.Decode(getBuf(4*len(data)+512), data, d.limit)
 	case filterLZW:
 		early, ok := d.get(f.parms, "EarlyChange").integer()
 		return codec.LZW(getBuf(4*len(data)+64), data, !ok || early != 0, d.limit)
@@ -239,7 +244,10 @@ func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
 	return out, err
 }
 
-var faxDecoders = sync.Pool{New: func() any { return new(ccitt.Decoder) }}
+var (
+	faxDecoders    = sync.Pool{New: func() any { return new(ccitt.Decoder) }}
+	brotliDecoders = sync.Pool{New: func() any { return new(brotli.Decoder) }}
+)
 
 // sharedJBIG2 is a JBIG2Globals stream, decoded once for all images that use it.
 type sharedJBIG2 struct {

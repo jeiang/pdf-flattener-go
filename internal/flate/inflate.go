@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math/bits"
 	"unsafe"
+
+	"github.com/jeiang/pdf-flattener-go/internal/lsb"
 )
 
 var (
@@ -124,48 +126,6 @@ const (
 	loopBad         // a distance reaches before the output
 )
 
-// bitReader supplies bits lowest first, and zeros past the end of src.
-type bitReader struct {
-	src    []byte
-	pos    int
-	buf    uint64
-	n      uint // valid bits in buf, bits above them are zero
-	excess int  // zero bytes supplied past the end
-}
-
-func (r *bitReader) refill() {
-	if len(r.src)-r.pos >= 8 {
-		r.buf |= load64(r.src, r.pos) << (r.n & 63)
-		r.pos += int((63 - r.n) >> 3)
-		r.n |= 56
-		r.buf &= 1<<(r.n&63) - 1
-		return
-	}
-	r.refillEnd()
-}
-
-func (r *bitReader) refillEnd() {
-	for r.n < 56 {
-		if r.pos < len(r.src) {
-			r.buf |= uint64(r.src[r.pos]) << r.n
-			r.pos++
-		} else {
-			r.excess++
-		}
-		r.n += 8
-	}
-}
-
-func (r *bitReader) take(n uint) uint {
-	v := uint(r.buf & (1<<(n&63) - 1))
-	r.buf >>= n & 63
-	r.n -= n
-	return v
-}
-
-// overrun reports whether bits past the end of src have been consumed.
-func (r *bitReader) overrun() bool { return r.excess > int(r.n>>3) }
-
 // Zlib appends the decoded form of the zlib stream src to dst, up to limit
 // bytes of it (0 means no limit). A wrong header or checksum is tolerated. On
 // error it returns what was decoded before the fault.
@@ -202,17 +162,17 @@ func (d *Decoder) Inflate(dst, src []byte, limit int) ([]byte, int, error) {
 		dst = grown
 	}
 	out, op := dst[:cap(dst)], start
-	r := bitReader{src: src}
+	r := lsb.Reader{Src: src}
 	for {
-		r.refill()
-		if r.overrun() {
-			return out[:op], r.pos, ErrCorrupt
+		r.Refill()
+		if r.Overrun() {
+			return out[:op], r.Pos, ErrCorrupt
 		}
-		final := r.take(1) != 0
+		final := r.Take(1) != 0
 		var err error
-		switch r.take(2) {
+		switch r.Take(2) {
 		case 0:
-			out, op, err = r.stored(out, op, start+limit)
+			out, op, err = stored(&r, out, op, start+limit)
 		case 1:
 			if !d.fixed {
 				d.loadFixed()
@@ -227,21 +187,20 @@ func (d *Decoder) Inflate(dst, src []byte, limit int) ([]byte, int, error) {
 			err = ErrCorrupt
 		}
 		if err != nil {
-			return out[:op], r.pos, err
+			return out[:op], r.Pos, err
 		}
 		if final {
-			return out[:op], r.pos - (int(r.n>>3) - r.excess), nil
+			return out[:op], r.Used(), nil
 		}
 	}
 }
 
-func (r *bitReader) stored(out []byte, op, limit int) ([]byte, int, error) {
-	if r.overrun() {
+func stored(r *lsb.Reader, out []byte, op, limit int) ([]byte, int, error) {
+	if r.Overrun() {
 		return out, op, ErrCorrupt
 	}
-	r.pos -= int(r.n>>3) - r.excess
-	r.buf, r.n, r.excess = 0, 0, 0
-	rest := r.src[r.pos:]
+	r.Align()
+	rest := r.Src[r.Pos:]
 	if len(rest) < 4 {
 		return out, op, ErrCorrupt
 	}
@@ -261,20 +220,20 @@ func (r *bitReader) stored(out []byte, op, limit int) ([]byte, int, error) {
 		out = regrow(out, op, n)
 	}
 	copy(out[op:], rest[:n])
-	r.pos += 4 + n
+	r.Pos += 4 + n
 	return out, op + n, err
 }
 
 // readCodes reads a dynamic block's code lengths and builds its tables.
-func (d *Decoder) readCodes(r *bitReader, room int) error {
-	nlit := int(r.take(5)) + 257
-	ndist := int(r.take(5)) + 1
-	npre := int(r.take(4)) + 4
+func (d *Decoder) readCodes(r *lsb.Reader, room int) error {
+	nlit := int(r.Take(5)) + 257
+	ndist := int(r.Take(5)) + 1
+	npre := int(r.Take(4)) + 4
 	var pre [19]uint8
-	pre[preOrder[0]] = uint8(r.take(3))
-	r.refill()
+	pre[preOrder[0]] = uint8(r.Take(3))
+	r.Refill()
 	for _, sym := range preOrder[1:npre] {
-		pre[sym] = uint8(r.take(3))
+		pre[sym] = uint8(r.Take(3))
 	}
 	d.fixed = false
 	if !d.build(d.pre[:], pre[:], preResults[:], preBits, 7, nil) {
@@ -283,15 +242,15 @@ func (d *Decoder) readCodes(r *bitReader, room int) error {
 	lens := &d.lens
 	total := nlit + ndist
 	for i := 0; i < total; {
-		if r.n < 14 {
-			r.refill()
-			if r.overrun() {
+		if r.N < 14 {
+			r.Refill()
+			if r.Overrun() {
 				return ErrCorrupt
 			}
 		}
-		e := d.pre[r.buf&(1<<preBits-1)]
-		r.buf >>= e & 63
-		r.n -= uint(e & 63)
+		e := d.pre[r.Buf&(1<<preBits-1)]
+		r.Buf >>= e & 63
+		r.N -= uint(e & 63)
 		sym := e >> 16
 		if sym < 16 {
 			lens[i] = uint8(sym)
@@ -306,11 +265,11 @@ func (d *Decoder) readCodes(r *bitReader, room int) error {
 				return ErrCorrupt
 			}
 			v = lens[i-1]
-			n = 3 + int(r.take(2))
+			n = 3 + int(r.Take(2))
 		case 17:
-			n = 3 + int(r.take(3))
+			n = 3 + int(r.Take(3))
 		default:
-			n = 11 + int(r.take(7))
+			n = 11 + int(r.Take(7))
 		}
 		run := lens[i : i+n]
 		for k := range run {
@@ -323,7 +282,7 @@ func (d *Decoder) readCodes(r *bitReader, room int) error {
 	}
 	// Compound entries cost table space and time, which a short block never earns back.
 	lb := uint(litSmallBits)
-	if len(r.src)-r.pos >= 1024 && room >= outSlack {
+	if len(r.Src)-r.Pos >= 1024 && room >= outSlack {
 		lb = litBits
 	}
 	if !d.build(d.dist[:], lens[nlit:total], distResults[:], distBits, 15, nil) ||
@@ -334,7 +293,7 @@ func (d *Decoder) readCodes(r *bitReader, room int) error {
 }
 
 // block decodes literals and matches up to and including the end-of-block symbol.
-func (d *Decoder) block(r *bitReader, out []byte, op, limit int) ([]byte, int, error) {
+func (d *Decoder) block(r *lsb.Reader, out []byte, op, limit int) ([]byte, int, error) {
 	mask := uint64(1)<<(d.lbits&63) - 1
 	for {
 		if len(out)-op < outSlack {
@@ -343,15 +302,15 @@ func (d *Decoder) block(r *bitReader, out []byte, op, limit int) ([]byte, int, e
 		if op > limit {
 			return out, limit, ErrTooLarge
 		}
-		if len(r.src)-r.pos > inSlack {
+		if len(r.Src)-r.Pos > inSlack {
 			s := &d.loop
-			s.in, s.inPos, s.inEnd = unsafe.Pointer(unsafe.SliceData(r.src)), r.pos, len(r.src)-inSlack
+			s.in, s.inPos, s.inEnd = unsafe.Pointer(unsafe.SliceData(r.Src)), r.Pos, len(r.Src)-inSlack
 			s.out, s.outPos, s.outEnd = unsafe.Pointer(unsafe.SliceData(out)), op, len(out)-outSlack+1
-			s.buf, s.nbits, s.mask = r.buf, uint64(r.n), mask
+			s.buf, s.nbits, s.mask = r.Buf, uint64(r.N), mask
 			s.lit, s.dist = &d.lit, &d.dist
 			res := loop(s)
-			r.n, r.pos, op = uint(s.nbits&63), s.inPos, s.outPos
-			r.buf = s.buf & (1<<r.n - 1)
+			r.N, r.Pos, op = uint(s.nbits&63), s.inPos, s.outPos
+			r.Buf = s.buf & (1<<r.N - 1)
 			s.in, s.out = nil, nil
 			switch res {
 			case loopEnd:
@@ -365,22 +324,22 @@ func (d *Decoder) block(r *bitReader, out []byte, op, limit int) ([]byte, int, e
 			continue
 		}
 
-		r.refill()
-		e := d.lit[r.buf&mask]
+		r.Refill()
+		e := d.lit[r.Buf&mask]
 		if e&(eLiteral|eSub) == eSub {
-			r.take(uint(e & 63))
-			e = d.lit[uint64(e>>16)+r.buf&(1<<(e>>8&15)-1)]
+			r.Take(uint(e & 63))
+			e = d.lit[uint64(e>>16)+r.Buf&(1<<(e>>8&15)-1)]
 		}
-		saved := r.buf
-		r.take(uint(e & 63))
+		saved := r.Buf
+		r.Take(uint(e & 63))
 		if e&(eLiteral|eExcept) == eExcept {
-			if r.overrun() {
+			if r.Overrun() {
 				return out, op, ErrCorrupt
 			}
 			return out, min(op, limit), nil
 		}
 		if e&eLiteral != 0 {
-			if r.overrun() {
+			if r.Overrun() {
 				return out, op, ErrCorrupt
 			}
 			out[op] = byte(e >> lit1Shift)
@@ -398,14 +357,14 @@ func (d *Decoder) block(r *bitReader, out []byte, op, limit int) ([]byte, int, e
 			n &= 0x7f
 		}
 		n += int(saved&(1<<(e&63)-1)) >> (e >> 8 & 15)
-		r.refill()
-		e = d.dist[r.buf&(1<<distBits-1)]
+		r.Refill()
+		e = d.dist[r.Buf&(1<<distBits-1)]
 		if e&eExcept != 0 {
-			r.take(distBits)
-			e = d.dist[uint64(e>>16)+r.buf&(1<<(e>>8&15)-1)]
+			r.Take(distBits)
+			e = d.dist[uint64(e>>16)+r.Buf&(1<<(e>>8&15)-1)]
 		}
-		dist := int(e>>16) + int(r.take(uint(e&63)))>>(e>>8&15)
-		if dist > op || r.overrun() {
+		dist := int(e>>16) + int(r.Take(uint(e&63)))>>(e>>8&15)
+		if dist > op || r.Overrun() {
 			return out, op, ErrCorrupt
 		}
 		for i := range n {
@@ -629,8 +588,4 @@ func (p *pairSet) fill(table []uint32, n uint) {
 			}
 		}
 	}
-}
-
-func load64(b []byte, i int) uint64 {
-	return *(*uint64)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(b)), i))
 }

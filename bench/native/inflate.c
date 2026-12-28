@@ -1,5 +1,5 @@
 // Decodes a streampack file with one native library, chosen at build time with
-// -DUSE_LIBDEFLATE, -DUSE_ZLIBNG, or -DUSE_ZLIB, for comparison with ours.
+// -DUSE_LIBDEFLATE, -DUSE_ZLIBNG, -DUSE_ZLIB, or -DUSE_BROTLI, for comparison with ours.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +26,13 @@ static size_t decode(unsigned char *in, size_t n, unsigned char *out, size_t cap
 	z.next_in = in, z.avail_in = n, z.next_out = out, z.avail_out = cap;
 	zng_inflate(&z, Z_FINISH);
 	return z.total_out;
+}
+#elif defined(USE_BROTLI)
+#include <brotli/decode.h>
+#define NAME "brotli"
+static size_t decode(unsigned char *in, size_t n, unsigned char *out, size_t cap) {
+	BrotliDecoderDecompress(n, in, &cap, out);
+	return cap;
 }
 #else
 #include <zlib.h>
