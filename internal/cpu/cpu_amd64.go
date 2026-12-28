@@ -16,8 +16,10 @@ func init() {
 	if c1&osxsave == 0 || c1&avx == 0 || xgetbv()&6 != 6 {
 		return
 	}
-	_, b7, _, _ := cpuid(7, 0)
+	_, b7, c7, _ := cpuid(7, 0)
 	_, _, cx, _ := cpuid(0x80000001, 0)
 	const bmi1, avx2, bmi2, lzcnt = 1 << 3, 1 << 5, 1 << 8, 1 << 5
 	AVX2 = b7&(bmi1|avx2|bmi2) == bmi1|avx2|bmi2 && c1&(fma|movbe) == fma|movbe && cx&lzcnt != 0
+	const f, dq, bw, vl, vbmi, vbmi2 = 1 << 16, 1 << 17, 1 << 30, 1 << 31, 1 << 1, 1 << 6
+	AVX512 = AVX2 && xgetbv()&0xe6 == 0xe6 && b7&(f|dq|bw|vl) == f|dq|bw|vl && c7&(vbmi|vbmi2) == vbmi|vbmi2
 }

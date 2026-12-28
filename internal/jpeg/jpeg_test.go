@@ -117,3 +117,113 @@ func TestWide(t *testing.T) {
 		}
 	}
 }
+
+// TestStrips compares the vector code for whole strips with the rest, on blocks of a few
+// frequencies, which leave long runs of zeros, and on noise.
+func TestStrips(t *testing.T) {
+	if !cpu.AVX2 {
+		t.Skip("no vector code for this machine")
+	}
+	defer func(v bool) { cpu.AVX2, cpu.AVX512 = true, v }(cpu.AVX512)
+	r := rand.New(rand.NewPCG(5, 6))
+	region := guard.New(1 << 20)
+	levels := []struct{ avx2, avx512 bool }{{false, false}, {true, false}, {true, cpu.AVX512}}
+	for n := range 400 {
+		e := Encoder{Width: 1 + r.IntN(700), Height: 16, Components: []int{1, 3, 4}[r.IntN(3)]}
+		for i := range 64 {
+			top := []int{1, 4, 255}[r.IntN(3)]
+			e.Quant[0][i], e.Quant[1][i] = uint8(1+r.IntN(top)), uint8(1+r.IntN(top))
+		}
+		stride := (e.Width+7)&^7 + 8*r.IntN(3)
+		strips := make([][][]float32, 2)
+		for i := range strips {
+			strips[i] = make([][]float32, e.Components)
+			for c := range strips[i] {
+				p := make([]float32, 7*stride+(e.Width+7)&^7)
+				size := math.Exp2(r.Float64()*14 - 3)
+				for x := 0; x < e.Width; x += 8 {
+					for range r.IntN(6) {
+						u, v, a := r.IntN(8), r.IntN(8), size*r.NormFloat64()
+						for k := range 64 {
+							p[k/8*stride+x+k%8] += float32(a * math.Cos(float64(2*(k%8)+1)*float64(u)*math.Pi/16) * math.Cos(float64(2*(k/8)+1)*float64(v)*math.Pi/16))
+						}
+					}
+				}
+				if n%4 == 0 {
+					for i := range p {
+						p[i] = float32(size * r.NormFloat64())
+					}
+				}
+				strips[i][c] = p
+			}
+		}
+		var want []byte
+		for _, level := range levels {
+			cpu.AVX2, cpu.AVX512 = level.avx2, level.avx512
+			e.Start(nil)
+			for _, planes := range strips {
+				run := NewRun()
+				at := region
+				in := make([][]float32, len(planes))
+				for c, p := range planes {
+					in[c] = guard.Put(at, p)
+					at = at[:len(at)-4*len(p)]
+				}
+				e.Strip(run, in, stride)
+				e.Add(run)
+			}
+			got := e.Finish()
+			if want == nil {
+				want = got
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("image %d, %dx%d: %+v gives something else", n, e.Width, e.Components, level)
+			}
+		}
+	}
+}
+
+// TestWrite compares the scan with one made bit by bit.
+func TestWrite(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	for range 500 {
+		tokens := make([]uint32, 1+r.IntN(3*writeSize/2))
+		few := 1 + r.IntN(200)
+		for i := range tokens {
+			s := uint32(r.IntN(few))
+			tokens[i] = r.Uint32()&(1<<(s&15)-1)<<16 | uint32(r.IntN(4))<<symbolBits | s
+		}
+		e := Encoder{Width: 8, Height: 8, Components: 3}
+		e.Start(nil)
+		run := NewRun()
+		run.tokens = append(run.tokens, tokens...)
+		e.waiting = append(e.waiting, run)
+		e.begin(0)
+		start := len(e.out)
+		var want []byte
+		b, n := byte(0), 0
+		bit := func(v uint32) {
+			if b, n = b<<1|byte(v&1), n+1; n == 8 {
+				if want = append(want, b); b == 0xff {
+					want = append(want, 0)
+				}
+				n = 0
+			}
+		}
+		for _, t := range tokens {
+			c, size := e.codes[t&(1<<tokenBits-1)], int(t&15)
+			for i := int(c>>27) - size - 1; i >= 0; i-- {
+				bit(c >> (size + i))
+			}
+			for i := size - 1; i >= 0; i-- {
+				bit(t >> (16 + i))
+			}
+		}
+		for n != 0 {
+			bit(1)
+		}
+		if got := e.Finish()[start:]; !bytes.Equal(got, append(want, 0xff, 0xd9)) {
+			t.Fatalf("%d tokens: got %x, want %x", len(tokens), got, want)
+		}
+	}
+}

@@ -3,6 +3,8 @@
 package jpeg
 
 import (
+	"bytes"
+	"encoding/binary"
 	"math/bits"
 	"slices"
 	"sync"
@@ -25,24 +27,31 @@ type Encoder struct {
 	Quant         [2][64]uint8 // steps for the first and the other two of three components, row by row
 
 	out     []byte
-	acc     uint64 // bits not written yet, from the top
-	n       uint   // how many
+	acc     uint64 // ends with the bits not written yet
+	n       uint32 // how many
 	dc      [4]int32
-	scale   [2][64]float32 // by kind, what to multiply the transform's output by, column by column
-	begun   bool           // codes are settled and the scan has begun
-	waiting []*Run         // for that
-	count   int            // their tokens
-	codes   [1024]uint32   // by table and symbol: a code, shifted left by eight, and its length
+	scale   [2][64]float32    // by kind, what to multiply the transform's output by, column by column
+	wide    [2][8][16]float32 // the same as stripWide needs it
+	begun   bool              // codes are settled and the scan has begun
+	waiting []*Run            // for that
+	count   int               // their tokens
+
+	// By table and symbol: the code, with room below for the bits that follow, and from
+	// bit 27 on how many it is with those.
+	codes [1 << tokenBits]uint32
+
+	packed [packedSize + 8]byte
 }
 
 // Run is a number of strips on their way to the encoder. Runs of the same image can be
 // filled at the same time.
 type Run struct {
-	coef   [64]int16 // quantized coefficients of the current block, column by column
+	blocks [(group + 2) * 4][64]int16 // for stripWide
+	coef   [64]int16                  // quantized coefficients of the current block, column by column
 	dc     [4]int32
 	first  [4]int32 // the first DC coefficient of each component
 	at     [4]int   // the token for it, which depends on the run before
-	tokens []uint32 // each a table and symbol, and above them the bits that follow
+	tokens []uint32 // each a table and symbol, and from bit 16 on the bits that follow
 }
 
 var runs = sync.Pool{New: func() any { return new(Run) }}
@@ -61,6 +70,10 @@ const (
 	chroma     = 1 << 9 // added for the second kind of component
 	endOfBlock = 0x00
 	zeros16    = 0xf0
+
+	group      = 32      // how many blocks of each component stripWide takes at a time
+	writeSize  = 1 << 12 // how many tokens are written at a time
+	packedSize = 1 << 14 // more than the bytes they can take
 )
 
 // kind returns which quantization and Huffman tables component c uses.
@@ -90,6 +103,7 @@ func (e *Encoder) Start(dst []byte) {
 			e.scale[k][flip(at)] = float32(1 / (float64(q) * 8 * aan[at>>3] * aan[at&7]))
 		}
 	}
+	e.widen()
 	e.out = append(e.out, 0xff, 0xc0, 0, byte(8+3*e.Components), 8,
 		byte(e.Height>>8), byte(e.Height), byte(e.Width>>8), byte(e.Width), byte(e.Components))
 	for c := range e.Components {
@@ -101,7 +115,10 @@ func (e *Encoder) Start(dst []byte) {
 // stride apart and filled up to the next multiple of eight samples.
 func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 	fresh := len(r.tokens) == 0
-	r.tokens = slices.Grow(r.tokens, (e.Width+7)/8*len(planes)*(64+1))
+	r.tokens = slices.Grow(r.tokens, ((e.Width+7)/8*len(planes)+1)*(64+1))
+	if e.stripWide(r, planes, stride) {
+		return
+	}
 	for x := 0; x < e.Width; x += 8 {
 		for c, p := range planes {
 			k := e.kind(c)
@@ -118,7 +135,7 @@ func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 func (e *Encoder) Add(r *Run) {
 	for c := range e.Components {
 		size, v := magnitude(r.first[c] - e.dc[c])
-		r.tokens[r.at[c]] = v<<tokenBits | uint32(e.kind(c))*chroma | size
+		r.tokens[r.at[c]] = v<<16 | uint32(e.kind(c))*chroma | size
 		e.dc[c] = r.dc[c]
 	}
 	e.waiting = append(e.waiting, r)
@@ -138,13 +155,8 @@ func (e *Encoder) Finish() []byte {
 	}
 	e.flush()
 	if e.n > 0 {
-		e.acc |= 1<<(64-e.n) - 1 // the last byte is filled up with ones
-		for i := uint(0); i < e.n; i += 8 {
-			b := byte(e.acc >> (56 - i))
-			if e.out = append(e.out, b); b == 0xff {
-				e.out = append(e.out, 0)
-			}
-		}
+		e.packed[0] = byte(e.acc<<(8-e.n) | (1<<(8-e.n) - 1)) // filled up with ones
+		e.stuff(e.packed[:1])
 	}
 	return append(e.out, 0xff, 0xd9)
 }
@@ -156,7 +168,7 @@ func (r *Run) block(nonzero uint64, table uint32, dc *int32) {
 	n := len(r.tokens)
 	size, v := magnitude(int32(r.coef[0]) - *dc)
 	*dc = int32(r.coef[0])
-	t[n] = v<<tokenBits | table | size
+	t[n] = v<<16 | table | size
 	n++
 	table |= acTable
 	last := uint32(0)
@@ -169,7 +181,7 @@ func (r *Run) block(nonzero uint64, table uint32, dc *int32) {
 			n++
 		}
 		size, v := magnitude(int32(r.coef[columns[i&63]&63]))
-		t[n] = v<<tokenBits | table | run<<4 | size
+		t[n] = v<<16 | table | run<<4 | size
 		n++
 	}
 	if last != 63 {
@@ -190,11 +202,19 @@ func magnitude(v int32) (size, code uint32) {
 // come up yet get codes too.
 func (e *Encoder) begin(spare uint32) {
 	e.begun = true
-	var counts [1024]uint32
+	var counts, more [1 << tokenBits]uint32 // two, for the same symbol twice in a row to be no wait
 	for _, r := range e.waiting {
-		for _, t := range r.tokens {
-			counts[t&(1<<tokenBits-1)]++
+		t := r.tokens
+		for ; len(t) >= 2; t = t[2:] {
+			counts[t[0]&(1<<tokenBits-1)]++
+			more[t[1]&(1<<tokenBits-1)]++
 		}
+		if len(t) > 0 {
+			counts[t[0]&(1<<tokenBits-1)]++
+		}
+	}
+	for i, n := range more {
+		counts[i] += n
 	}
 	kinds := e.kind(1) + 1
 	for table := range 2 * kinds {
@@ -228,7 +248,8 @@ func (e *Encoder) define(id byte, lens []uint8, codes []uint32) {
 		code <<= 1
 		for s, l := range lens {
 			if int(l) == n+1 {
-				codes[s] = code<<8 | uint32(l)
+				size := uint32(s & 15)
+				codes[s] = code<<size | (uint32(l)+size)<<27
 				code++
 				e.out[start+5+n]++
 				e.out = append(e.out, byte(s))
@@ -242,7 +263,7 @@ func (e *Encoder) define(id byte, lens []uint8, codes []uint32) {
 // flush writes the codes of all runs that wait.
 func (e *Encoder) flush() {
 	for _, r := range e.waiting {
-		for tokens := range slices.Chunk(r.tokens, 1<<12) {
+		for tokens := range slices.Chunk(r.tokens, writeSize) {
 			e.write(tokens)
 		}
 		runs.Put(r)
@@ -252,31 +273,41 @@ func (e *Encoder) flush() {
 }
 
 func (e *Encoder) write(tokens []uint32) {
-	e.out = slices.Grow(e.out, 8*len(tokens)+8) // no token takes more than 27 bits, twice as much with stuffing
-	out, acc, n := e.out, e.acc, e.n
-	for _, t := range tokens {
-		c, size := e.codes[t&(1<<tokenBits-1)], uint(t&15)
-		n += uint(c&0xff) + size
-		acc |= (uint64(c>>8)<<size | uint64(t>>tokenBits)) << ((64 - n) & 63)
-		if n < 32 {
-			continue
-		}
-		w := uint32(acc >> 32)
-		acc <<= 32
-		n -= 32
-		if (^w-0x01010101)&w&0x80808080 == 0 {
-			out = append(out, byte(w>>24), byte(w>>16), byte(w>>8), byte(w))
-			continue
-		}
-		for range 4 { // a 0xFF is followed by a zero to tell it from a marker
-			b := byte(w >> 24)
-			w <<= 8
-			if out = append(out, b); b == 0xff {
-				out = append(out, 0)
-			}
-		}
+	acc, n, at := e.acc, e.n, uint(0)
+	for ; len(tokens) >= 2; tokens = tokens[2:] {
+		a, b := tokens[0], tokens[1]
+		x, y := e.codes[a&(1<<tokenBits-1)], e.codes[b&(1<<tokenBits-1)]
+		pair := uint64(x&(1<<27-1)|a>>16)<<(y>>27) | uint64(y&(1<<27-1)|b>>16)
+		size := x>>27 + y>>27
+		acc = acc<<(size&63) | pair
+		n += size
+		binary.BigEndian.PutUint64(e.packed[at%packedSize:][:8], acc<<(-n&63))
+		at += uint(n >> 3)
+		n &= 7
 	}
-	e.out, e.acc, e.n = out, acc, n
+	for _, t := range tokens {
+		x := e.codes[t&(1<<tokenBits-1)]
+		acc = acc<<(x>>27) | uint64(x&(1<<27-1)|t>>16)
+		n += x >> 27
+		binary.BigEndian.PutUint64(e.packed[at%packedSize:][:8], acc<<(-n&63))
+		at += uint(n >> 3)
+		n &= 7
+	}
+	e.acc, e.n = acc, n
+	e.stuff(e.packed[:at])
+}
+
+// stuff appends b with a zero behind each 0xFF, to tell those from markers.
+func (e *Encoder) stuff(b []byte) {
+	for {
+		i := bytes.IndexByte(b, 0xff) + 1
+		if i == 0 {
+			e.out = append(e.out, b...)
+			return
+		}
+		e.out = append(append(e.out, b[:i]...), 0)
+		b = b[i:]
+	}
 }
 
 // scanOrder permutes the bits of m from column by column to zigzag order.
