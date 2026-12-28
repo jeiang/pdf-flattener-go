@@ -10,6 +10,61 @@ type page struct {
 	num  uint32 // its object, 0 for one that is written inside the node's Kids
 	node int32
 	at   int // where it is there
+	keys [pageKeys]uint32
+}
+
+// The entries of a page's dictionary that matter. keys holds the positions of their values
+// from its start on, 0 for those that are absent.
+const (
+	keyResources = iota
+	keyMediaBox
+	keyCropBox
+	keyRotate
+	keyContents
+	keyGroup
+	keyUserUnit
+	keyAnnots
+	keyIntents
+	pageKeys
+)
+
+// find notes where the entries of v are that matter for a page, and returns its Kids.
+func (p *page) find(v val) (kids val) {
+	p.keys = [pageKeys]uint32{}
+	for key, e := range v.entries() {
+		at := uint32(e.i - v.i)
+		switch string(key) {
+		case "Kids":
+			kids = e
+		case "Resources":
+			p.keys[keyResources] = at
+		case "MediaBox":
+			p.keys[keyMediaBox] = at
+		case "CropBox":
+			p.keys[keyCropBox] = at
+		case "Rotate":
+			p.keys[keyRotate] = at
+		case "Contents":
+			p.keys[keyContents] = at
+		case "Group":
+			p.keys[keyGroup] = at
+		case "UserUnit":
+			p.keys[keyUserUnit] = at
+		case "Annots":
+			p.keys[keyAnnots] = at
+		case "OutputIntents":
+			p.keys[keyIntents] = at
+		}
+	}
+	return kids
+}
+
+// entry returns an entry of the page's dictionary v.
+func (p *page) entry(v val, key int) val {
+	if p.keys[key] == 0 {
+		return val{}
+	}
+	return v.at(v.i + int(p.keys[key]))
 }
 
 // node holds the attributes a page tree node hands down.
@@ -56,7 +111,7 @@ func (d *doc) collectPages() ([]page, []node) {
 		at := len(stack)
 		for kid := range kids.elems() {
 			if num := kid.ref(); num != 0 || kid.isDict() {
-				stack = append(stack, page{uint32(num), int32(len(nodes) - 1), kid.i})
+				stack = append(stack, page{num: uint32(num), node: int32(len(nodes) - 1), at: kid.i})
 			}
 		}
 		for i, j := at, len(stack)-1; i < j; i, j = i+1, j-1 {
@@ -65,19 +120,20 @@ func (d *doc) collectPages() ([]page, []node) {
 	}
 	rootNum := uint32(d.root.raw("Pages").ref())
 	seen[rootNum] = true
-	if kids := d.get(root, "Kids"); kids.isArray() {
+	only := page{num: rootNum}
+	if kids := d.deref(only.find(root)); kids.isArray() {
 		expand(root, rootNum, 0, kids)
 	} else {
-		pages = append(pages, page{num: rootNum})
+		pages = append(pages, only)
 	}
 	for len(stack) > 0 {
 		it := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		v := d.pageDict(it, nodes)
+		v := d.pageDict(&it, nodes)
 		if !v.isDict() {
 			continue
 		}
-		if kids := d.get(v, "Kids"); kids.isArray() {
+		if kids := d.deref(it.find(v)); kids.isArray() {
 			if it.num == 0 || !seen[it.num] {
 				seen[it.num] = true
 				expand(v, it.num, it.node, kids)
@@ -89,7 +145,7 @@ func (d *doc) collectPages() ([]page, []node) {
 	return pages, nodes
 }
 
-func (d *doc) pageDict(p page, nodes []node) val {
+func (d *doc) pageDict(p *page, nodes []node) val {
 	if p.num == 0 {
 		return nodes[p.node].kids.at(p.at)
 	}
@@ -101,7 +157,9 @@ func (d *doc) loosePages() []page {
 	var pages []page
 	for num := range d.xref {
 		if v := d.object(num); v.isDict() && string(d.get(v, "Type").name()) == "Page" {
-			pages = append(pages, page{num: uint32(num)})
+			p := page{num: uint32(num)}
+			p.find(v)
+			pages = append(pages, p)
 		}
 	}
 	return pages
@@ -152,36 +210,26 @@ func appendRect(b []byte, r [4]float64) []byte {
 var letter = [4]float64{0, 0, 612, 792} // what viewers assume for a page without a size
 
 // page writes the record of one page: only what determines its appearance.
-func (w *walker) page(p page, nodes []node) rec {
+func (w *walker) page(p *page, nodes []node) rec {
 	d := w.d
 	v := d.pageDict(p, nodes)
 	var a node
 	if len(nodes) > 0 {
 		a = nodes[p.node]
 	}
-	var contents, group, unit, annots, intents val
-	for key, e := range v.entries() {
-		switch string(key) {
-		case "Resources":
-			a.res, a.num = e, 0
-		case "MediaBox":
-			a.media = e
-		case "CropBox":
-			a.crop = e
-		case "Rotate":
-			a.rot = e
-		case "Contents":
-			contents = e
-		case "Group":
-			group = e
-		case "UserUnit":
-			unit = e
-		case "Annots":
-			annots = e
-		case "OutputIntents":
-			intents = e
-		}
+	if e := p.entry(v, keyResources); e.b != nil {
+		a.res, a.num = e, 0
 	}
+	if e := p.entry(v, keyMediaBox); e.b != nil {
+		a.media = e
+	}
+	if e := p.entry(v, keyCropBox); e.b != nil {
+		a.crop = e
+	}
+	if e := p.entry(v, keyRotate); e.b != nil {
+		a.rot = e
+	}
+	contents, annots := p.entry(v, keyContents), p.entry(v, keyAnnots)
 	rotate, _ := d.deref(a.rot).integer()
 	if rotate = (rotate%360 + 360) % 360; rotate%90 != 0 {
 		rotate = 0
@@ -214,14 +262,14 @@ func (w *walker) page(p page, nodes []node) rec {
 		w.out = append(w.out, "/Rotate "...)
 		w.out = strconv.AppendInt(w.out, int64(rotate), 10)
 	}
-	if u, ok := d.deref(unit).number(); ok && u > 0 && u != 1 {
+	if u, ok := d.deref(p.entry(v, keyUserUnit)).number(); ok && u > 0 && u != 1 {
 		w.out = append(w.out, "/UserUnit "...)
 		w.out = appendNumber(w.out, u)
 	}
-	if d.deref(group).isDict() {
+	if group := p.entry(v, keyGroup); d.deref(group).isDict() {
 		w.entry("/Group", group, kAny)
 	}
-	w.intents(intents)
+	w.intents(p.entry(v, keyIntents))
 	prefix := ""
 	switch {
 	case len(forms) > 0:

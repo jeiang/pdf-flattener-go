@@ -158,17 +158,31 @@ func skipNested(b []byte, i, depth int) int {
 	return regularEnd(b, i)
 }
 
+// notable marks the characters that skipUntilClose has to look at: all that open or close
+// something, the one that starts a comment, and the last ones of endobj and endstream.
+var notable = func() (t [256]bool) {
+	for _, c := range "()<>[]%jm" {
+		t[c] = true
+	}
+	return
+}()
+
+// skipUntilClose returns the position behind the closer of what was opened before i. If
+// the object ends first, that is where it does.
 func skipUntilClose(b []byte, i int, closer byte, depth int) int {
 	if depth > maxDepth {
 		return len(b)
 	}
+	start := i
 	for {
-		i = skipSpace(b, i)
-		if i >= len(b) {
-			return i
+		for i < len(b) && !notable[b[i]] {
+			i++
 		}
-		switch c := b[i]; {
-		case c == closer:
+		if i >= len(b) {
+			return len(b)
+		}
+		switch c := b[i]; c {
+		case closer:
 			if c == ']' {
 				return i + 1
 			}
@@ -176,14 +190,21 @@ func skipUntilClose(b []byte, i int, closer byte, depth int) int {
 				return i + 2
 			}
 			i++
-		case c == 'e' && (hasAt(b, i, "endobj") || hasAt(b, i, "endstream")):
-			return i
-		default:
-			if j := skipNested(b, i, depth+1); j > i {
-				i = j
-			} else {
-				i++
+		case 'j', 'm':
+			i++
+			word := "endobj"
+			if c == 'm' {
+				word = "endstream"
 			}
+			if at := i - len(word); at >= start && hasAt(b, at, word) && class[b[at-1]] != chRegular && b[at-1] != '/' {
+				return at
+			}
+		case '%':
+			i = skipSpace(b, i)
+		case '(', '<', '[':
+			i = skipNested(b, i, depth+1)
+		default:
+			i++
 		}
 	}
 }

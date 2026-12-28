@@ -148,8 +148,8 @@ func (w *walker) copyObject(num uint32, k kind) {
 // held collects the entries of an object's own dictionary that are written only
 // once it is known whether the object is a stream.
 type held struct {
-	v                                    val
-	length, filter, parms, oc, kind, res int // positions of the values, 0 when absent
+	v                                         val
+	typ, length, filter, parms, oc, kind, res int // positions of the values, 0 when absent
 }
 
 func (h *held) val(i int) val {
@@ -189,7 +189,7 @@ func (w *walker) object(v val, k kind, r *rec) {
 		w.stream(raw, &h, k, r)
 		return
 	}
-	switch string(w.d.deref(v.raw("Type")).name()) {
+	switch string(w.d.deref(h.val(h.typ)).name()) {
 	case "Page", "Pages", "Catalog":
 		// Nothing a page draws refers to these; following one would copy the whole document.
 		w.out = w.out[:r.pos]
@@ -293,6 +293,8 @@ func (w *walker) dict(b []byte, i int, k kind, depth int, h *held) int {
 		child, act := w.rule(k, key)
 		if h != nil {
 			switch string(key) {
+			case "Type":
+				h.typ = skipSpace(b, j)
 			case "Length":
 				act = holdLength
 			case "Filter":

@@ -106,7 +106,7 @@ func (e *engine) copyPages() {
 				return
 			}
 			for p := at; p < min(at+batch, len(e.pages)); p++ {
-				e.done[p] = pageRec{w.page(e.pages[p], e.nodes), uint16(i)}
+				e.done[p] = pageRec{w.page(&e.pages[p], e.nodes), uint16(i)}
 				w.drain()
 			}
 		}
