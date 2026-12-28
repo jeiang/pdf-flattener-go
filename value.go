@@ -202,3 +202,14 @@ func (v val) ref() int {
 	num, _, _ := scanRef(v.b, v.i)
 	return num
 }
+
+// elem returns element i of the array v, null if there is none.
+func (v val) elem(i int) val {
+	for e := range v.elems() {
+		if i == 0 {
+			return e
+		}
+		i--
+	}
+	return val{}
+}

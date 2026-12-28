@@ -61,10 +61,19 @@ type walker struct {
 	need bool   // the next token needs a space before it if it is regular
 	num  uint32 // object being copied, for string decryption
 	gen  uint16
-	jpx  bool // the dictionary belongs to a JPEG 2000 image that will be decoded
+	jpx  jpxKeys // for the dictionary of a JPEG 2000 image that will be decoded
 
 	report Report
 }
+
+// jpxKeys says which entries of an image dictionary give way to new ones.
+type jpxKeys uint8
+
+const (
+	jpxNone jpxKeys = iota
+	jpxKeepDecode
+	jpxDropDecode
+)
 
 func (w *walker) reset(d *doc, mark []uint32, shared bool) {
 	w.d, w.mark, w.shared = d, mark, shared
@@ -158,7 +167,7 @@ func (w *walker) object(v val, k kind, r *rec) {
 		raw, r.stream = w.d.rawStream(v.b, end, h.val(h.length))
 	}
 	if r.stream {
-		w.stream(raw, &h, r)
+		w.stream(raw, &h, k, r)
 		return
 	}
 	switch string(w.d.deref(v.raw("Type")).name()) {
@@ -218,18 +227,16 @@ func (w *walker) rule(k kind, key []byte) (kind, hold) {
 		return kRes, keepKey
 	case "CharProcs", "Colorants":
 		return kMap, keepKey
-	case "Length":
-		return kAny, holdLength
-	case "Filter":
-		return kAny, holdFilter
-	case "DecodeParms":
-		return kAny, holdParms
 	case "OC":
 		return kAny, holdOC
 	case "Subtype":
 		return kAny, noteKind
-	case "BitsPerComponent", "Decode", "SMaskInData":
-		if w.jpx {
+	case "Width", "Height", "ColorSpace", "BitsPerComponent", "SMaskInData":
+		if w.jpx != jpxNone {
+			return kAny, dropKey
+		}
+	case "Decode":
+		if w.jpx == jpxDropDecode {
 			return kAny, dropKey
 		}
 	}
@@ -264,6 +271,16 @@ func (w *walker) dict(b []byte, i int, k kind, depth int, h *held) int {
 		j := regularEnd(b, i+1)
 		key := b[i+1 : j]
 		child, act := w.rule(k, key)
+		if h != nil {
+			switch string(key) {
+			case "Length":
+				act = holdLength
+			case "Filter":
+				act = holdFilter
+			case "DecodeParms":
+				act = holdParms
+			}
+		}
 		at := skipSpace(b, j)
 		if at >= len(b) || b[at] == '>' && at+1 < len(b) && b[at+1] == '>' {
 			i = at

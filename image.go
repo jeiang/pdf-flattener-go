@@ -1,0 +1,508 @@
+package flatten
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"strconv"
+	"sync"
+
+	"github.com/jeiang/pdf-flattener-go/internal/codec"
+	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
+	"github.com/jeiang/pdf-flattener-go/internal/jpx"
+)
+
+// picture is a JPEG 2000 image on its way to a form that every reader can show.
+type picture struct {
+	once    sync.Once
+	im      *jpx.Image
+	limit   int // for samples held in memory
+	colors  []jpx.Source
+	alpha   []jpx.Source // the one that becomes a soft mask, if any
+	exact   bool         // samples are looked up or compared, so none may change
+	indexed bool         // samples are numbers of colors in a table
+	index   []uint16     // what to replace them by, nil if they stay
+	mask    bool         // a stencil mask, which has one bit for each sample
+	ycc     bool         // the image has luma and chroma where the output has colors
+
+	main, soft coded
+}
+
+// coded is the data of a stream and the dictionary entries that describe it.
+type coded struct{ data, tail []byte }
+
+// jpxImage finishes the record of the JPEG 2000 image v, whose dictionary is
+// written anew: much of what it needs to say is inside the image.
+func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
+	d := w.d
+	data, _ := d.decrypt(raw, v, &c)
+	for c.n > 1 {
+		out, _ := d.decodeOne(c.f[0], data, v)
+		if out == nil {
+			break
+		}
+		data = d.unpredict(c.f[0], out)
+		c.drop(1)
+	}
+	var im *jpx.Image
+	err := jpx.ErrFormat
+	if c.n == 1 {
+		// Rows are converted as they are decoded, so what counts is the time that takes.
+		im, err = jpx.Parse(data, max(d.limit, 256*len(data)))
+	}
+	if err != nil {
+		w.out = appendOriginal(w.out, &c)
+		r.data = data
+		return
+	}
+
+	space := v.raw("ColorSpace")
+	n, indexed := d.colorants(space)
+	p := &picture{im: im, limit: d.limit, mask: d.get(v, "ImageMask").boolean()}
+	if indexed || p.mask {
+		n = 1
+		p.colors = []jpx.Source{{}}
+	} else {
+		p.colors, p.alpha = im.Channels()
+	}
+	if n > len(p.colors) || n == 0 {
+		space, n = val{}, im.Colorants(len(p.colors))
+	}
+	if n < len(p.colors) {
+		if p.alpha == nil && im.Color.Channels == nil {
+			p.alpha = p.colors[n : n+1]
+		}
+		p.colors = p.colors[:n]
+	}
+	inData := d.intOr(v, "SMaskInData", 0)
+	if inData != 1 && inData != 2 || p.mask || !v.raw("SMask").isNull() {
+		p.alpha = nil
+	}
+	decode := d.get(v, "Decode")
+	var table []byte
+	switch {
+	case indexed:
+		p.index = d.indexes(decode, im.Components[0].Depth)
+	case p.alpha == nil && d.standard(decode):
+		if table = p.palette(); table != nil {
+			p.colors = []jpx.Source{{Component: p.colors[0].Component}}
+		}
+	}
+	p.indexed = indexed || table != nil
+	p.exact = p.indexed || p.mask || d.get(v, "Mask").isArray()
+	p.ycc = n == 3 && im.Color.Enum == 18 && table == nil
+
+	w.out, w.refs = w.out[:r.pos], w.refs[:r.ref0]
+	w.jpx = jpxKeepDecode
+	if indexed || table != nil {
+		w.jpx = jpxDropDecode
+	}
+	w.dict(v.b, v.i+2, k, 0, &held{v: v})
+	w.jpx = jpxNone
+	w.out = append(w.out, p.size()...)
+	if !p.mask {
+		w.out = append(w.out, "/ColorSpace"...)
+		w.need = true
+		if table != nil {
+			w.out = append(w.out, "[/Indexed"...)
+		}
+		switch icc := im.Color.ICC; {
+		case !space.isNull():
+			w.value(space.b, space.i, kAny, 1)
+		case iccColorants(icc) == n:
+			head := strconv.AppendInt([]byte("<</N "), int64(n), 10)
+			w.out = append(w.out, "[/ICCBased"...)
+			w.extra(&job{d: d, raw: icc, tail: head})
+			w.out = append(w.out, ']')
+			w.need = false
+		case im.Color.Enum == 14:
+			w.out = append(w.out, "[/Lab<</WhitePoint[.9642 1 .8249]/Range[-85 85 -75 125]>>]"...)
+			w.need = false
+		default:
+			w.out = append(w.out, map[int]string{1: "/DeviceGray", 3: "/DeviceRGB", 4: "/DeviceCMYK"}[n]...)
+		}
+		if table != nil {
+			w.word(strconv.Itoa(im.Color.Palette.Entries - 1))
+			w.out = append(w.out, '<')
+			w.out = hex.AppendEncode(w.out, table)
+			w.out = append(w.out, ">]"...)
+			w.need = false
+		}
+	}
+	if p.alpha != nil {
+		head := append([]byte("<</Type/XObject/Subtype/Image/ColorSpace/DeviceGray"), p.size()...)
+		if inData == 2 { // the colors are blended with black, or with what an unofficial entry says
+			matte := d.get(v, "Matte")
+			head = append(head, "/Matte["...)
+			for i := range n {
+				f, _ := d.deref(matte.elem(i)).number()
+				head = strconv.AppendFloat(append(head, ' '), f, 'f', -1, 64)
+			}
+			head = append(head, ']')
+		}
+		w.out = append(w.out, "/SMask"...)
+		w.need = true
+		w.extra(&job{d: d, pic: p, soft: true, tail: head})
+	}
+	r.job = &job{d: d, pic: p}
+}
+
+// extra writes a reference to a new object. Its dictionary is the job's tail.
+func (w *walker) extra(j *job) {
+	w.refer(uint32(len(w.extras)), kExtra)
+	at := uint32(len(w.refs)) // which has none of them
+	w.extras = append(w.extras, rec{stream: true, job: j, ref0: at, ref1: at})
+}
+
+// unpredict undoes the prediction that goes with filter f.
+func (d *doc) unpredict(f filter, data []byte) []byte {
+	if f.id == filterFlate || f.id == filterLZW || f.id == filterBrotli {
+		return d.predictor(f.parms).Undo(data)
+	}
+	return data
+}
+
+// colorants returns how many components the color space v has, 0 if it cannot be
+// told, and whether it is an indexed one.
+func (d *doc) colorants(v val) (n int, indexed bool) {
+	v = d.deref(v)
+	family := v
+	if v.isArray() {
+		family = val{}
+		for e := range v.elems() {
+			family = d.deref(e)
+			break
+		}
+	}
+	switch string(family.name()) {
+	case "DeviceGray", "CalGray", "G", "Separation":
+		return 1, false
+	case "DeviceRGB", "CalRGB", "RGB", "Lab":
+		return 3, false
+	case "DeviceCMYK", "CMYK":
+		return 4, false
+	case "Indexed", "I":
+		return 1, true
+	case "ICCBased":
+		return d.intOr(d.deref(v.elem(1)), "N", 0), false
+	case "DeviceN":
+		for range d.deref(v.elem(1)).elems() {
+			n++
+		}
+	}
+	return n, false
+}
+
+// iccColorants returns how many components an ICC profile is for, 0 if it is none.
+func iccColorants(b []byte) int {
+	if len(b) < 132 || string(b[36:40]) != "acsp" || int(binary.BigEndian.Uint32(b)) > len(b) {
+		return 0
+	}
+	return map[string]int{"GRAY": 1, "RGB ": 3, "Lab ": 3, "CMYK": 4}[string(b[16:20])]
+}
+
+// standard reports whether a Decode array changes nothing.
+func (d *doc) standard(decode val) bool {
+	i := 0
+	for e := range decode.elems() {
+		if f, ok := d.deref(e).number(); !ok || f != float64(i&1) {
+			return false
+		}
+		i++
+	}
+	return true
+}
+
+// indexes returns the palette index for each sample value of an indexed image with
+// samples of the given depth, nil if that is the value itself.
+func (d *doc) indexes(decode val, depth int) []uint16 {
+	lo, ok1 := d.deref(decode.elem(0)).number()
+	hi, ok2 := d.deref(decode.elem(1)).number()
+	top := float64(int(1)<<min(depth, 8) - 1)
+	if !ok1 || !ok2 || lo == 0 && hi == top {
+		return nil
+	}
+	t := make([]uint16, 256)
+	for i := range t {
+		t[i] = uint16(max(0, min(255, lo+min(float64(i), top)*(hi-lo)/top+0.5)))
+	}
+	return t
+}
+
+func (p *picture) size() []byte {
+	b := strconv.AppendInt([]byte("/Width "), int64(p.im.Width), 10)
+	return strconv.AppendInt(append(b, "/Height "...), int64(p.im.Height), 10)
+}
+
+// palette returns the image's palette as the lookup table of an indexed color
+// space, nil if its colors do not all come from one.
+func (p *picture) palette() (table []byte) {
+	first := p.colors[0]
+	for _, s := range p.colors {
+		if s.Column == nil || s.Component != first.Component || s.Column.Depth != 8 || s.Column.Signed || len(s.Column.Values) > 256 {
+			return nil
+		}
+	}
+	for i := range first.Column.Values {
+		for _, s := range p.colors {
+			table = append(table, uint8(s.Column.Values[i]))
+		}
+	}
+	return table
+}
+
+// deliver converts the image and hands the part that j is for to it.
+func (p *picture) deliver(j *job, s *scratch) {
+	p.once.Do(func() {
+		if p.exact || !p.inOrder() || max(p.im.Width, p.im.Height) > jpeg.MaxSize || !p.toJPEG(s) {
+			p.toFlate(s)
+		}
+		p.im = nil
+	})
+	c := &p.main
+	if j.soft {
+		c = &p.soft
+	}
+	j.tail = append(j.tail, c.tail...)
+	j.out, j.owned = c.data, true
+	c.data = nil
+}
+
+// inOrder reports whether the colors are the first components as they are, in a
+// number that JPEG has.
+func (p *picture) inOrder() bool {
+	for i, c := range p.colors {
+		if c.Component != i || c.Column != nil {
+			return false
+		}
+	}
+	return len(p.colors) != 2 && len(p.colors) <= 4
+}
+
+// toJPEG returns false if that would be the first loss the image suffers, unless
+// its samples are too many to keep them all.
+func (p *picture) toJPEG(s *scratch) bool {
+	w, h, n := p.im.Width, p.im.Height, len(p.colors)
+	form := jpx.Centered
+	if n == 3 && !p.ycc {
+		form = jpx.Luma
+	}
+	steps, exact := p.im.Steps(form)
+	if exact {
+		if w*h*n <= p.limit {
+			return false
+		}
+		steps = make([][64]float64, len(p.im.Components))
+	}
+	e := &s.jpeg
+	e.Width, e.Height, e.Components = w, h, n
+	for i := range 64 {
+		// Half the steps of the source add little to the loss it already has. The
+		// limit is what JPEG calls quality 75, for the edges of blocks not to show.
+		quant := func(kind int, step float64) uint8 {
+			return uint8(max(1, min(float64((jpeg.Standard[kind][i]+1)/2), step/2+0.5)))
+		}
+		if n == 3 {
+			e.Quant[0][i], e.Quant[1][i] = quant(0, steps[0][i]), quant(1, min(steps[1][i], steps[2][i]))
+			continue
+		}
+		step := steps[0][i]
+		for _, s := range steps[:n] {
+			step = min(step, s[i])
+		}
+		e.Quant[0][i] = quant(0, step)
+	}
+	e.Start(getBuf(w*h*n/8 + 4096))
+	soft := p.newRaster(p.alpha, true)
+	p.im.Decode(form, 8, func(t *jpx.Strip) {
+		for _, f := range t.Floats[:n] {
+			fillBlocks(f, w, t.Rows, t.Stride)
+		}
+		e.Strip(t.Floats[:n], t.Stride)
+		if soft != nil {
+			k := p.alpha[0].Component
+			for i, v := range t.Floats[k][:t.Rows*t.Stride] {
+				t.Planes[k][i] = int32(max(0, min(255, v+128.5)))
+			}
+			soft.add(t)
+		}
+	})
+	p.main = coded{e.Finish(), []byte("/BitsPerComponent 8/Filter/DCTDecode")}
+	p.soft = soft.finish(s)
+	return true
+}
+
+// fillBlocks repeats the last column and row of a strip to the end of its blocks.
+func fillBlocks(f []float32, w, rows, stride int) {
+	for y := range rows {
+		row := f[y*stride:][:stride]
+		for x := w; x < stride; x++ {
+			row[x] = row[w-1]
+		}
+	}
+	for y := rows; y < 8; y++ {
+		copy(f[y*stride:][:stride], f[(rows-1)*stride:])
+	}
+}
+
+func (p *picture) toFlate(s *scratch) {
+	main, soft := p.newRaster(p.colors, false), p.newRaster(p.alpha, false)
+	p.im.Decode(jpx.Samples, 16, func(t *jpx.Strip) {
+		if p.ycc {
+			n := t.Rows * t.Stride
+			jpx.ToRGB(t.Planes[0][:n], t.Planes[1][:n], t.Planes[2][:n], p.im.Components[0].Depth)
+		}
+		main.add(t)
+		soft.add(t)
+	})
+	p.main, p.soft = main.finish(s), soft.finish(s)
+}
+
+// raster gathers samples into the data of an image stream.
+type raster struct {
+	sources   []jpx.Source
+	luts      [][]uint16 // by source: what its samples become, nil if they stay
+	bits      int        // 1, 8, or 16 for each sample
+	width     int
+	filtered  bool // rows carry the predictors of PNG
+	cur, prev []byte
+	out       []byte
+}
+
+// newRaster returns a raster for the given sources, nil for none. With scaled,
+// samples are on the scale of eight bits already.
+func (p *picture) newRaster(sources []jpx.Source, scaled bool) *raster {
+	if len(sources) == 0 {
+		return nil
+	}
+	r := &raster{sources: sources, width: p.im.Width, bits: 8, filtered: !p.mask && !p.indexed}
+	depth := func(s jpx.Source) int {
+		switch {
+		case scaled:
+			return 8
+		case s.Column != nil:
+			return s.Column.Depth
+		}
+		return p.im.Components[s.Component].Depth
+	}
+	for _, s := range sources {
+		if depth(s) > 8 && !p.indexed {
+			r.bits = 16
+		}
+	}
+	for _, s := range sources {
+		r.luts = append(r.luts, scaling(s.Column, depth(s), r.bits))
+	}
+	if p.indexed {
+		r.luts[0] = p.index
+	}
+	if p.mask {
+		r.bits, r.luts[0] = 1, nil
+	}
+	row := (r.width*len(sources)*r.bits + 7) / 8
+	r.cur, r.prev = make([]byte, row), make([]byte, row)
+	r.out = getBuf((row + 1) * p.im.Height)
+	return r
+}
+
+// scaling returns the table that brings samples of the given depth to so many
+// bits, through a palette column if there is one, or nil if they fit as they are.
+func scaling(col *jpx.Column, depth, bits int) []uint16 {
+	if col == nil && depth >= bits {
+		return nil
+	}
+	n := 1 << depth
+	if col != nil {
+		n = len(col.Values)
+	}
+	top, from := float64(int(1)<<bits-1), float64(int(1)<<depth-1)
+	t := make([]uint16, n)
+	for i := range t {
+		v := i
+		if col != nil {
+			v = int(col.Values[i]) & (1<<depth - 1)
+			if col.Signed {
+				v ^= 1 << (depth - 1)
+			}
+		}
+		t[i] = uint16(float64(v)*top/from + 0.5)
+	}
+	return t
+}
+
+// add appends the rows of a strip.
+func (r *raster) add(t *jpx.Strip) {
+	if r == nil {
+		return
+	}
+	for y := range t.Rows {
+		r.pack(t, y*t.Stride)
+		if r.filtered {
+			r.out = codec.Up(r.out, r.cur, r.prev)
+			r.cur, r.prev = r.prev, r.cur
+		} else {
+			r.out = append(r.out, r.cur...)
+		}
+	}
+}
+
+// pack puts the samples of the row that starts at sample at into r.cur.
+func (r *raster) pack(t *jpx.Strip, at int) {
+	n := len(r.sources)
+	if n == 3 && r.bits == 8 && r.luts[0] == nil && r.luts[1] == nil && r.luts[2] == nil {
+		a := t.Planes[r.sources[0].Component][at:][:r.width]
+		b := t.Planes[r.sources[1].Component][at:][:r.width]
+		c := t.Planes[r.sources[2].Component][at:][:r.width]
+		out := r.cur
+		for i := range a {
+			p := out[3*i:][:3]
+			p[0], p[1], p[2] = uint8(a[i]), uint8(b[i]), uint8(c[i])
+		}
+		return
+	}
+	for k, s := range r.sources {
+		src, lut := t.Planes[s.Component][at:][:r.width], r.luts[k]
+		if lut != nil {
+			for i, v := range src {
+				src[i] = int32(lut[min(int(v), len(lut)-1)])
+			}
+		}
+		switch r.bits {
+		case 1:
+			clear(r.cur)
+			for i, v := range src {
+				if v != 0 {
+					r.cur[i>>3] |= 0x80 >> (i & 7)
+				}
+			}
+		case 8:
+			for i, v := range src {
+				r.cur[i*n+k] = uint8(v)
+			}
+		case 16:
+			for i, v := range src {
+				binary.BigEndian.PutUint16(r.cur[2*(i*n+k):], uint16(v))
+			}
+		}
+	}
+}
+
+// finish compresses what was gathered.
+func (r *raster) finish(s *scratch) (c coded) {
+	if r == nil {
+		return c
+	}
+	c.data = s.enc.Zlib(getBuf(len(r.out)/2+1024), r.out)
+	putBuf(r.out)
+	c.tail = strconv.AppendInt([]byte("/BitsPerComponent "), int64(r.bits), 10)
+	c.tail = append(c.tail, "/Filter/FlateDecode"...)
+	if r.filtered {
+		c.tail = append(c.tail, "/DecodeParms<</Predictor 12/Colors "...)
+		c.tail = strconv.AppendInt(c.tail, int64(len(r.sources)), 10)
+		c.tail = append(c.tail, "/BitsPerComponent "...)
+		c.tail = strconv.AppendInt(c.tail, int64(r.bits), 10)
+		c.tail = append(c.tail, "/Columns "...)
+		c.tail = strconv.AppendInt(c.tail, int64(r.width), 10)
+		c.tail = append(c.tail, ">>"...)
+	}
+	return c
+}

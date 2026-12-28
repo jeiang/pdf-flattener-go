@@ -1,5 +1,7 @@
 package codec
 
+import "encoding/binary"
+
 // Predictor describes how rows were transformed before compression.
 type Predictor struct {
 	Kind    int // 1 none, 2 TIFF, 10 and up PNG
@@ -76,6 +78,23 @@ func (p Predictor) undoPNG(b []byte) []byte {
 		above = cur
 	}
 	return b[:out]
+}
+
+// Up appends cur to dst as a PNG row that holds the differences from prev, the row
+// above it, which is all zeros for the first.
+func Up(dst, cur, prev []byte) []byte {
+	const high = 0x8080808080808080
+	at := len(dst)
+	dst = append(append(dst, 2), cur...)
+	out, prev := dst[at+1:], prev[:len(cur)]
+	for ; len(prev) >= 8; out, prev = out[8:], prev[8:] {
+		x, y := binary.LittleEndian.Uint64(out), binary.LittleEndian.Uint64(prev)
+		binary.LittleEndian.PutUint64(out, ((x|high)-(y&^high))^((x^^y)&high))
+	}
+	for i, v := range prev {
+		out[i] -= v
+	}
+	return dst
 }
 
 func paeth(a, b, c int) byte {

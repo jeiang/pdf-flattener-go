@@ -5,12 +5,17 @@ import (
 	"sync"
 
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
+	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
 )
 
 // stream finishes the record of a stream object whose dictionary was just copied.
-func (w *walker) stream(raw []byte, h *held, r *rec) {
+func (w *walker) stream(raw []byte, h *held, k kind, r *rec) {
 	d := w.d
 	c := d.filterChain(h.val(h.filter), h.val(h.parms))
+	if c.n > 0 && c.f[c.n-1].id == filterJPX {
+		w.jpxImage(h.v, raw, c, k, r)
+		return
+	}
 	encrypted := d.crypt != nil && w.num != 0
 	if !encrypted && c.passthrough() {
 		w.out = appendFilter(w.out, &c)
@@ -49,6 +54,8 @@ type job struct {
 	v     val // the stream's dictionary in the input
 	raw   []byte
 	chain chain
+	pic   *picture // the image the data comes from instead
+	soft  bool     // or rather its soft mask
 
 	out   []byte // resulting data
 	tail  []byte // dictionary entries that describe it
@@ -56,7 +63,13 @@ type job struct {
 }
 
 func (j *job) run(s *scratch) {
-	j.once.Do(func() { j.convert(s) })
+	j.once.Do(func() {
+		if j.pic != nil {
+			j.pic.deliver(j, s)
+		} else {
+			j.convert(s)
+		}
+	})
 }
 
 func (j *job) convert(s *scratch) {
@@ -75,12 +88,10 @@ func (j *job) convert(s *scratch) {
 		if out == nil {
 			break
 		}
-		if f.id == filterFlate || f.id == filterLZW || f.id == filterBrotli {
-			if c.n > 1 {
-				out = j.d.predictor(f.parms).Undo(out)
-			} else {
-				kept = f
-			}
+		if c.n > 1 {
+			out = j.d.unpredict(f, out)
+		} else if f.id == filterFlate || f.id == filterLZW || f.id == filterBrotli {
+			kept = f
 		}
 		replace(out)
 		c.drop(1)
@@ -147,5 +158,6 @@ var filterNames = [...]string{
 
 // scratch is the reusable codec state of one worker.
 type scratch struct {
-	enc flate.Encoder
+	enc  flate.Encoder
+	jpeg jpeg.Encoder
 }

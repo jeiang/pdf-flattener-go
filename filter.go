@@ -302,10 +302,7 @@ func (d *doc) decodeAll(data []byte, c *chain, v val) ([]byte, error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
-		if f.id == filterFlate || f.id == filterLZW || f.id == filterBrotli {
-			out = d.predictor(f.parms).Undo(out)
-		}
-		data = out
+		data = d.unpredict(f, out)
 	}
 	return data, firstErr
 }
