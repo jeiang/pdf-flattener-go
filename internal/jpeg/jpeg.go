@@ -5,6 +5,7 @@ package jpeg
 import (
 	"math/bits"
 	"slices"
+	"sync"
 
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 )
@@ -13,25 +14,44 @@ import (
 const MaxSize = 65500
 
 // settled is how many tokens are gathered before the Huffman tables are made. They
-// are optimal for images with fewer, and a good guess for the rest of larger ones.
+// fit images with fewer exactly, and the rest of larger ones about as well.
 const settled = 1 << 20
 
-// Encoder writes one image at a time. Set the exported fields, then call Start,
-// Strip for every eight rows, and Finish.
+// Encoder writes one image at a time. Set the exported fields, then call Start, Add for
+// all runs from top to bottom, and Finish.
 type Encoder struct {
 	Width, Height int
 	Components    int          // 1, 3, or 4
 	Quant         [2][64]uint8 // steps for the first and the other two of three components, row by row
 
-	out    []byte
-	acc    uint64 // bits not written yet, from the top
-	n      uint   // how many
+	out     []byte
+	acc     uint64 // bits not written yet, from the top
+	n       uint   // how many
+	dc      [4]int32
+	scale   [2][64]float32 // by kind, what to multiply the transform's output by, column by column
+	begun   bool           // codes are settled and the scan has begun
+	waiting []*Run         // for that
+	count   int            // their tokens
+	codes   [1024]uint32   // by table and symbol: a code, shifted left by eight, and its length
+}
+
+// Run is a number of strips on their way to the encoder. Runs of the same image can be
+// filled at the same time.
+type Run struct {
+	coef   [64]int16 // quantized coefficients of the current block, column by column
 	dc     [4]int32
-	scale  [2][64]float32 // by kind, what to multiply the transform's output by, column by column
-	coef   [64]int16      // quantized coefficients of the current block, column by column
-	tokens []uint32       // each a table and symbol, and above them the bits that follow
-	begun  bool           // codes are settled and the scan has begun
-	codes  [1024]uint32   // by table and symbol: a code, shifted left by eight, and its length
+	first  [4]int32 // the first DC coefficient of each component
+	at     [4]int   // the token for it, which depends on the run before
+	tokens []uint32 // each a table and symbol, and above them the bits that follow
+}
+
+var runs = sync.Pool{New: func() any { return new(Run) }}
+
+// NewRun returns an empty run. The encoder that it is added to disposes of it.
+func NewRun() *Run {
+	r := runs.Get().(*Run)
+	r.dc, r.tokens = [4]int32{}, r.tokens[:0]
+	return r
 }
 
 const (
@@ -54,7 +74,7 @@ func (e *Encoder) kind(c int) int {
 // Start appends the headers to dst, which also receives everything after them.
 func (e *Encoder) Start(dst []byte) {
 	e.out, e.acc, e.n = dst, 0, 0
-	e.dc, e.tokens, e.begun = [4]int32{}, e.tokens[:0], false
+	e.dc, e.begun, e.waiting, e.count = [4]int32{}, false, e.waiting[:0], 0
 	e.out = append(e.out, 0xff, 0xd8)
 	if e.Components == 4 {
 		// Adobe's marker says that the components are colors as they are.
@@ -77,21 +97,36 @@ func (e *Encoder) Start(dst []byte) {
 	}
 }
 
-// Strip encodes the next eight rows. planes holds a slice for each component, with
-// rows stride apart and filled up to the next multiple of eight samples.
-func (e *Encoder) Strip(planes [][]float32, stride int) {
-	e.tokens = slices.Grow(e.tokens, (e.Width+7)/8*len(planes)*(64+1))
+// Strip adds the next eight rows to r. planes holds a slice for each component, with rows
+// stride apart and filled up to the next multiple of eight samples.
+func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
+	fresh := len(r.tokens) == 0
+	r.tokens = slices.Grow(r.tokens, (e.Width+7)/8*len(planes)*(64+1))
 	for x := 0; x < e.Width; x += 8 {
 		for c, p := range planes {
 			k := e.kind(c)
-			nonzero := transform(&e.coef, p[x:], stride, &e.scale[k])
-			e.block(nonzero, uint32(k)*chroma, &e.dc[c])
+			nonzero := transform(&r.coef, p[x:], stride, &e.scale[k])
+			if fresh && x == 0 {
+				r.first[c], r.at[c] = int32(r.coef[0]), len(r.tokens)
+			}
+			r.block(nonzero, uint32(k)*chroma, &r.dc[c])
 		}
 	}
-	if e.begun {
-		e.flush()
-	} else if len(e.tokens) >= settled {
+}
+
+// Add encodes the strips in r, which must not be used any more.
+func (e *Encoder) Add(r *Run) {
+	for c := range e.Components {
+		size, v := magnitude(r.first[c] - e.dc[c])
+		r.tokens[r.at[c]] = v<<tokenBits | uint32(e.kind(c))*chroma | size
+		e.dc[c] = r.dc[c]
+	}
+	e.waiting = append(e.waiting, r)
+	e.count += len(r.tokens)
+	if !e.begun && e.count >= settled {
 		e.begin(1)
+	}
+	if e.begun {
 		e.flush()
 	}
 }
@@ -114,13 +149,13 @@ func (e *Encoder) Finish() []byte {
 	return append(e.out, 0xff, 0xd9)
 }
 
-// block appends the tokens of e.coef. nonzero has a bit for each coefficient that
+// block appends the tokens of r.coef. nonzero has a bit for each coefficient that
 // is not zero.
-func (e *Encoder) block(nonzero uint64, table uint32, dc *int32) {
-	t := e.tokens[:cap(e.tokens)]
-	n := len(e.tokens)
-	size, v := magnitude(int32(e.coef[0]) - *dc)
-	*dc = int32(e.coef[0])
+func (r *Run) block(nonzero uint64, table uint32, dc *int32) {
+	t := r.tokens[:cap(r.tokens)]
+	n := len(r.tokens)
+	size, v := magnitude(int32(r.coef[0]) - *dc)
+	*dc = int32(r.coef[0])
 	t[n] = v<<tokenBits | table | size
 	n++
 	table |= acTable
@@ -133,7 +168,7 @@ func (e *Encoder) block(nonzero uint64, table uint32, dc *int32) {
 			t[n] = table | zeros16
 			n++
 		}
-		size, v := magnitude(int32(e.coef[columns[i&63]&63]))
+		size, v := magnitude(int32(r.coef[columns[i&63]&63]))
 		t[n] = v<<tokenBits | table | run<<4 | size
 		n++
 	}
@@ -141,7 +176,7 @@ func (e *Encoder) block(nonzero uint64, table uint32, dc *int32) {
 		t[n] = table | endOfBlock
 		n++
 	}
-	e.tokens = t[:n]
+	r.tokens = t[:n]
 }
 
 // magnitude returns the size category of v and the bits that select it there.
@@ -156,8 +191,10 @@ func magnitude(v int32) (size, code uint32) {
 func (e *Encoder) begin(spare uint32) {
 	e.begun = true
 	var counts [1024]uint32
-	for _, t := range e.tokens {
-		counts[t&(1<<tokenBits-1)]++
+	for _, r := range e.waiting {
+		for _, t := range r.tokens {
+			counts[t&(1<<tokenBits-1)]++
+		}
 	}
 	kinds := e.kind(1) + 1
 	for table := range 2 * kinds {
@@ -202,11 +239,22 @@ func (e *Encoder) define(id byte, lens []uint8, codes []uint32) {
 	e.out[start+2], e.out[start+3] = byte(size>>8), byte(size)
 }
 
-// flush writes the codes of all tokens.
+// flush writes the codes of all runs that wait.
 func (e *Encoder) flush() {
-	e.out = slices.Grow(e.out, 8*len(e.tokens)+8) // no token takes more than 27 bits, twice as much with stuffing
+	for _, r := range e.waiting {
+		for tokens := range slices.Chunk(r.tokens, 1<<12) {
+			e.write(tokens)
+		}
+		runs.Put(r)
+	}
+	clear(e.waiting)
+	e.waiting, e.count = e.waiting[:0], 0
+}
+
+func (e *Encoder) write(tokens []uint32) {
+	e.out = slices.Grow(e.out, 8*len(tokens)+8) // no token takes more than 27 bits, twice as much with stuffing
 	out, acc, n := e.out, e.acc, e.n
-	for _, t := range e.tokens {
+	for _, t := range tokens {
 		c, size := e.codes[t&(1<<tokenBits-1)], uint(t&15)
 		n += uint(c&0xff) + size
 		acc |= (uint64(c>>8)<<size | uint64(t>>tokenBits)) << ((64 - n) & 63)
@@ -229,7 +277,6 @@ func (e *Encoder) flush() {
 		}
 	}
 	e.out, e.acc, e.n = out, acc, n
-	e.tokens = e.tokens[:0]
 }
 
 // scanOrder permutes the bits of m from column by column to zigzag order.

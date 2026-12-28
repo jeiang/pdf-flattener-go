@@ -54,6 +54,8 @@ type band struct {
 	planes         int
 	nominal        float64 // quantization step before the gain of the sub-band
 	step           float32
+	rows           []*blockRow // decoded and still needed, by position
+	dropped        int         // rows before this one are not
 }
 
 type resolution struct {

@@ -98,7 +98,12 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	e.workers = workersFor(len(src), o.Workers)
+	e.limit = runtime.GOMAXPROCS(0)
+	if o.Workers > 0 {
+		e.limit = min(e.limit, o.Workers)
+	}
+	// Copying is quick, so what other goroutines could take over has to be large.
+	e.workers = max(1, min(e.limit, len(src)>>18))
 	defer func() {
 		for _, w := range e.walkers {
 			w.d, w.mark = nil, nil
@@ -159,13 +164,4 @@ func (e *engine) collect() {
 		w.reset(d, e.mark, e.workers > 1)
 	}
 	e.copyPages()
-}
-
-// workersFor picks how many goroutines are worth starting for size bytes of input.
-func workersFor(size, limit int) int {
-	n := runtime.GOMAXPROCS(0)
-	if limit > 0 {
-		n = min(n, limit)
-	}
-	return max(1, min(n, size>>18))
 }

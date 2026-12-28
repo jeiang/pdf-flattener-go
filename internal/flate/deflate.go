@@ -104,6 +104,52 @@ func (e *Encoder) Zlib(dst, src []byte) []byte {
 // Deflate appends src to dst as a raw DEFLATE stream.
 func (e *Encoder) Deflate(dst, src []byte) []byte {
 	w := bitWriter{out: dst}
+	e.blocks(&w, src, true)
+	return w.close()
+}
+
+// Segment is a part of a stream that was compressed on its own.
+type Segment struct {
+	Data []byte // blocks that end with a byte
+	size int
+	sum  uint32
+}
+
+// Segment compresses src, which must not be empty, and appends that to dst.
+func (e *Encoder) Segment(dst, src []byte) Segment {
+	w := bitWriter{out: dst}
+	e.blocks(&w, src, false)
+	w.put(0, 3) // an empty stored block
+	w.align()
+	return Segment{append(w.out, 0, 0, 0xff, 0xff), len(src), checksum(src)}
+}
+
+// Joiner makes a zlib stream of segments.
+type Joiner struct {
+	out []byte
+	sum uint32
+}
+
+// Start appends the header of the stream to dst, which also receives everything after it.
+func (j *Joiner) Start(dst []byte) { j.out, j.sum = append(dst, 0x78, 0x01), 1 }
+
+// Add appends the next segment.
+func (j *Joiner) Add(s Segment) {
+	j.out = append(j.out, s.Data...)
+	const mod = 65521
+	a, b := uint64(j.sum&0xffff), uint64(j.sum>>16)
+	c, d := uint64(s.sum&0xffff), uint64(s.sum>>16)
+	b = (b + d + uint64(s.size)%mod*(a+mod-1)) % mod
+	j.sum = uint32(b<<16 | (a+c+mod-1)%mod)
+}
+
+// Finish ends the stream and returns the buffer.
+func (j *Joiner) Finish() []byte {
+	return append(j.out, 3, 0, byte(j.sum>>24), byte(j.sum>>16), byte(j.sum>>8), byte(j.sum))
+}
+
+// blocks writes src as blocks, of which the last one ends the stream if final is set.
+func (e *Encoder) blocks(w *bitWriter, src []byte, final bool) {
 	if e.base > 1<<30 || len(src) > 1<<30 {
 		clear(e.table[:])
 		e.base = 0
@@ -113,15 +159,12 @@ func (e *Encoder) Deflate(dst, src []byte) []byte {
 	}
 	for pos := 0; ; {
 		end := e.parse(src, pos)
-		final := end == len(src)
-		e.write(&w, src[pos:end], final)
-		pos = end
-		if final {
+		e.write(w, src[pos:end], final && end == len(src))
+		if pos = end; pos == len(src) {
 			break
 		}
 	}
 	e.base += uint32(len(src)) + window + 1
-	return w.close()
 }
 
 func hash4(v uint32) uint32 { return v * 0x9e3779b1 >> (32 - hashBits) }

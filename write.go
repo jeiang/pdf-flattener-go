@@ -1,7 +1,6 @@
 package flatten
 
 import (
-	"errors"
 	"fmt"
 	"math/bits"
 	"runtime/debug"
@@ -14,9 +13,11 @@ import (
 const (
 	firstPage   = 3        // objects 1 and 2 are the catalog and the page tree root
 	inlineData  = 16 << 10 // stream data up to this size is copied next to its dictionary
-	chunkBytes  = 1 << 20
-	chunkRecs   = 512
-	windowPer   = 4 // chunks in flight per worker
+	partBytes   = 1 << 20
+	partRecords = 512
+	partCost    = 250_000 // nanoseconds
+	workerCost  = 100_000 // nanoseconds of work that are worth another goroutine
+	windowPer   = 8       // parts in flight per worker
 	maxClassic  = 9_999_999_999
 	header      = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
 	streamOpen  = ">>\nstream\n"
@@ -48,7 +49,8 @@ type pageRec struct {
 // engine carries one document through copying, numbering, and writing.
 type engine struct {
 	d       *doc
-	workers int
+	limit   int // of goroutines
+	workers int // for copying
 	pages   []page
 	nodes   []node
 	walkers []*walker
@@ -295,30 +297,66 @@ func (c *chunk) buffers(list [][]byte) [][]byte {
 	return append(list, c.buf[pos:])
 }
 
-// split cuts e.seq into chunks of comparable work and returns their bounds, and how many
-// bytes the objects are likely to take.
-func (e *engine) split() (bounds []int, total int) {
-	bounds = []int{0}
-	size, count := 0, 0
+// part is a run of e.seq that one worker renders at a time.
+type part struct {
+	from, to int
+	size     int // bytes to expect, apart from what is spliced in
+	cost     int // estimated nanoseconds
+}
+
+// split cuts e.seq into parts and returns how many workers they are worth.
+func (e *engine) split() (parts []part, workers int) {
+	var p part
+	all := 0
+	spliced := 0
+	divides := false
 	for i, s := range e.seq {
 		r := e.rec(s)
-		n := int(r.end-r.pos) + len(r.data)
-		total += n + 64
-		size += n
+		p.size += int(r.end-r.pos) + 64
+		if n := len(r.data); n <= inlineData {
+			p.size += n
+		} else {
+			spliced += n
+		}
+		p.cost += 100 + (int(r.end-r.pos)+len(r.data))/8
 		if r.job != nil {
-			total += len(r.job.raw)
-			size += 8*len(r.job.raw) + 4096
+			p.size += min(len(r.job.raw), inlineData)
+			p.cost += r.job.cost()
+			divides = divides || r.job.divides()
 		}
-		count++
-		if size >= chunkBytes || count >= chunkRecs {
-			bounds = append(bounds, i+1)
-			size, count = 0, 0
+		p.to = i + 1
+		if p.to < len(e.seq) && e.seq[p.to].from == fromExtras {
+			continue // the mask of an image comes out of the same conversion
+		}
+		if p.size+spliced >= partBytes || p.cost >= partCost || p.to-p.from >= partRecords {
+			all += p.cost
+			parts = append(parts, p)
+			p = part{from: p.to}
+			spliced = 0
 		}
 	}
-	if count > 0 {
-		bounds = append(bounds, len(e.seq))
+	if p.to > p.from {
+		all += p.cost
+		parts = append(parts, p)
 	}
-	return bounds, total
+	workers = min(e.limit, 1+all/workerCost)
+	if !divides {
+		workers = min(workers, len(parts))
+	}
+	return parts, workers
+}
+
+// order returns the numbers of parts in the order to render them in: within each run of n
+// parts those that take longest come first, for none of them to be waited for at the end.
+func order(parts []part, n int) []int {
+	list := make([]int, len(parts))
+	for i := range list {
+		list[i] = i
+	}
+	for run := range slices.Chunk(list, max(n, 1)) {
+		slices.SortStableFunc(run, func(a, b int) int { return parts[b].cost - parts[a].cost })
+	}
+	return list
 }
 
 // sink receives the output in order.
@@ -326,88 +364,83 @@ type sink interface {
 	write(pieces [][]byte) error
 }
 
-// writer puts finished chunks in order and hands them to the sink.
+// writer hands finished chunks to the sink.
 type writer struct {
-	e      *engine
-	out    sink
-	pos    int64
-	bounds []int
-	mu     sync.Mutex
-	moved  sync.Cond
-	ready  []*chunk // ring of finished chunks waiting for their turn
-	next   int
-	busy   bool
-	failed error
-	list   [][]byte
+	e     *engine
+	out   sink
+	pos   int64
+	parts []part
+	list  [][]byte
 }
 
 // writeTo renders all objects and writes the complete file to out.
 func (e *engine) writeTo(out sink) error {
-	bounds, _ := e.split()
-	o := &writer{e: e, out: out, bounds: bounds, pos: int64(len(header))}
-	o.moved.L = &o.mu
-	chunks := len(o.bounds) - 1
-	workers := min(e.workers, chunks)
-	o.ready = make([]*chunk, windowPer*workers)
+	parts, workers := e.split()
+	o := &writer{e: e, out: out, parts: parts, pos: int64(len(header))}
+	room := windowPer * workers
+	q := newQueue(room, o.flush)
+	list := order(parts, room/2)
 	var taken atomic.Int64
-	e.parallel(workers, func(int) {
-		s := scratches.Get().(*scratch)
-		finished := false
-		defer func() {
-			if !finished {
-				o.fail(errStopped)
-			}
-		}()
+	e.work(workers, func(s *scratch) {
+		defer q.leave()
 		for {
-			i := int(taken.Add(1)) - 1
-			if i >= chunks || !o.admit(i) {
-				break
+			k := int(taken.Add(1)) - 1
+			if k >= len(list) {
+				return
 			}
-			c := &chunk{buf: getBuf(chunkBytes / 4)}
-			e.render(c, o.bounds[i], o.bounds[i+1], false, s)
-			o.commit(i, c)
+			for !q.fits(list[k]) && s.crew.assist(s) {
+			}
+			if !q.admit(list[k]) {
+				return
+			}
+			p := &parts[list[k]]
+			c := &chunk{buf: getBuf(p.size)}
+			e.render(c, p.from, p.to, false, s)
+			q.put(list[k], c)
 		}
-		finished = true
-		scratches.Put(s)
 	})
 	if err := e.err(); err != nil {
 		return err
 	}
-	return o.failed
+	return q.failed
 }
-
-var errStopped = errors.New("flatten: worker stopped")
 
 // appendTo renders all objects and appends the complete file to dst.
 func (e *engine) appendTo(dst []byte) ([]byte, error) {
 	base := len(dst)
-	bounds, total := e.split()
-	workers := min(e.workers, len(bounds)-1)
+	parts, workers := e.split()
 	if workers <= 1 {
-		s := scratches.Get().(*scratch)
-		dst = slices.Grow(dst, len(header)+total+trailerSize(len(e.offs), len(e.pages)))
+		total := len(header) + trailerSize(len(e.offs), len(e.pages))
+		for _, s := range e.seq {
+			r := e.rec(s)
+			total += int(r.end-r.pos) + len(r.data) + 64
+			if r.job != nil {
+				total += len(r.job.raw)
+			}
+		}
+		dst = slices.Grow(dst, total)
 		c := chunk{buf: append(dst, header...), base: base}
-		e.parallel(1, func(int) { e.render(&c, 0, len(e.seq), true, s) })
+		e.work(1, func(s *scratch) { e.render(&c, 0, len(e.seq), true, s) })
 		if err := e.err(); err != nil {
 			return dst, err
 		}
-		scratches.Put(s)
 		return e.trailer(c.buf, int64(len(c.buf)-base))
 	}
 
-	chunks := make([]chunk, len(bounds)-1)
+	chunks := make([]chunk, len(parts))
+	list := order(parts, len(parts))
 	var next atomic.Int64
-	e.parallel(workers, func(int) {
-		s := scratches.Get().(*scratch)
+	e.work(workers, func(s *scratch) {
 		for {
-			i := int(next.Add(1)) - 1
-			if i >= len(chunks) || e.err() != nil {
-				break
+			k := int(next.Add(1)) - 1
+			if k >= len(list) || e.err() != nil {
+				return
 			}
-			chunks[i].buf = getBuf(chunkBytes / 4)
-			e.render(&chunks[i], bounds[i], bounds[i+1], false, s)
+			p := &parts[list[k]]
+			c := &chunks[list[k]]
+			c.buf = getBuf(p.size)
+			e.render(c, p.from, p.to, false, s)
 		}
-		scratches.Put(s)
 	})
 	if err := e.err(); err != nil {
 		return dst, err
@@ -415,12 +448,12 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 	at := make([]int, len(chunks)+1)
 	at[0] = len(header)
 	for i := range chunks {
-		for _, s := range e.seq[bounds[i]:bounds[i+1]] {
+		for _, s := range e.seq[parts[i].from:parts[i].to] {
 			e.offs[s.num] += int64(at[i])
 		}
 		at[i+1] = at[i] + chunks[i].size()
 	}
-	total = at[len(chunks)]
+	total := at[len(chunks)]
 	dst = slices.Grow(dst, total+trailerSize(len(e.offs), len(e.pages)))
 	out := dst[base : base+total]
 	copy(out, header)
@@ -449,59 +482,9 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 // trailerSize bounds what trailer appends.
 func trailerSize(objects, pages int) int { return 256 + 20*objects + 12*pages }
 
-// admit waits until chunk i may be rendered without holding too much in memory.
-func (o *writer) admit(i int) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for i >= o.next+len(o.ready) && o.failed == nil {
-		o.moved.Wait()
-	}
-	return o.failed == nil
-}
-
-// fail makes all workers stop with err.
-func (o *writer) fail(err error) {
-	o.mu.Lock()
-	if o.failed == nil {
-		o.failed = err
-	}
-	o.moved.Broadcast()
-	o.mu.Unlock()
-}
-
-// commit adds a finished chunk. The worker whose chunk is next in line also
-// writes those that were waiting behind it.
-func (o *writer) commit(i int, c *chunk) {
-	o.mu.Lock()
-	o.ready[i%len(o.ready)] = c
-	if o.busy {
-		o.mu.Unlock()
-		return
-	}
-	o.busy = true
-	for {
-		at := o.next % len(o.ready)
-		c := o.ready[at]
-		if c == nil || o.failed != nil {
-			break
-		}
-		o.ready[at] = nil
-		o.mu.Unlock()
-		err := o.flush(o.next, c)
-		o.mu.Lock()
-		o.next++
-		if err != nil {
-			o.failed = err
-		}
-		o.moved.Broadcast()
-	}
-	o.busy = false
-	o.mu.Unlock()
-}
-
 // flush writes chunk i, and what comes before the first and behind the last.
 func (o *writer) flush(i int, c *chunk) (err error) {
-	for _, s := range o.e.seq[o.bounds[i]:o.bounds[i+1]] {
+	for _, s := range o.e.seq[o.parts[i].from:o.parts[i].to] {
 		o.e.offs[s.num] += o.pos
 	}
 	o.pos += int64(c.size())
@@ -510,7 +493,7 @@ func (o *writer) flush(i int, c *chunk) (err error) {
 		o.list = append(o.list, []byte(header))
 	}
 	o.list = c.buffers(o.list)
-	if i == len(o.bounds)-2 {
+	if i == len(o.parts)-1 {
 		tail := getBuf(trailerSize(len(o.e.offs), len(o.e.pages)))
 		defer putBuf(tail)
 		if tail, err = o.e.trailer(tail, o.pos); err != nil {

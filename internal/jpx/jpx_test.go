@@ -9,10 +9,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
 )
 
 // digest decodes b in strips of the given height and hashes all samples.
@@ -42,6 +46,63 @@ func digest(b []byte, form Form, height, limit int) (string, error) {
 		all.Write(h.Sum(nil))
 	}
 	return hex.EncodeToString(all.Sum(nil)[:8]), err
+}
+
+// TestReaders decodes images in slabs, by several readers and in any order.
+func TestReaders(t *testing.T) {
+	files, _ := filepath.Glob("testdata/*.j*")
+	if len(files) == 0 {
+		t.Fatal("no files")
+	}
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for _, name := range files {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, form := range []Form{Samples, Luma} {
+			decode := func(rows, readers int) ([]int32, error) {
+				im, err := Parse(b, 1<<26)
+				if err != nil {
+					return nil, err
+				}
+				n := len(im.Components)
+				all := make([]int32, n*im.Width*im.Height)
+				d := im.open(form, 8, rows)
+				order := make(chan int, d.Slabs())
+				for _, i := range rnd.Perm(d.Slabs()) {
+					order <- i
+				}
+				close(order)
+				var wg sync.WaitGroup
+				for range readers {
+					wg.Go(func() {
+						r := d.Reader()
+						defer r.Close()
+						for i := range order {
+							r.Slab(i, func(s *Strip) {
+								for c, p := range s.Planes {
+									for y := range s.Rows {
+										copy(all[(c*im.Height+s.Y+y)*im.Width:], p[y*s.Stride:][:im.Width])
+									}
+								}
+							})
+						}
+					})
+				}
+				wg.Wait()
+				return all, d.Err()
+			}
+			want, wantErr := decode(1<<20, 1)
+			for _, rows := range []int{8, 24, 64} {
+				for _, readers := range []int{1, 4} {
+					if got, err := decode(rows, readers); !slices.Equal(got, want) || err != wantErr {
+						t.Errorf("%s, form %d, slabs of %d rows, %d readers: different (%v, want %v)", name, form, rows, readers, err, wantErr)
+					}
+				}
+			}
+		}
+	}
 }
 
 // TestConformance decodes files of ITU-T T.803. The expected results were compared
@@ -106,6 +167,73 @@ func TestWide(t *testing.T) {
 	}
 }
 
+// TestRowKernels compares the vector code for rows with the Go code, next to memory that
+// must not be touched.
+func TestRowKernels(t *testing.T) {
+	if !cpu.AVX2 {
+		t.Skip("no vector code for this machine")
+	}
+	defer func() { cpu.AVX2 = true }()
+	const rows = 8
+	var regions [2][rows]guard.Region
+	for i := range regions {
+		for k := range regions[i] {
+			regions[i][k] = guard.New(1 << 14)
+		}
+	}
+	kernels := map[string]func(n int, p [][]int32){
+		"even 5-3": func(n int, p [][]int32) { lift53Even(p[0][:n], p[1], p[2]) },
+		"odd 5-3":  func(n int, p [][]int32) { lift53Odd(p[0][:n], p[1], p[2]) },
+		"both 5-3": func(n int, p [][]int32) { lift53(p[0], p[1], p[2], p[3]) },
+		"step 9-7": func(n int, p [][]int32) { lift97Step(floats(p[0]), floats(p[1]), floats(p[2]), lifting97[n&3]) },
+		"all 9-7": func(n int, p [][]int32) {
+			ring := [8][]int32(p)
+			for i := range ring {
+				ring[i] = append(make([]int32, 1, n+1), ring[i]...)[: n+1 : n+1]
+			}
+			lift97(&ring, 5, n)
+			for i := range ring {
+				copy(p[i], ring[i][1:])
+			}
+		},
+		"interleave":  func(n int, p [][]int32) { interleave(p[0], p[1][:(n+1)/2], p[2][:(n+1)/2], n>>1&1&^n) },
+		"to centered": func(n int, p [][]int32) { center(p[0], 1+n%16, n&16 != 0) },
+		"to luma":     func(n int, p [][]int32) { mixFloats(floats(p[0]), floats(p[1]), floats(p[2])) },
+		"to colors":   func(n int, p [][]int32) { unmixFloats(floats(p[0]), floats(p[1]), floats(p[2])) },
+		"to integers": func(n int, p [][]int32) { unmixInts(p[0], p[1], p[2]) },
+		"clip ints":   func(n int, p [][]int32) { clipInts(p[0], 1+n%16) },
+		"clip floats": func(n int, p [][]int32) { clipFloats(p[0], 1+n%16) },
+	}
+	r := rand.New(rand.NewPCG(9, 9))
+	for name, f := range kernels {
+		for n := 1; n < 300; n++ {
+			var got [2][rows][]int32
+			for k := range rows {
+				v := make([]int32, n)
+				for i := range v {
+					if strings.Contains(name, "9-7") || strings.Contains(name, "to l") || strings.Contains(name, "to c") && name != "to centered" || name == "clip floats" || name == "to centered" && n&16 == 0 {
+						floats(v)[i] = float32(r.NormFloat64() * 300)
+					} else {
+						v[i] = int32(r.Uint32()) >> r.IntN(32)
+					}
+				}
+				for i := range got {
+					got[i][k] = guard.Put(regions[i][k], v)
+				}
+			}
+			for i := range got {
+				cpu.AVX2 = i == 0
+				f(n, got[i][:])
+			}
+			for k := range rows {
+				if !slices.Equal(got[0][k], got[1][k]) {
+					t.Fatalf("%s, %d values: row %d is\n%v\nwant\n%v", name, n, k, got[0][k], got[1][k])
+				}
+			}
+		}
+	}
+}
+
 // TestBlocks compares the assembly code for code-blocks with the Go code, on data that
 // makes both take every branch.
 func TestBlocks(t *testing.T) {
@@ -113,6 +241,7 @@ func TestBlocks(t *testing.T) {
 		t.Skip("no assembly code for this machine")
 	}
 	defer func() { cpu.AVX2 = true }()
+	region := guard.New(400)
 	var two [2]coder
 	for seed := range uint64(6000) {
 		var orient, style uint8
@@ -139,7 +268,7 @@ func TestBlocks(t *testing.T) {
 				}
 				n := 1 + r.IntN(min(limit, left))
 				left -= n
-				b := make([]byte, r.IntN(1+r.IntN(400)))
+				b := region.Put(make([]byte, r.IntN(1+r.IntN(400))))
 				for i := range b {
 					if b[i] = byte(r.Uint32()); odds > 0 && r.IntN(4) < odds {
 						b[i] = likely

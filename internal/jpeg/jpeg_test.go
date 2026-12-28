@@ -10,23 +10,31 @@ import (
 	"testing"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
 )
 
-// encode writes an image whose samples come from at, already centered.
-func encode(w, h, comps int, at func(c, x, y int) float32) []byte {
+// encode writes an image whose samples come from at, already centered, with so many
+// strips in a run.
+func encode(w, h, comps, strips int, at func(c, x, y int) float32) []byte {
 	e := Encoder{Width: w, Height: h, Components: comps}
 	stride := (w + 7) &^ 7
 	planes := make([][]float32, comps)
 	e.Start(nil)
+	r := NewRun()
 	for y := 0; y < h; y += 8 {
+		if y > 0 && y/8%strips == 0 {
+			e.Add(r)
+			r = NewRun()
+		}
 		for c := range planes {
 			planes[c] = make([]float32, 8*stride)
 			for i := range planes[c] {
 				planes[c][i] = at(c, min(i%stride, w-1), min(y+i/stride, h-1))
 			}
 		}
-		e.Strip(planes, stride)
+		e.Strip(r, planes, stride)
 	}
+	e.Add(r)
 	return e.Finish()
 }
 
@@ -47,7 +55,10 @@ func TestDecodes(t *testing.T) {
 			}
 			return samples[k]
 		}
-		b := encode(w, h, comps, at)
+		b := encode(w, h, comps, 100, at)
+		if again := encode(w, h, comps, 1+r.IntN(4), at); !bytes.Equal(again, b) {
+			t.Fatalf("%dx%dx%d: runs make a difference", w, h, comps)
+		}
 		im, err := jpeg.Decode(bytes.NewReader(b))
 		if err != nil {
 			t.Fatalf("%dx%dx%d: %v", w, h, comps, err)
@@ -84,6 +95,7 @@ func TestWide(t *testing.T) {
 	}
 	defer func() { cpu.AVX2 = true }()
 	r := rand.New(rand.NewPCG(3, 4))
+	region := guard.New(1 << 12)
 	for range 5000 {
 		stride := 8 + r.IntN(30)
 		src := make([]float32, 7*stride+8)
@@ -91,6 +103,7 @@ func TestWide(t *testing.T) {
 		for i := range src {
 			src[i] = float32(r.NormFloat64() * size)
 		}
+		src = guard.Put(region, src)
 		var scale [64]float32
 		for i := range scale {
 			scale[i] = r.Float32()

@@ -156,41 +156,6 @@ func (cs *codestream) read(n int) (*tile, error) {
 	return t, t.packets(cs, headers)
 }
 
-// open prepares tile number n and the rows of its components.
-func (d *decoder) open(cs *codestream, n int) (*tile, []row, error) {
-	t, err := cs.read(n)
-	if err != nil {
-		return nil, nil, err
-	}
-	rows := make([]row, len(t.comps))
-	for i := range t.comps {
-		c := &t.comps[i]
-		if c.x0 >= c.x1 || c.y0 >= c.y1 {
-			continue
-		}
-		var src source
-		for r := range c.res {
-			res := &c.res[r]
-			var bands [3]source
-			for n := range res.bands {
-				b := &res.bands[n]
-				stride := (b.x1 - b.x0 + 2 + 15) &^ 15
-				bands[n] = &bandRows{
-					d: d, t: t, c: c, res: res, n: n,
-					buf: d.ints(stride * (min(b.y1-b.y0, 1<<res.cbh))), stride: stride, y: b.y0, end: b.y0,
-				}
-			}
-			if r == 0 {
-				src = bands[0]
-			} else {
-				src = newSynth(res, c.reversible, src, bands[0], bands[1], bands[2], d)
-			}
-		}
-		rows[i] = row{src: src, y: c.y0 - 1, c: c}
-	}
-	return t, rows, nil
-}
-
 // row is one component of an open tile: a source of rows and the current one.
 type row struct {
 	src  source
@@ -199,9 +164,9 @@ type row struct {
 	c    *tileComp
 }
 
-// advance moves to row y, or the nearest there is.
+// advance moves to row y.
 func (r *row) advance(y int) {
-	for y = min(max(y, r.c.y0), r.c.y1-1); r.y < y; r.y++ {
+	for ; r.y < y; r.y++ {
 		b := r.src.next()
 		r.data = b[1 : 1+r.c.x1-r.c.x0]
 	}
@@ -211,68 +176,24 @@ func (r *row) advance(y int) {
 // of rows. If part of the image cannot be decoded, the rest is still delivered and
 // the error is ErrTruncated.
 func (im *Image) Decode(form Form, height int, emit func(*Strip)) error {
-	d := decoders.Get().(*decoder)
-	defer decoders.Put(d)
-	d.used = 0
-	cs := im.cs
-	s := &Strip{Stride: (im.Width + 7) &^ 7}
-	for range cs.comps {
-		p := make([]int32, height*s.Stride)
-		s.Planes, s.Floats = append(s.Planes, p), append(s.Floats, floats(p))
+	d := im.Open(form, height, im.Height)
+	r := d.Reader()
+	defer r.Close()
+	for i := range d.Slabs() {
+		r.Slab(i, emit)
 	}
-	damaged := !cs.complete
-	x0, y0 := ceilDiv(cs.x0, im.stepX), ceilDiv(cs.y0, im.stepY)
-	tiles := make([][]row, cs.across)
-	for n := range cs.down {
-		d.used = 0
-		for col := range tiles {
-			t, rows, err := d.open(cs, n*cs.across+col)
-			tiles[col] = rows
-			damaged = damaged || err != nil || t.truncated
-		}
-		top := ceilDiv(max(cs.ty0+n*cs.th, cs.y0), im.stepY)
-		bottom := ceilDiv(min(cs.ty0+(n+1)*cs.th, cs.y1), im.stepY)
-		for y := top; y < bottom; y++ {
-			line := y - y0 - s.Y
-			for col, rows := range tiles {
-				left := ceilDiv(max(cs.tx0+col*cs.tw, cs.x0), im.stepX)
-				right := ceilDiv(min(cs.tx0+(col+1)*cs.tw, cs.x1), im.stepX)
-				for i := range s.Planes {
-					dst := s.Planes[i][line*s.Stride+left-x0:][:right-left]
-					if rows == nil || rows[i].src == nil {
-						clear(dst)
-						continue
-					}
-					im.stretch(dst, &rows[i], left, y, i)
-				}
-				if rows != nil {
-					im.finish(form, s, rows, line*s.Stride+left-x0, right-left)
-				}
-			}
-			if s.Rows = line + 1; s.Rows == height {
-				emit(s)
-				s.Y += height
-				s.Rows = 0
-			}
-		}
-	}
-	if s.Rows > 0 {
-		emit(s)
-	}
-	if damaged {
-		return ErrTruncated
-	}
-	return nil
+	return d.Err()
 }
 
 // stretch fills dst with the pixels from (left, y) on of component i.
 func (im *Image) stretch(dst []int32, r *row, left, y, i int) {
-	dx, dy := im.Components[i].dx, im.Components[i].dy
-	r.advance(y * im.stepY / dy)
+	dx := im.Components[i].dx
+	r.advance(im.compRow(i, r.c, y))
 	if dx == im.stepX {
 		copy(dst, r.data)
 		return
 	}
+	left += ceilDiv(im.cs.x0, im.stepX)
 	for x := range dst {
 		at := (left+x)*im.stepX/dx - r.c.x0
 		dst[x] = r.data[min(max(at, 0), len(r.data)-1)]

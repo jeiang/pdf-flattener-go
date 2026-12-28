@@ -8,6 +8,7 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/jbig2"
 	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
+	"github.com/jeiang/pdf-flattener-go/internal/jpx"
 )
 
 // stream finishes the record of a stream object whose dictionary was just copied.
@@ -62,6 +63,36 @@ type job struct {
 	out   []byte // resulting data
 	tail  []byte // dictionary entries that describe it
 	owned bool   // out is a pooled buffer
+}
+
+// nsPerByte is about how many nanoseconds it takes to convert a byte behind each filter.
+var nsPerByte = [...]int{
+	filterFlate: 2, filterDCT: 2, filterLZW: 12, filterA85: 5, filterHex: 10, filterRun: 20,
+	filterCCITT: 10, filterJBIG2: 100, filterBrotli: 30, filterCrypt: 2, filterJPX: 75,
+}
+
+// cost estimates how many nanoseconds the job takes.
+func (j *job) cost() int {
+	if j.soft {
+		return 0 // comes with the image
+	}
+	if p := j.pic; p != nil {
+		return nsPerByte[filterJPX]*len(j.raw) + 3*p.im.Width*p.im.Height*len(p.im.Components)/2
+	}
+	n := 5 // for compressing what is plain
+	for _, f := range j.chain.list() {
+		n = max(n, nsPerByte[f.id])
+	}
+	return 1000 + n*len(j.raw)
+}
+
+// divides reports whether others can help with the job.
+func (j *job) divides() bool {
+	if j.pic != nil {
+		return !j.soft && j.pic.im.Height > jpx.SlabRows
+	}
+	id := j.chain.f[0].id
+	return len(j.raw) > segment/4 && id != filterCCITT && id != filterJBIG2 && !j.chain.passthrough()
 }
 
 func (j *job) run(s *scratch) {
@@ -128,7 +159,7 @@ func (j *job) convert(s *scratch) {
 		}
 		j.tail = appendRows(j.tail, columns)
 	case len(data) > 64:
-		replace(s.enc.Zlib(getBuf(len(data)/2+1024), data))
+		replace(s.deflate(data))
 		j.tail = append(j.tail, "/Filter/FlateDecode"...)
 		j.tail = j.d.appendParms(j.tail, kept)
 	default:
@@ -250,8 +281,32 @@ var filterNames = [...]string{
 	filterCrypt: "Crypt",
 }
 
-// scratch is the reusable codec state of one worker.
+// scratch is what one worker uses again and again.
 type scratch struct {
 	enc  flate.Encoder
 	jpeg jpeg.Encoder
+	crew *crew // the other workers, nil if there are none
+}
+
+// segment is the size of the pieces in which large data is compressed, each on its own.
+const segment = 1 << 20
+
+// deflate returns data as a zlib stream in a pooled buffer.
+func (s *scratch) deflate(data []byte) []byte {
+	out := getBuf(len(data)/2 + 1024)
+	if len(data) <= segment {
+		return s.enc.Zlib(out, data)
+	}
+	var j flate.Joiner
+	j.Start(out)
+	each(s, (len(data)+segment-1)/segment, func(s *scratch) (func(int) flate.Segment, func()) {
+		return func(i int) flate.Segment {
+			part := data[i*segment : min((i+1)*segment, len(data))]
+			return s.enc.Segment(getBuf(len(part)/2+1024), part)
+		}, func() {}
+	}, func(p flate.Segment) {
+		j.Add(p)
+		putBuf(p.Data)
+	})
+	return j.Finish()
 }

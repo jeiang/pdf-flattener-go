@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/jeiang/pdf-flattener-go/internal/codec"
+	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
 	"github.com/jeiang/pdf-flattener-go/internal/jpx"
 )
@@ -143,7 +144,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		w.need = true
 		w.extra(&job{d: d, pic: p, soft: true, tail: head})
 	}
-	r.job = &job{d: d, pic: p}
+	r.job = &job{d: d, raw: data, pic: p}
 }
 
 // extra writes a reference to a new object. Its dictionary is the job's tail.
@@ -313,21 +314,36 @@ func (p *picture) toJPEG(s *scratch) bool {
 	}
 	e.Start(getBuf(w*h*n/8 + 4096))
 	soft := p.newRaster(p.alpha, true)
-	p.im.Decode(form, 8, func(t *jpx.Strip) {
-		for _, f := range t.Floats[:n] {
-			fillBlocks(f, w, t.Rows, t.Stride)
-		}
-		e.Strip(t.Floats[:n], t.Stride)
-		if soft != nil {
-			k := p.alpha[0].Component
-			for i, v := range t.Floats[k][:t.Rows*t.Stride] {
-				t.Planes[k][i] = int32(max(0, min(255, v+128.5)))
-			}
-			soft.add(t)
-		}
+	type slab struct {
+		run  *jpeg.Run
+		soft flate.Segment
+	}
+	dec := p.im.Open(form, 8, 0)
+	each(s, dec.Slabs(), func(s *scratch) (func(int) slab, func()) {
+		r, mask := dec.Reader(), soft.rows()
+		return func(i int) slab {
+			run := jpeg.NewRun()
+			r.Slab(i, func(t *jpx.Strip) {
+				for _, f := range t.Floats[:n] {
+					fillBlocks(f, w, t.Rows, t.Stride)
+				}
+				e.Strip(run, t.Floats[:n], t.Stride)
+				if mask != nil {
+					k := p.alpha[0].Component
+					for i, v := range t.Floats[k][:t.Rows*t.Stride] {
+						t.Planes[k][i] = int32(max(0, min(255, v+128.5)))
+					}
+					mask.add(t)
+				}
+			})
+			return slab{run, mask.segment(s)}
+		}, r.Close
+	}, func(t slab) {
+		e.Add(t.run)
+		soft.join(t.soft)
 	})
 	p.main = coded{e.Finish(), []byte("/BitsPerComponent 8/Filter/DCTDecode")}
-	p.soft = soft.finish(s)
+	p.soft = soft.finish()
 	return true
 }
 
@@ -346,26 +362,37 @@ func fillBlocks(f []float32, w, rows, stride int) {
 
 func (p *picture) toFlate(s *scratch) {
 	main, soft := p.newRaster(p.colors, false), p.newRaster(p.alpha, false)
-	p.im.Decode(jpx.Samples, 16, func(t *jpx.Strip) {
-		if p.ycc {
-			n := t.Rows * t.Stride
-			jpx.ToRGB(t.Planes[0][:n], t.Planes[1][:n], t.Planes[2][:n], p.im.Components[0].Depth)
-		}
-		main.add(t)
-		soft.add(t)
+	type slab struct{ main, soft flate.Segment }
+	dec := p.im.Open(jpx.Samples, 16, segment/main.size)
+	each(s, dec.Slabs(), func(s *scratch) (func(int) slab, func()) {
+		r, colors, mask := dec.Reader(), main.rows(), soft.rows()
+		return func(i int) slab {
+			r.Slab(i, func(t *jpx.Strip) {
+				if p.ycc {
+					n := t.Rows * t.Stride
+					jpx.ToRGB(t.Planes[0][:n], t.Planes[1][:n], t.Planes[2][:n], p.im.Components[0].Depth)
+				}
+				colors.add(t)
+				mask.add(t)
+			})
+			return slab{colors.segment(s), mask.segment(s)}
+		}, r.Close
+	}, func(t slab) {
+		main.join(t.main)
+		soft.join(t.soft)
 	})
-	p.main, p.soft = main.finish(s), soft.finish(s)
+	p.main, p.soft = main.finish(), soft.finish()
 }
 
-// raster gathers samples into the data of an image stream.
+// raster turns samples into the data of an image stream.
 type raster struct {
-	sources   []jpx.Source
-	luts      [][]uint16 // by source: what its samples become, nil if they stay
-	bits      int        // 1, 8, or 16 for each sample
-	width     int
-	filtered  bool // rows carry the predictors of PNG
-	cur, prev []byte
-	out       []byte
+	sources  []jpx.Source
+	luts     [][]uint16 // by source: what its samples become, nil if they stay
+	bits     int        // 1, 8, or 16 for each sample
+	width    int
+	size     int  // bytes in a row
+	filtered bool // rows carry the predictors of PNG
+	out      flate.Joiner
 }
 
 // newRaster returns a raster for the given sources, nil for none. With scaled,
@@ -398,9 +425,8 @@ func (p *picture) newRaster(sources []jpx.Source, scaled bool) *raster {
 	if p.mask {
 		r.bits, r.luts[0] = 1, nil
 	}
-	row := (r.width*len(sources)*r.bits + 7) / 8
-	r.cur, r.prev = make([]byte, row), make([]byte, row)
-	r.out = getBuf((row + 1) * p.im.Height)
+	r.size = (r.width*len(sources)*r.bits + 7) / 8
+	r.out.Start(getBuf((r.size+1)*p.im.Height/2 + 1024))
 	return r
 }
 
@@ -429,24 +455,60 @@ func scaling(col *jpx.Column, depth, bits int) []uint16 {
 	return t
 }
 
+// rows gathers the rows of one slab after the other.
+type rows struct {
+	*raster
+	cur, prev []byte
+	raw       []byte
+}
+
+func (r *raster) rows() *rows {
+	if r == nil {
+		return nil
+	}
+	return &rows{raster: r, cur: make([]byte, r.size), prev: make([]byte, r.size)}
+}
+
 // add appends the rows of a strip.
-func (r *raster) add(t *jpx.Strip) {
+func (r *rows) add(t *jpx.Strip) {
 	if r == nil {
 		return
 	}
 	for y := range t.Rows {
 		r.pack(t, y*t.Stride)
-		if r.filtered {
-			r.out = codec.Up(r.out, r.cur, r.prev)
-			r.cur, r.prev = r.prev, r.cur
-		} else {
-			r.out = append(r.out, r.cur...)
+		switch {
+		case !r.filtered:
+			r.raw = append(r.raw, r.cur...)
+			continue
+		case len(r.raw) == 0: // the row above is in another slab
+			r.raw = append(append(r.raw, 0), r.cur...)
+		default:
+			r.raw = codec.Up(r.raw, r.cur, r.prev)
 		}
+		r.cur, r.prev = r.prev, r.cur
+	}
+}
+
+// segment compresses what was gathered.
+func (r *rows) segment(s *scratch) flate.Segment {
+	if r == nil {
+		return flate.Segment{}
+	}
+	g := s.enc.Segment(getBuf(len(r.raw)/2+1024), r.raw)
+	r.raw = r.raw[:0]
+	return g
+}
+
+// join takes the rows of the next slab.
+func (r *raster) join(g flate.Segment) {
+	if r != nil {
+		r.out.Add(g)
+		putBuf(g.Data)
 	}
 }
 
 // pack puts the samples of the row that starts at sample at into r.cur.
-func (r *raster) pack(t *jpx.Strip, at int) {
+func (r *rows) pack(t *jpx.Strip, at int) {
 	n := len(r.sources)
 	if n == 3 && r.bits == 8 && r.luts[0] == nil && r.luts[1] == nil && r.luts[2] == nil {
 		a := t.Planes[r.sources[0].Component][at:][:r.width]
@@ -486,17 +548,16 @@ func (r *raster) pack(t *jpx.Strip, at int) {
 	}
 }
 
-// finish compresses what was gathered.
-func (r *raster) finish(s *scratch) (c coded) {
+// finish ends the stream and describes it.
+func (r *raster) finish() (c coded) {
 	if r == nil {
 		return c
 	}
-	c.data = s.enc.Zlib(getBuf(len(r.out)/2+1024), r.out)
-	putBuf(r.out)
+	c.data = r.out.Finish()
 	c.tail = strconv.AppendInt([]byte("/BitsPerComponent "), int64(r.bits), 10)
 	c.tail = append(c.tail, "/Filter/FlateDecode"...)
 	if r.filtered {
-		c.tail = append(c.tail, "/DecodeParms<</Predictor 12/Colors "...)
+		c.tail = append(c.tail, "/DecodeParms<</Predictor 15/Colors "...)
 		c.tail = strconv.AppendInt(c.tail, int64(len(r.sources)), 10)
 		c.tail = append(c.tail, "/BitsPerComponent "...)
 		c.tail = strconv.AppendInt(c.tail, int64(r.bits), 10)

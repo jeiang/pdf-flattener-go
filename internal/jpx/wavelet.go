@@ -13,18 +13,21 @@ type source interface {
 	next() []int32
 }
 
-// bandRows decodes one sub-band, a row of code-blocks at a time.
+// bandRows yields the rows of one sub-band, which it decodes a row of code-blocks at a time.
 type bandRows struct {
-	d      *decoder
-	t      *tile
-	c      *tileComp
-	res    *resolution
-	n      int // the band's index in res
-	buf    []int32
-	stride int
-	y      int // next row
-	end    int // first row that is not in buf
-	top    int // row at the start of buf
+	r           *Reader
+	t           *tile
+	comp, level int // numbers of the component and resolution
+	n           int // the band's index there
+	cur         *blockRow
+	stride      int
+	y           int // next row
+	end         int // first row that is not in cur
+	top         int // row at the start of cur
+
+	// Rows before the first of these and from the second on are for other slabs, too.
+	before, after int
+	line          []int32 // a copy of such a row, as callers change what they get
 }
 
 func (b *bandRows) next() []int32 {
@@ -32,42 +35,63 @@ func (b *bandRows) next() []int32 {
 		b.load()
 	}
 	at := (b.y - b.top) * b.stride
+	row := b.cur.buf[at : at+b.stride : at+b.stride]
+	if b.y < b.before || b.y >= b.after {
+		copy(b.line, row)
+		row = b.line
+	}
 	b.y++
-	return b.buf[at : at+b.stride : at+b.stride]
+	return row
 }
 
 func (b *bandRows) load() {
-	bd := &b.res.bands[b.n]
-	row := b.y >> b.res.cbh
-	b.top, b.end = b.y, min(bd.y1, (row+1)<<b.res.cbh)
-	clear(b.buf)
-	if bd.x0 >= bd.x1 {
+	dec, res := b.r.dec, &b.t.comps[b.comp].res[b.level]
+	bd := &res.bands[b.n]
+	row, first := b.y>>res.cbh, bd.y0>>res.cbh
+	if b.cur != nil && b.end <= b.after {
+		dec.leave(b.r.slab, bd, row-first)
+	}
+	b.top, b.end = max(bd.y0, row<<res.cbh), min(bd.y1, (row+1)<<res.cbh)
+	left, right := bd.x0>>res.cbw, bd.x1>>res.cbw
+	b.cur = dec.blockRow(bd, row-first, b.stride*(b.end-b.top), right-left+1)
+	for {
+		i := int(b.cur.next.Add(1)) - 1
+		if i > right-left {
+			break
+		}
+		b.block(row, left+i)
+	}
+	b.cur.left.Wait()
+}
+
+// block decodes the code-block at the given place, in blocks.
+func (b *bandRows) block(row, col int) {
+	defer b.cur.left.Done()
+	c := &b.t.comps[b.comp]
+	res := &c.res[b.level]
+	bd := &res.bands[b.n]
+	x0, x1 := max(bd.x0, col<<res.cbw), min(bd.x1, (col+1)<<res.cbw)
+	if x0 >= x1 {
 		return
 	}
+	dst := b.cur.buf[1+x0-bd.x0:]
+	for y := range b.end - b.top {
+		clear(dst[y*b.stride:][:x1-x0])
+	}
 	shrink := uint(1)
-	if len(b.res.bands) == 1 {
+	if len(res.bands) == 1 {
 		shrink = 0
 	}
-	first := (b.y>>(b.res.ppy-shrink) - b.res.py) * b.res.nx
-	for k := range b.res.precincts[first : first+b.res.nx] {
-		p := &b.res.precincts[first+k]
-		if !p.open {
-			continue
-		}
-		g := &p.grids[b.n]
-		if g.nx == 0 {
-			continue
-		}
-		at := int(g.blocks) + (row-int(g.cy))*int(g.nx)
-		for i := range int(g.nx) {
-			q := &b.t.blocks[at+i]
-			if q.first < 0 {
-				continue
-			}
-			x0 := max(bd.x0, (int(g.cx)+i)<<b.res.cbw)
-			x1 := min(bd.x1, (int(g.cx)+i+1)<<b.res.cbw)
-			b.d.block(b.t, b.c, bd, q, b.buf[1+x0-bd.x0:], b.stride, x1-x0, b.end-b.top)
-		}
+	py := row<<res.cbh>>(res.ppy-shrink) - res.py
+	px := col<<res.cbw>>(res.ppx-shrink) - res.px
+	p := &res.precincts[py*res.nx+px]
+	g := &p.grids[b.n]
+	if !p.open || g.nx == 0 {
+		return
+	}
+	q := &b.t.blocks[int(g.blocks)+(row-int(g.cy))*int(g.nx)+col-int(g.cx)]
+	if q.first >= 0 {
+		b.r.d.block(b.t, c, bd, q, dst, b.stride, x1-x0, b.end-b.top)
 	}
 }
 
@@ -86,10 +110,13 @@ type synth struct {
 	ring       [8][]int32
 }
 
-func newSynth(res *resolution, reversible bool, below, hl, lh, hh source, d *decoder) *synth {
+// newSynth returns a synth that yields the rows from out on. Its sources start with those
+// for row in. If that is not the first row, it is treated like an edge, which spoils the
+// rows next to it but none from out on.
+func newSynth(res *resolution, reversible bool, in, out int, below, hl, lh, hh source, d *decoder) *synth {
 	s := &synth{
 		low: [2]source{below, lh}, high: [2]source{hl, hh}, reversible: reversible,
-		x0: res.x0, x1: res.x1, y0: res.y0, y1: res.y1, in: res.y0, out: res.y0, ready: res.y0,
+		x0: res.x0, x1: res.x1, y0: in, y1: res.y1, in: in, out: out, ready: in,
 	}
 	n := s.x1 - s.x0 + 2
 	for i := range s.ring {

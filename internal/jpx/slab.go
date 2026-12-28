@@ -1,0 +1,380 @@
+package jpx
+
+import (
+	"math"
+	"math/bits"
+	"sync"
+	"sync/atomic"
+)
+
+// SlabRows is the least number of rows in a slab. Next to so many, those that slabs have
+// to transform along with their neighbors do not count.
+const SlabRows = 128
+
+// Decoding is an image being decoded. It consists of slabs, runs of rows that several
+// readers can work on at the same time. What more than one of them needs is decoded once.
+type Decoding struct {
+	im     *Image
+	form   Form
+	height int // of strips
+	rows   int // of slabs
+
+	reading sync.Mutex
+	read    int // tiles before this one have been read
+
+	mu       sync.Mutex
+	tiles    []*tile // nil for those that are not needed any more, or cannot be read
+	finished []bool  // by slab
+	low      int     // the first slab that is not finished
+	gone     int     // rows of tiles that no slab needs any more
+	free     [32][][]int32
+	damaged  bool
+}
+
+// blockRow is a row of code-blocks of one sub-band.
+type blockRow struct {
+	buf    []int32
+	blocks int
+	next   atomic.Int32   // the block to decode next
+	left   sync.WaitGroup // blocks that are not decoded yet
+}
+
+// Open prepares the image for readers. Strips will have height rows, and slabs at least
+// the given number.
+func (im *Image) Open(form Form, height, rows int) *Decoding {
+	return im.open(form, height, (max(rows, SlabRows)+height-1)/height*height)
+}
+
+func (im *Image) open(form Form, height, rows int) *Decoding {
+	return &Decoding{
+		im: im, form: form, height: height, rows: rows, finished: make([]bool, (im.Height+rows-1)/rows),
+		tiles: make([]*tile, len(im.cs.tiles)), damaged: !im.cs.complete,
+	}
+}
+
+// Slabs returns the number of slabs.
+func (d *Decoding) Slabs() int { return len(d.finished) }
+
+// Err returns ErrTruncated if some of what was read so far is missing or damaged.
+func (d *Decoding) Err() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.damaged {
+		return ErrTruncated
+	}
+	return nil
+}
+
+// tile returns tile n, nil if it cannot be read. Tiles are read in order, so what limits
+// their number does not depend on who comes first.
+func (d *Decoding) tile(n int) *tile {
+	d.reading.Lock()
+	defer d.reading.Unlock()
+	for ; d.read <= n; d.read++ {
+		t, err := d.im.cs.read(d.read)
+		d.mu.Lock()
+		if err != nil {
+			t = nil
+		}
+		d.tiles[d.read] = t
+		d.damaged = d.damaged || t == nil || t.truncated
+		d.mu.Unlock()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tiles[n]
+}
+
+// blockRow returns row k of the code-blocks in b, which the caller has to help decode.
+func (d *Decoding) blockRow(b *band, k, size, blocks int) *blockRow {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(b.rows) <= k {
+		b.rows = append(b.rows, make([]*blockRow, k+1-len(b.rows))...)
+	}
+	if b.rows[k] != nil {
+		return b.rows[k]
+	}
+	r := &blockRow{blocks: blocks}
+	r.left.Add(blocks)
+	class := bits.Len(uint(size - 1))
+	if l := d.free[class]; len(l) > 0 {
+		r.buf, d.free[class] = l[len(l)-1], l[:len(l)-1]
+	} else {
+		r.buf = make([]int32, 1<<class)
+	}
+	b.rows[k] = r
+	return r
+}
+
+// drop frees the rows of code-blocks in b before number k.
+func (d *Decoding) drop(b *band, k int) {
+	for ; b.dropped < min(k, len(b.rows)); b.dropped++ {
+		if r := b.rows[b.dropped]; r != nil {
+			class := bits.Len(uint(len(r.buf) - 1))
+			d.free[class] = append(d.free[class], r.buf)
+			b.rows[b.dropped] = nil
+		}
+	}
+}
+
+// leave tells that slab i is through with the rows of code-blocks in b before number k,
+// which no later slab needs.
+func (d *Decoding) leave(i int, b *band, k int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.low == i {
+		d.drop(b, k)
+	}
+}
+
+// finish frees what only slab i and those before it needed.
+func (d *Decoding) finish(i int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.finished[i] = true
+	if i != d.low {
+		return
+	}
+	for d.low < len(d.finished) && d.finished[d.low] {
+		d.low++
+	}
+	im, cs := d.im, d.im.cs
+	y, down := d.low*d.rows, cs.down
+	if y < im.Height {
+		down = im.tileRow(y)
+	}
+	for ; d.gone < down; d.gone++ {
+		for n := d.gone * cs.across; n < (d.gone+1)*cs.across; n++ {
+			if t := d.tiles[n]; t != nil {
+				t.eachBand(func(_, _ int, b *band) { d.drop(b, len(b.rows)) })
+				d.tiles[n] = nil
+			}
+		}
+	}
+	if down == cs.down || im.tileTop(down) == y {
+		return
+	}
+	for _, t := range d.tiles[down*cs.across : (down+1)*cs.across] {
+		if t == nil {
+			continue
+		}
+		var list []reach
+		t.eachBand(func(c, r int, b *band) {
+			comp := &t.comps[c]
+			if r == 0 {
+				list = comp.reaches(list, im.compRow(c, comp, y), 0)
+			}
+			from, _ := list[r].rows(b)
+			d.drop(b, from>>comp.res[r].cbh-b.y0>>comp.res[r].cbh)
+		})
+	}
+}
+
+// eachBand calls f with the number of the component and the resolution of every sub-band.
+func (t *tile) eachBand(f func(c, r int, b *band)) {
+	for c := range t.comps {
+		comp := &t.comps[c]
+		if comp.x0 >= comp.x1 || comp.y0 >= comp.y1 {
+			continue
+		}
+		for r := range comp.res {
+			for n := range comp.res[r].bands {
+				f(c, r, &comp.res[r].bands[n])
+			}
+		}
+	}
+}
+
+// reach says what a resolution takes to yield some of its rows: its own ones from in on,
+// and of the sub-bands that make them, those with low-pass and with high-pass rows, the
+// rows from the first to before the second number.
+type reach struct {
+	in        int
+	low, high [2]int
+}
+
+func (r *reach) rows(b *band) (from, to int) {
+	if b.orient&2 != 0 {
+		return r.high[0], r.high[1]
+	}
+	return r.low[0], r.low[1]
+}
+
+// reaches returns the reach of every resolution when the component is to yield the rows
+// from the first to before the second number.
+func (c *tileComp) reaches(list []reach, from, to int) []reach {
+	list = append(list[:0], make([]reach, len(c.res))...)
+	margin := 4 // each lifting step looks at the next row
+	if c.reversible {
+		margin = 2
+	}
+	for r := c.levels; r > 0; r-- {
+		in, end := max(c.res[r].y0, (from-margin)&^1), min(c.res[r].y1, to+margin+1)
+		list[r] = reach{in, [2]int{(in + 1) >> 1, (end + 1) >> 1}, [2]int{in >> 1, end >> 1}}
+		from, to = list[r].low[0], list[r].low[1]
+	}
+	list[0] = reach{from, [2]int{from, to}, [2]int{}}
+	return list
+}
+
+// tileTop returns the first row of the image that is in row n of the tiles.
+func (im *Image) tileTop(n int) int {
+	cs := im.cs
+	return ceilDiv(min(max(cs.ty0+n*cs.th, cs.y0), cs.y1), im.stepY) - ceilDiv(cs.y0, im.stepY)
+}
+
+// tileRow returns the row of tiles that row y of the image is in.
+func (im *Image) tileRow(y int) int {
+	return ((y+ceilDiv(im.cs.y0, im.stepY))*im.stepY - im.cs.ty0) / im.cs.th
+}
+
+// compRow returns the row of component i in a tile that is closest to row y of the image.
+func (im *Image) compRow(i int, c *tileComp, y int) int {
+	return min(max((y+ceilDiv(im.cs.y0, im.stepY))*im.stepY/im.Components[i].dy, c.y0), c.y1-1)
+}
+
+// Reader decodes slabs, one at a time.
+type Reader struct {
+	dec   *Decoding
+	d     *decoder
+	strip Strip
+	lefts []int // first columns of the tiles, and of what would be right of them
+	slab  int
+	tiles [][]row     // the components in the open row of tiles, nil for tiles that cannot be read
+	bands []*bandRows // all their sub-bands
+	n     int         // number of the open row, -1 for none
+	y     int         // row of the image the components have come to
+	reach []reach
+}
+
+// Reader returns a new reader.
+func (d *Decoding) Reader() *Reader {
+	im, cs := d.im, d.im.cs
+	r := &Reader{dec: d, d: decoders.Get().(*decoder), tiles: make([][]row, cs.across), n: -1}
+	r.strip.Stride = (im.Width + 7) &^ 7
+	for range cs.comps {
+		p := make([]int32, d.height*r.strip.Stride)
+		r.strip.Planes, r.strip.Floats = append(r.strip.Planes, p), append(r.strip.Floats, floats(p))
+	}
+	for col := range cs.across + 1 {
+		r.lefts = append(r.lefts, ceilDiv(min(max(cs.tx0+col*cs.tw, cs.x0), cs.x1), im.stepX)-ceilDiv(cs.x0, im.stepX))
+	}
+	return r
+}
+
+// Close ends the use of the reader.
+func (r *Reader) Close() {
+	decoders.Put(r.d)
+	r.d = nil
+}
+
+// Slab calls emit with the strips of slab i. Going on with the next one is a bit faster
+// than with another.
+func (r *Reader) Slab(i int, emit func(*Strip)) {
+	dec, im, s := r.dec, r.dec.im, &r.strip
+	r.slab = i
+	s.Y, s.Rows = i*dec.rows, 0
+	bottom := min(s.Y+dec.rows, im.Height)
+	for y := s.Y; y < bottom; {
+		n := im.tileRow(y)
+		end := min(bottom, im.tileTop(n+1))
+		if n != r.n || y != r.y {
+			r.open(n, y)
+		}
+		r.share()
+		for ; y < end; y++ {
+			line := (y - s.Y) * s.Stride
+			for col, rows := range r.tiles {
+				left, right := r.lefts[col], r.lefts[col+1]
+				for c := range s.Planes {
+					dst := s.Planes[c][line+left : line+right]
+					if rows == nil || rows[c].src == nil {
+						clear(dst)
+						continue
+					}
+					im.stretch(dst, &rows[c], left, y, c)
+				}
+				if rows != nil {
+					im.finish(dec.form, s, rows, line+left, right-left)
+				}
+			}
+			if s.Rows++; s.Rows == dec.height {
+				emit(s)
+				s.Y += dec.height
+				s.Rows = 0
+			}
+		}
+		r.y = y
+	}
+	if s.Rows > 0 {
+		emit(s)
+	}
+	dec.finish(i)
+}
+
+// open prepares the tiles of row n to yield the rows of the image from y on.
+func (r *Reader) open(n, y int) {
+	r.n, r.bands, r.d.used = n, r.bands[:0], 0
+	im := r.dec.im
+	for col := range r.tiles {
+		r.tiles[col] = nil
+		t := r.dec.tile(n*len(r.tiles) + col)
+		if t == nil {
+			continue
+		}
+		rows := make([]row, len(t.comps))
+		for i := range t.comps {
+			c := &t.comps[i]
+			if c.x0 >= c.x1 || c.y0 >= c.y1 {
+				continue
+			}
+			from := im.compRow(i, c, y)
+			r.reach = c.reaches(r.reach, from, 0)
+			var src source
+			for k := range c.res {
+				res := &c.res[k]
+				var bands [3]source
+				for n := range res.bands {
+					bd := &res.bands[n]
+					at, _ := r.reach[k].rows(bd)
+					stride := (bd.x1 - bd.x0 + 2 + 15) &^ 15
+					b := &bandRows{r: r, t: t, comp: i, level: k, n: n, stride: stride, y: at, end: at, line: r.d.ints(stride)}
+					bands[n] = b
+					r.bands = append(r.bands, b)
+				}
+				if k == 0 {
+					src = bands[0]
+					continue
+				}
+				out := from
+				if k < c.levels {
+					out = r.reach[k+1].low[0]
+				}
+				src = newSynth(res, c.reversible, r.reach[k].in, out, src, bands[0], bands[1], bands[2], r.d)
+			}
+			rows[i] = row{src: src, y: from - 1, c: c}
+		}
+		r.tiles[col] = rows
+	}
+}
+
+// share finds out which rows of the sub-bands other slabs need, too.
+func (r *Reader) share() {
+	im := r.dec.im
+	from, to := r.slab*r.dec.rows, (r.slab+1)*r.dec.rows
+	first, last := im.tileTop(r.n) >= from, im.tileTop(r.n+1) <= to
+	for _, b := range r.bands {
+		c := &b.t.comps[b.comp]
+		if b.level == 0 {
+			r.reach = c.reaches(r.reach, im.compRow(b.comp, c, to), im.compRow(b.comp, c, from-1)+1)
+		}
+		b.after, b.before = r.reach[b.level].rows(&c.res[b.level].bands[b.n])
+		if first {
+			b.before = 0
+		}
+		if last {
+			b.after = math.MaxInt
+		}
+	}
+}

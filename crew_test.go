@@ -1,0 +1,61 @@
+package flatten
+
+import (
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// TestCrew divides work among goroutines. Results have to come in order, and a panic
+// anywhere has to end as an error instead of leaving others waiting.
+func TestCrew(t *testing.T) {
+	const steps = 60
+	want := make([]int, steps)
+	for i := range want {
+		want[i] = i
+	}
+	for n := range 400 {
+		workers, bad := 1+n%7, n/7%4
+		e := &engine{}
+		var owners atomic.Int32
+		var got []int
+		done := make(chan bool)
+		go func() {
+			e.work(workers, func(s *scratch) {
+				owner := owners.Add(1)
+				if bad == 3 && owner == 2 {
+					panic("own work")
+				}
+				if owner != 1 {
+					return
+				}
+				each(s, steps, func(*scratch) (func(int) int, func()) {
+					return func(i int) int {
+						if bad == 1 && i == steps/2 {
+							panic("step")
+						}
+						return i
+					}, func() {}
+				}, func(i int) {
+					if bad == 2 && i == steps/2 {
+						panic("result")
+					}
+					got = append(got, i)
+				})
+			})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%d workers, case %d: hangs", workers, bad)
+		}
+		if failed := e.err() != nil; failed != (bad == 1 || bad == 2 || bad == 3 && workers > 1) {
+			t.Fatalf("%d workers, case %d: error %v", workers, bad, e.err())
+		}
+		if !slices.Equal(got, want[:len(got)]) || bad == 0 && len(got) < steps {
+			t.Fatalf("%d workers, case %d: got %v", workers, bad, got)
+		}
+	}
+}
