@@ -225,7 +225,7 @@ func (d *doc) intOr(v val, key string, otherwise int) int {
 	return otherwise
 }
 
-func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
+func (d *doc) faxParams(parms, v val) ccitt.Params {
 	p := ccitt.Params{
 		K:         d.intOr(parms, "K", 0),
 		Columns:   d.intOr(parms, "Columns", 1728),
@@ -238,6 +238,11 @@ func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
 		stride := (p.Columns + 7) / 8
 		p.Rows = ((w+7)/8*h + stride - 1) / stride
 	}
+	return p
+}
+
+func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
+	p := d.faxParams(parms, v)
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
 	out, _, err := c.Decode(getBuf(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, d.limit)

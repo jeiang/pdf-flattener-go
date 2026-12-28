@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
 )
@@ -85,6 +86,14 @@ func (j *job) convert(s *scratch) {
 	columns := 0
 	for !c.passthrough() {
 		f := c.f[0]
+		if f.id == filterCCITT && c.n == 1 {
+			if out := j.d.recodeCCITT(s, f.parms, data, j.v); out != nil {
+				replace(out)
+				j.tail = appendRows(j.tail, j.d.twoColors(f, j.v, 0))
+				j.out, j.owned = data, owned
+				return
+			}
+		}
 		out, _ := j.d.decodeOne(f, data, j.v)
 		if out == nil {
 			break
@@ -125,6 +134,27 @@ func (j *job) convert(s *scratch) {
 
 // leastRows is the size from which an image with two colors is compressed row by row.
 const leastRows = 4096
+
+// recodeCCITT compresses the image that data holds without going through its pixels. It
+// returns nil if that is not possible or not worthwhile, otherwise a pooled buffer.
+func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) []byte {
+	p := d.faxParams(parms, v)
+	size := (p.Columns + 7) / 8
+	if size*p.Rows < leastRows {
+		return nil
+	}
+	c := faxDecoders.Get().(*ccitt.Decoder)
+	defer faxDecoders.Put(c)
+	if !c.Start(data, p, d.limit) {
+		return nil
+	}
+	buf := getBuf(2*len(data) + 4096)
+	out, ok := s.enc.Sparse(buf, size+1, func() flate.Sparse { return flate.Sparse(c.Next()) })
+	if !ok {
+		putBuf(buf)
+	}
+	return out
+}
 
 // appendRows describes an image that the encoder compressed, with filters for its rows
 // unless columns is 0.

@@ -20,7 +20,8 @@ type Params struct {
 }
 
 const (
-	lead     = 2 // entries before a row's first change, so that looking back needs no check
+	lead     = 2  // entries before a row's first change, so that looking back needs no check
+	ends     = 24 // entries behind its last one, which no step gets past
 	modeBits = 10
 )
 
@@ -38,6 +39,34 @@ type Decoder struct {
 	ref, cur   []int32
 	nref, ncur int
 	row        []uint64
+
+	// For Next.
+	list   *list
+	tables *tables
+	count  int  // bytes listed
+	at     int  // position in the part of the next row's first byte behind its tag
+	size   int  // of the part once it is done
+	width  int  // bytes of a row with its tag
+	left   int  // rows to go
+	first  bool // the first row is to come
+	over   bool // no row is left in the data
+
+	spans, listed     int   // how many there are, and how many of them became bytes
+	base              int   // position in the part that spans count from
+	tagAbove, tagHere int32 // the span for a tag, from the row's first pixel
+}
+
+// reset prepares for the rows in src.
+func (d *Decoder) reset(src []byte, columns int) {
+	*d = Decoder{src: src, columns: int32(columns), ref: d.ref, cur: d.cur, row: d.row, list: d.list}
+	size := columns + lead + padding
+	if cap(d.ref) < size {
+		d.ref, d.cur = make([]int32, size), make([]int32, size)
+	}
+	d.ref, d.cur = d.ref[:size], d.cur[:size]
+	d.ref[0], d.ref[1], d.cur[0], d.cur[1] = -1, -1, -1, -1
+	d.close(d.ref, lead)
+	d.nref = lead
 }
 
 func (d *Decoder) refill() {
@@ -76,15 +105,7 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 	if p.Columns <= 0 || p.Columns > 1<<24 || p.Rows < 0 || p.Rows > 1<<24 || p.Rows*((p.Columns+7)/8) > limit {
 		return dst, 0, ErrCorrupt
 	}
-	*d = Decoder{src: src, columns: int32(p.Columns), ref: d.ref, cur: d.cur, row: d.row}
-	size := p.Columns + lead + 8
-	if cap(d.ref) < size {
-		d.ref, d.cur = make([]int32, size), make([]int32, size)
-	}
-	d.ref, d.cur = d.ref[:size], d.cur[:size]
-	d.ref[0], d.ref[1], d.cur[0], d.cur[1] = -1, -1, -1, -1
-	d.close(d.ref, lead)
-	d.nref = lead
+	d.reset(src, p.Columns)
 	words := p.Columns/64 + 1
 	if cap(d.row) < words {
 		d.row = make([]uint64, words)
@@ -175,7 +196,7 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 
 // close ends the list of changes at n with entries no position can pass.
 func (d *Decoder) close(list []int32, n int) {
-	for i := range 4 {
+	for i := range ends {
 		list[n+i] = d.columns
 	}
 }

@@ -7,7 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+	"github.com/jeiang/pdf-flattener-go/internal/guard"
 )
 
 var tiffcp = flag.String("tiffcp", "", "tiffcp binary from libtiff, to write testdata again")
@@ -161,6 +166,220 @@ func firstDiff(a, b []byte) int {
 	return min(len(a), len(b))
 }
 
+// encode returns the Group 4 codes of rows whose black pixels are 1. It writes runs for
+// some changes that have a shorter code.
+func encode(rows []byte, columns int, rng *rand.Rand) (out []byte) {
+	n := 0
+	put := func(code string) {
+		for _, c := range code {
+			if n&7 == 0 {
+				out = append(out, 0)
+			}
+			out[n>>3] |= byte(c-'0') << (7 - n&7)
+			n++
+		}
+	}
+	words := [2][]string{strings.Fields(whiteShort + " " + whiteMakeUp + " " + sharedMakeUp),
+		strings.Fields(blackShort + " " + blackMakeUp + " " + sharedMakeUp)}
+	run := func(color, size int) {
+		for size >= 64 {
+			k := min(size/64, 40)
+			put(words[color][63+k])
+			size -= 64 * k
+		}
+		put(words[color][size])
+	}
+	stride := (columns + 7) / 8
+	at := func(row []byte, x int) int {
+		if x < 0 {
+			return 0
+		}
+		return int(row[x>>3] >> (7 - x&7) & 1)
+	}
+	find := func(row []byte, x, color int) int { // the next pixel of that color
+		for x < columns && at(row, x) != color {
+			x++
+		}
+		return x
+	}
+	above := make([]byte, stride)
+	for ; len(rows) > 0; rows = rows[stride:] {
+		row := rows[:stride]
+		for a0, color := -1, 0; a0 < columns; {
+			a1 := find(row, max(a0, 0), color^1)
+			b1 := a0 + 1
+			for b1 < columns && (at(above, b1) == color || at(above, b1-1) != color) {
+				b1++
+			}
+			b2 := find(above, b1, color)
+			switch d := a1 - b1; {
+			case b2 < a1:
+				put("0001")
+				a0 = b2
+			case d >= -3 && d <= 3 && (a1 == columns || rng.IntN(30) > 0):
+				put([]string{"0000010", "000010", "010", "1", "011", "000011", "0000011"}[d+3])
+				a0, color = a1, color^1
+			default:
+				put("001")
+				run(color, a1-max(a0, 0))
+				a0 = find(row, a1, color)
+				run(color^1, a0-a1)
+			}
+		}
+		above = row
+	}
+	put("000000000001000000000001")
+	return out
+}
+
+// picture returns rows that follow the one above in many ways.
+func picture(rng *rand.Rand, columns, count int) []byte {
+	stride := (columns + 7) / 8
+	rows := make([]byte, 0, stride*count)
+	edges := make([]int, rng.IntN(columns/(1+rng.IntN(20))+2))
+	for i := range edges {
+		edges[i] = rng.IntN(columns + 1)
+	}
+	still, noise := rng.IntN(100), rng.IntN(4)
+	for range count {
+		row := make([]byte, stride)
+		switch k := rng.IntN(100); {
+		case k < 4: // blank
+		case k < 4+noise:
+			for x := range columns {
+				row[x>>3] |= byte(rng.IntN(2)) << (7 - x&7)
+			}
+		default:
+			if rng.IntN(100) >= still {
+				for i := range edges {
+					edges[i] = min(max(edges[i]+rng.IntN(9)-4, 0), columns)
+				}
+				if len(edges) > 0 {
+					edges[rng.IntN(len(edges))] = rng.IntN(columns + 1)
+				}
+			}
+			slices.Sort(edges)
+			for i := 0; i+1 < len(edges); i += 2 {
+				for x := edges[i]; x < edges[i+1]; x++ {
+					row[x>>3] |= 0x80 >> (x & 7)
+				}
+			}
+		}
+		rows = append(rows, row...)
+	}
+	return rows
+}
+
+// all returns the parts that Next gives, or nil if Start refuses the data.
+func all(d *Decoder, src []byte, p Params, limit int) (parts []Part) {
+	if !d.Start(src, p, limit) {
+		return nil
+	}
+	for {
+		part := d.Next()
+		part.Pos, part.Val = slices.Clone(part.Pos), slices.Clone(part.Val)
+		parts = append(parts, part)
+		if part.Last {
+			return parts
+		}
+	}
+}
+
+// raster returns the rows that parts stand for.
+func raster(t *testing.T, parts []Part, stride int) (rows []byte) {
+	prev := make([]byte, stride)
+	for _, p := range parts {
+		b := make([]byte, p.Size)
+		last := -1
+		for i, at := range p.Pos {
+			if int(at) <= last || p.Val[i] == 0 {
+				t.Fatalf("byte %d with value %d is listed behind byte %d", at, p.Val[i], last)
+			}
+			last = int(at)
+			b[at] = p.Val[i]
+		}
+		for ; len(b) > 0; b = b[stride+1:] {
+			row := b[1 : stride+1]
+			for x := range row {
+				switch {
+				case b[0] == tagUp:
+					row[x] += prev[x]
+				case b[0] != tagSub:
+					t.Fatalf("filter %d", b[0])
+				case x > 0:
+					row[x] += row[x-1]
+				}
+			}
+			rows, prev = append(rows, row...), row
+		}
+	}
+	return rows
+}
+
+// checkNext compares what Next gives with the rows from Decode, and the vector code with
+// the rest.
+func checkNext(t *testing.T, d *Decoder, src []byte, p Params, limit int) {
+	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
+	parts := all(d, src, p, limit)
+	if parts == nil {
+		return
+	}
+	cpu.AVX2 = false
+	plain := all(d, src, p, limit)
+	if !slices.EqualFunc(parts, plain, func(a, b Part) bool {
+		return a.Size == b.Size && a.Last == b.Last && slices.Equal(a.Pos, b.Pos) && slices.Equal(a.Val, b.Val)
+	}) {
+		t.Fatalf("%+v: vector code gives %d parts, not the %d of the rest", p, len(parts), len(plain))
+	}
+	want, _, _ := d.Decode(nil, src, p, limit)
+	stride := (p.Columns + 7) / 8
+	if got := raster(t, parts, stride); !bytes.Equal(got, want) {
+		at := firstDiff(got, want)
+		t.Fatalf("%+v: %d bytes, want %d, first difference in row %d at %d", p, len(got), len(want), at/stride, at%stride)
+	}
+}
+
+func TestNext(t *testing.T) {
+	var d Decoder
+	src, err := os.ReadFile(filepath.Join("testdata", "g4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	region := guard.New(1 << 23)
+	for _, black := range []bool{false, true} {
+		for _, rows := range []int{1, 100, patternRows, patternRows + 3} {
+			p := Params{K: -1, Columns: patternColumns, Rows: rows, BlackIs1: black}
+			checkNext(t, &d, region.Put(src), p, 1<<30)
+			checkNext(t, &d, region.Put(src[:len(src)/2]), p, 1<<30)
+		}
+	}
+	for seed := range uint64(3000) {
+		rng := rand.New(rand.NewPCG(seed, 7))
+		columns, count := 1+rng.IntN(1<<(1+rng.IntN(11))), 1+rng.IntN(60)
+		switch seed % 300 {
+		case 0:
+			columns = widest - rng.IntN(20)
+		case 1:
+			columns, count = 2000+rng.IntN(2000), 1500 // several parts
+		}
+		want := picture(rng, columns, count)
+		p := Params{K: -1, Columns: columns, Rows: count, BlackIs1: true}
+		src := region.Put(encode(want, columns, rng))
+		if got := raster(t, all(&d, src, p, 1<<30), (columns+7)/8); !bytes.Equal(got, want) {
+			t.Fatalf("seed %d: %d rows of %d pixels differ", seed, count, columns)
+		}
+		p.BlackIs1 = seed&1 != 0
+		checkNext(t, &d, src, p, 1<<30)
+		p.Rows = 1 + rng.IntN(count+3)
+		for range 5 {
+			// Damage must not lead the ways apart.
+			src[rng.IntN(len(src))] ^= 1 << rng.IntN(8)
+			checkNext(t, &d, src[rng.IntN(len(src)):], p, 1<<30)
+			checkNext(t, &d, src, p, 1<<30)
+		}
+	}
+}
+
 func FuzzDecode(f *testing.F) {
 	for _, name := range []string{"g4", "g3-1d", "g3-2d"} {
 		b, err := os.ReadFile(filepath.Join("testdata", name))
@@ -172,8 +391,11 @@ func FuzzDecode(f *testing.F) {
 		f.Add(b[:600], int8(4), uint16(9), uint16(0), false, true)
 	}
 	var d Decoder
+	region := guard.New(1 << 24)
 	f.Fuzz(func(t *testing.T, src []byte, k int8, columns, rows uint16, black, align bool) {
 		p := Params{K: int(k), Columns: int(columns), Rows: int(rows), BlackIs1: black, ByteAlign: align}
+		src = region.Put(src)
+		checkNext(t, &d, src, p, 1<<20)
 		out, used, err := d.Decode(nil, src, p, 1<<20)
 		if used < 0 || used > len(src) {
 			t.Fatalf("used %d of %d", used, len(src))
