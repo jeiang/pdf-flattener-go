@@ -72,6 +72,10 @@ func (m *Decoder) fill() {
 		m.s -= b << (scale - width - m.ct)
 		m.ct += width
 	}
+	if m.s <= 0 {
+		// C has reached A, which only broken data does. Set all bits below A instead.
+		m.s = 1 << (scale - m.ct)
+	}
 }
 
 // Slow finishes a symbol for which D became negative.
@@ -190,8 +194,19 @@ func init() {
 	}
 }
 
+// Row returns the size of the less probable symbol's interval in a row of the table
+// below, the rows that follow after either symbol, and whether the less probable one
+// then trades places with the other.
+func Row(i int) (qe, mps, lps int, swap bool) {
+	r := rows[i]
+	return r.qe, r.mps, r.lps, r.swap != 0
+}
+
+// Rows is how many there are.
+const Rows = 47
+
 // Table E.1 of T.88, which is also table C.2 of T.800.
-var rows = [47]struct {
+var rows = [Rows]struct {
 	qe, mps, lps int
 	swap         uint8
 }{

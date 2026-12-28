@@ -26,8 +26,8 @@ const (
 )
 
 const (
-	maxWords = 258 * 3  // the most mask words a code-block takes, with their border
-	maxFlags = 258 * 18 // the most flag words
+	maxWords = 258*3 + 4 // the most mask words a code-block takes, with their border and a vector
+	maxFlags = 259 * 18  // the most flag words, with a stripe that beginWide adds
 	maxCoefs = 256 * 64
 
 	row0 = 0x1111111111111111
@@ -47,6 +47,8 @@ const (
 // significant, and bits 32 to 49 which of those are negative. Shifting by three
 // times the row lines up the same nine neighbors for every row.
 type coder struct {
+	wide    bool // the assembly code decodes this block, with arith instead of m and cx
+	arith   arith
 	m       mq.Decoder
 	cx      [32]uint8
 	zero    *[512]uint8 // context for significance by neighbors
@@ -62,6 +64,7 @@ type coder struct {
 	sig     [maxWords]uint64 // significant
 	seen    [maxWords]uint64 // coded in this bit plane's significance pass
 	refined [maxWords]uint64 // refined at least once
+	near    [maxWords]uint64 // with a significant neighbor, for the assembly code
 	flags   [maxFlags]uint64
 	coef    [maxCoefs]uint32 // sign, and magnitude with one bit of fraction
 }
@@ -88,10 +91,17 @@ func (t *coder) begin(w, h int, orient uint8, style uint8) {
 	clear(t.refined[:n])
 	clear(t.flags[:(t.stripes+2)*t.cols])
 	t.zero = &zeroCoding[orient]
+	if t.wide = useWide(); t.wide {
+		t.beginWide()
+	}
 	t.resetContexts()
 }
 
 func (t *coder) resetContexts() {
+	if t.wide {
+		t.resetWide()
+		return
+	}
 	t.cx = [32]uint8{0: mq.State(4), ctxRun: mq.State(3), ctxUniform: mq.State(46)}
 }
 
@@ -152,6 +162,10 @@ func signIndex(f uint64) uint8 { return uint8(f&0xaa | f>>33&0x55) }
 // significance decodes the coefficients that have significant neighbors. Newly
 // significant ones get the value one.
 func (t *coder) significance(one uint32) {
+	if t.wide {
+		significanceAVX2(t, one)
+		return
+	}
 	m := &t.m
 	d := m.D
 	for s := range t.stripes {
@@ -207,6 +221,10 @@ var ahead = [4]uint64{0x32, 0x74, 0xe8, 0xc0}
 // refinement decodes one more bit of the coefficients that were significant before
 // this bit plane.
 func (t *coder) refinement(half uint32) {
+	if t.wide {
+		refinementAVX2(t, half)
+		return
+	}
 	m := &t.m
 	d := m.D
 	for s := range t.stripes {
@@ -244,6 +262,10 @@ func (t *coder) refinement(half uint32) {
 
 // cleanup decodes everything the other two passes left.
 func (t *coder) cleanup(one uint32) {
+	if t.wide {
+		cleanupAVX2(t, one)
+		return
+	}
 	m := &t.m
 	d := m.D
 	for s := range t.stripes {
@@ -417,9 +439,12 @@ func (t *coder) decode(style uint8, planes int, next func(limit int) ([]byte, in
 		}
 		raw := style&styleBypass != 0 && pass >= 10 && pass%3 != 0
 		var r rawBits
-		if raw {
+		switch {
+		case raw:
 			r.b = data
-		} else {
+		case t.wide:
+			t.arith.start(data)
+		default:
 			t.m.Reset(data)
 		}
 		for ; n > 0; n-- {
@@ -434,7 +459,11 @@ func (t *coder) decode(style uint8, planes int, next func(limit int) ([]byte, in
 				clear(t.seen[:(t.stripes+2)*t.pitch])
 				if style&styleSegmented != 0 {
 					for range 4 {
-						t.m.Bit(&t.cx[ctxUniform])
+						if t.wide {
+							symbolAVX2(t, ctxUniform)
+						} else {
+							t.m.Bit(&t.cx[ctxUniform])
+						}
 					}
 				}
 			case 1:
@@ -560,4 +589,5 @@ func init() {
 		}
 		signCoding[x] = uint8(ctxSign+3*h+v) | flip
 	}
+	initWide()
 }

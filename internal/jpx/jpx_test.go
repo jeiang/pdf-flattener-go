@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"hash"
+	"math/bits"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -99,6 +101,66 @@ func TestWide(t *testing.T) {
 			cpu.AVX2 = true
 			if got, _ := digest(b, form, 8, 1<<28); got != want {
 				t.Errorf("%s in form %d differs", name, form)
+			}
+		}
+	}
+}
+
+// TestBlocks compares the assembly code for code-blocks with the Go code, on data that
+// makes both take every branch.
+func TestBlocks(t *testing.T) {
+	if !useWide() {
+		t.Skip("no assembly code for this machine")
+	}
+	defer func() { cpu.AVX2 = true }()
+	var two [2]coder
+	for seed := range uint64(6000) {
+		var orient, style uint8
+		var w, h, planes int
+		for i := range two {
+			cpu.AVX2 = i == 0
+			r := rand.New(rand.NewPCG(seed, 0))
+			w, h = 1+r.IntN(64), 1+r.IntN(64)
+			switch r.IntN(8) {
+			case 0:
+				w, h = 1+r.IntN(1024), 1+r.IntN(4)
+			case 1:
+				w, h = 1+r.IntN(4), 1+r.IntN(1024)
+			}
+			orient, style, planes = uint8(r.IntN(4)), uint8(r.IntN(64)), 1+r.IntN(maxPlanes)
+			likely := []byte{0, 0xff, 0x7f, 0x80}[r.IntN(4)]
+			odds := r.IntN(3)
+			left := r.IntN(3 * planes)
+			c := &two[i]
+			c.begin(w, h, orient, style)
+			c.decode(style, planes, func(limit int) ([]byte, int) {
+				if left == 0 {
+					return nil, 0
+				}
+				n := 1 + r.IntN(min(limit, left))
+				left -= n
+				b := make([]byte, r.IntN(1+r.IntN(400)))
+				for i := range b {
+					if b[i] = byte(r.Uint32()); odds > 0 && r.IntN(4) < odds {
+						b[i] = likely
+					}
+				}
+				return b, n
+			})
+		}
+		for i, sig := range two[1].sig {
+			if two[0].sig[i] != sig {
+				t.Fatalf("seed %d, %d by %d, orientation %d, style %#x, %d planes: word %d is %#x, want %#x", seed, w, h, orient, style, planes, i, two[0].sig[i], sig)
+			}
+		}
+		for s := range two[1].stripes {
+			for j := range two[1].words {
+				for m := two[1].sig[(s+1)*two[1].pitch+j+1]; m != 0; m &= m - 1 {
+					i := (s*two[1].words+j)*64 + bits.TrailingZeros64(m)
+					if two[0].coef[i] != two[1].coef[i] {
+						t.Fatalf("seed %d, %d by %d, orientation %d, style %#x, %d planes: coefficient %d is %#x, want %#x", seed, w, h, orient, style, planes, i, two[0].coef[i], two[1].coef[i])
+					}
+				}
 			}
 		}
 	}
