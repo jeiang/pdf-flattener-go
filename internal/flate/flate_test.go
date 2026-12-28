@@ -8,6 +8,8 @@ import (
 	"io"
 	"math/rand/v2"
 	"testing"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cpu"
 )
 
 // samples covers the shapes that select different decoder paths: runs, short
@@ -137,6 +139,86 @@ func FuzzDeflate(f *testing.F) {
 			t.Fatalf("round trip failed: %v", err)
 		}
 	})
+}
+
+// unfilter undoes the filters of PNG that Rows uses.
+func unfilter(t *testing.T, b []byte, stride int) (rows []byte) {
+	prev := make([]byte, stride)
+	for ; len(b) > 0; b = b[stride+1:] {
+		row := b[1 : stride+1]
+		switch b[0] {
+		case 1:
+			for x := 1; x < stride; x++ {
+				row[x] += row[x-1]
+			}
+		case 2:
+			for x := range row {
+				row[x] += prev[x]
+			}
+		default:
+			t.Fatalf("filter %d", b[0])
+		}
+		rows, prev = append(rows, row...), row
+	}
+	return rows
+}
+
+func TestRows(t *testing.T) {
+	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
+	wide := cpu.AVX2
+	var e Encoder
+	filtered := 0
+	for seed := range uint64(1500) {
+		rng := rand.New(rand.NewPCG(seed, 0))
+		stride := 1 + rng.IntN(1<<rng.IntN(9))
+		if seed%50 == 0 {
+			stride += 2000 // more than one code covers
+		}
+		rows := make([]byte, stride*(1+rng.IntN(300)))
+		same, busy := rng.IntN(100), 1+rng.IntN(stride+1)
+		for y := 0; y < len(rows); y += stride {
+			row := rows[y : y+stride]
+			if y > 0 {
+				copy(row, rows[y-stride:])
+			} else if seed&1 != 0 {
+				copy(row, bytes.Repeat([]byte{0xff}, stride))
+			}
+			if rng.IntN(100) >= same {
+				for range rng.IntN(busy) {
+					row[rng.IntN(stride)] ^= byte(rng.Uint32() >> rng.IntN(32))
+				}
+			}
+			if rng.IntN(20) == 0 {
+				for x := range row {
+					row[x] = ^row[x]
+				}
+			}
+		}
+		cpu.AVX2 = wide
+		out, ok := e.Rows([]byte("prefix"), rows, stride)
+		cpu.AVX2 = false
+		if plain, _ := e.Rows([]byte("prefix"), rows, stride); !bytes.Equal(out, plain) {
+			t.Fatalf("seed %d: vector code differs", seed)
+		}
+		r, err := zlib.NewReader(bytes.NewReader(out[6:]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if ok {
+			filtered++
+			got = unfilter(t, got, stride)
+		}
+		if !bytes.Equal(got, rows) {
+			t.Fatalf("seed %d: %d rows of %d bytes come back different", seed, len(rows)/stride, stride)
+		}
+	}
+	if filtered < 1000 {
+		t.Errorf("only %d images carry filters", filtered)
+	}
 }
 
 func TestChecksum(t *testing.T) {

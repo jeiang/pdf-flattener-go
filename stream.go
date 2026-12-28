@@ -82,6 +82,7 @@ func (j *job) convert(s *scratch) {
 		data, owned = b, true
 	}
 	var kept filter // the last filter, whose prediction the data still carries
+	columns := 0
 	for !c.passthrough() {
 		f := c.f[0]
 		out, _ := j.d.decodeOne(f, data, j.v)
@@ -95,6 +96,7 @@ func (j *job) convert(s *scratch) {
 		}
 		replace(out)
 		c.drop(1)
+		columns = j.d.twoColors(f, j.v, len(out))
 	}
 	switch {
 	case c.n > 0 && c.passthrough():
@@ -102,6 +104,14 @@ func (j *job) convert(s *scratch) {
 		j.tail = j.d.appendParms(j.tail, c.f[0])
 	case c.n > 0:
 		j.tail = appendOriginal(j.tail, c)
+	case columns > 0 && kept.id == filterUnknown && len(data) >= 4096:
+		out, filtered := s.enc.Rows(getBuf(len(data)/8+1<<16), data, (columns+7)/8)
+		replace(out)
+		j.tail = append(j.tail, "/Filter/FlateDecode"...)
+		if filtered {
+			j.tail = append(j.tail, "/DecodeParms<</Predictor 15/BitsPerComponent 1/Columns "...)
+			j.tail = append(strconv.AppendInt(j.tail, int64(columns), 10), ">>"...)
+		}
 	case len(data) > 64:
 		replace(s.enc.Zlib(getBuf(len(data)/2+1024), data))
 		j.tail = append(j.tail, "/Filter/FlateDecode"...)
@@ -112,6 +122,22 @@ func (j *job) convert(s *scratch) {
 		}
 	}
 	j.out, j.owned = data, owned
+}
+
+// twoColors returns how many pixels a row has in the size bytes that filter f of the
+// image v gave, if they take one bit each, and 0 if not.
+func (d *doc) twoColors(f filter, v val, size int) int {
+	if f.id == filterCCITT {
+		return d.intOr(f.parms, "Columns", 1728)
+	}
+	w, h := d.intOr(v, "Width", 0), d.intOr(v, "Height", 0)
+	if w <= 0 || h <= 0 || (w+7)/8 > size/h || (w+7)/8*h != size {
+		return 0
+	}
+	if f.id != filterJBIG2 && d.intOr(v, "BitsPerComponent", 0) != 1 && !d.get(v, "ImageMask").boolean() {
+		return 0
+	}
+	return w
 }
 
 // appendParms writes the parameters of f that matter to a Flate or DCT stream.

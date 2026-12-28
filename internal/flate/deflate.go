@@ -34,6 +34,8 @@ type Encoder struct {
 	lit      [288]code
 	dist     [32]code
 	match    [maxMatch + 1]code // length symbol and extra bits together
+
+	rows rowEncoder
 }
 
 // code is a bit-reversed codeword and its length.
