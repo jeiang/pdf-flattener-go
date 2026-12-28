@@ -42,7 +42,19 @@ var (
 	bwrap   = flag.String("bwrap", "bwrap", "bubblewrap binary")
 	maxSize = flag.Int64("max", 1<<30, "skip larger inputs")
 	twice   = flag.Bool("deterministic", false, "flatten again with other worker counts and compare")
+	screen  = flag.Bool("screen", false, "keep what shows on a screen instead of what prints")
 )
+
+// passwords opens encrypted test files of pdf.js.
+var passwords = map[string]string{
+	"issue15893_reduced.pdf": "test",
+	"issue3371.pdf":          "ELXRTQWS",
+	"issue6010_1.pdf":        "abc",
+	"issue6010_2.pdf":        "æøå",
+	"bug1782186.pdf":         "Hello",
+	"issue21579.pdf":         "pässwört",
+	"saslprep-r6.pdf":        "S\u00aaSL\u00adprep",
+}
 
 type result struct {
 	path    string
@@ -141,8 +153,9 @@ func check(path string) (r result) {
 			r.notes = append(r.notes, fmt.Sprint(p)+" "+strings.ReplaceAll(string(debug.Stack()), "\n", "|"))
 		}
 	}()
+	o := flatten.Options{Workers: *workers, Screen: *screen, Password: passwords[filepath.Base(path)]}
 	start := time.Now()
-	out, rep, err := flatten.Append(nil, src, flatten.Options{Workers: *workers})
+	out, rep, err := flatten.Append(nil, src, o)
 	r.elapsed = time.Since(start)
 	r.pages, r.out = rep.Pages, len(out)
 	r.status = "ok"
@@ -161,7 +174,8 @@ func check(path string) (r result) {
 	}
 	if *twice {
 		for _, n := range []int{2, 5} {
-			again, _, err := flatten.Append(nil, src, flatten.Options{Workers: n})
+			o.Workers = n
+			again, _, err := flatten.Append(nil, src, o)
 			if err != nil || !bytes.Equal(again, out) {
 				r.notes = append(r.notes, fmt.Sprintf("nondeterministic: workers %d", n))
 			}
@@ -244,9 +258,11 @@ func firstLine(s string, err error) string {
 }
 
 // mupdfScript writes every page as a PPM. Its arguments are the file, the scale, the
-// usage that decides about layers and annotations, and whether to draw annotations.
+// usage that decides about layers and annotations, whether to draw annotations, and
+// the password.
 const mupdfScript = `
 var doc = Document.openDocument(scriptArgs[0]);
+if (doc.needsPassword()) doc.authenticatePassword(scriptArgs[4]);
 var s = Number(scriptArgs[1]);
 for (var i = 0, n = doc.countPages(); i < n; ++i) {
 	var pix;
@@ -271,15 +287,16 @@ func writeScript() string {
 func renderer(ctx context.Context, kind, path string) *exec.Cmd {
 	res := fmt.Sprint(*dpi)
 	scale := fmt.Sprint(float64(*dpi) / 72)
+	password := passwords[filepath.Base(path)]
 	switch kind {
 	case "mupdf-content":
-		return sandboxed(ctx, *mutool, "run", scriptPath, path, scale, "View", "0")
+		return sandboxed(ctx, *mutool, "run", scriptPath, path, scale, "View", "0", password)
 	case "mupdf-print":
-		return sandboxed(ctx, *mutool, "run", scriptPath, path, scale, "Print", "1")
+		return sandboxed(ctx, *mutool, "run", scriptPath, path, scale, "Print", "1", password)
 	case "poppler":
-		return sandboxed(ctx, *poppler, "-q", "-cropbox", "-r", res, path)
+		return sandboxed(ctx, *poppler, "-q", "-cropbox", "-upw", password, "-r", res, path)
 	case "gs-print":
-		return sandboxed(ctx, *gs, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dPrinted", "-dUseCropBox", "-dTextAlphaBits=4", "-dGraphicsAlphaBits=4",
+		return sandboxed(ctx, *gs, "-q", "-dSAFER", "-sPDFPassword="+password, "-dBATCH", "-dNOPAUSE", "-dPrinted", "-dUseCropBox", "-dTextAlphaBits=4", "-dGraphicsAlphaBits=4",
 			"-sDEVICE=ppmraw", "-r"+res, "-sOutputFile=-", path)
 	}
 	panic("unknown renderer " + kind)
