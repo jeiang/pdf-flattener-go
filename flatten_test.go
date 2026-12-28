@@ -1,0 +1,294 @@
+package flatten
+
+import (
+	"bytes"
+	"compress/zlib"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// document returns a PDF of the given objects, numbered from 1 on. The first is the catalog.
+func document(objects ...string) []byte {
+	b := []byte("%PDF-1.7\n")
+	table := "0000000000 65535 f \n"
+	for i, o := range objects {
+		table += fmt.Sprintf("%010d 00000 n \n", len(b))
+		b = fmt.Appendf(b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	n := len(objects) + 1
+	return fmt.Appendf(b, "xref\n0 %d\n%strailer\n<</Size %d/Root 1 0 R/Info<</Title(T)>>/ID[(a)(b)]>>\nstartxref\n%d\n%%%%EOF\n", n, table, n, len(b))
+}
+
+func streamOf(dict, data string) string {
+	return fmt.Sprintf("<<%s/Length %d>>\nstream\n%s\nendstream", dict, len(data), data)
+}
+
+// objects takes a result apart by its cross-reference table, which has to fit exactly.
+func objects(t *testing.T, b []byte) (all []string) {
+	t.Helper()
+	at, _ := strconv.Atoi(string(bytes.TrimSuffix(b[bytes.LastIndexByte(b[:max(0, len(b)-7)], '\n')+1:], []byte("\n%%EOF\n"))))
+	tail := regexp.MustCompile(`(?s)^xref\n0 (\d+)\n(.*)trailer\n<</Size (\d+)/Root 1 0 R>>\nstartxref\n\d+\n%%EOF\n$`).FindSubmatch(b[at:])
+	if tail == nil {
+		t.Fatalf("no table at %d in %q", at, b[max(0, len(b)-200):])
+	}
+	n, _ := strconv.Atoi(string(tail[1]))
+	table := tail[2]
+	if string(tail[3]) != string(tail[1]) || len(table) != 20*n {
+		t.Fatalf("bad table %q", b[at:])
+	}
+	offs := []int{at}
+	for i := 1; i < n; i++ {
+		off, _ := strconv.Atoi(string(table[20*i:][:10]))
+		if string(table[20*i+10:][:10]) != " 00000 n \n" || off < len(header) || off > at {
+			t.Fatalf("bad entry %q", table[20*i:][:20])
+		}
+		offs = append(offs, off)
+	}
+	sorted := slices.Sorted(slices.Values(offs))
+	if sorted[0] != len(header) {
+		t.Fatalf("the first object is at %d", sorted[0])
+	}
+	for i, off := range offs[1:] {
+		next, _ := slices.BinarySearch(sorted, off)
+		o := string(b[off:sorted[next+1]])
+		o, ok1 := strings.CutPrefix(o, strconv.Itoa(i+1)+" 0 obj\n")
+		o, ok2 := strings.CutSuffix(o, "\nendobj\n")
+		if !ok1 || !ok2 {
+			t.Fatalf("object %d is not all from %d to %d", i+1, off, sorted[next+1])
+		}
+		if m := regexp.MustCompile(`^<<[^\n(]*/Length (\d+)>>\nstream\n`).FindStringSubmatch(o); m != nil {
+			if size, _ := strconv.Atoi(m[1]); len(o) != len(m[0])+size+len("\nendstream") || !strings.HasSuffix(o, "\nendstream") {
+				t.Fatalf("the data of object %d has another length", i+1)
+			}
+		}
+		all = append(all, o)
+	}
+	return all
+}
+
+// readable returns an object of a result with the data of its stream unpacked.
+func readable(t *testing.T, o string) string {
+	t.Helper()
+	dict, data, found := strings.Cut(strings.TrimSuffix(o, "\nendstream"), "\nstream\n")
+	if !found {
+		return o
+	}
+	dict = regexp.MustCompile(`/Length \d+>>$`).ReplaceAllString(dict, ">>")
+	if strings.Contains(dict, "/Filter/FlateDecode") {
+		r, err := zlib.NewReader(strings.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(r)
+		if err != nil || r.Close() != nil {
+			t.Fatal(err)
+		}
+		data = string(b)
+	}
+	return dict + "\n" + data
+}
+
+func flattened(t *testing.T, src []byte, o Options) []byte {
+	t.Helper()
+	out, err := Bytes(src, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// written is what flattening makes of the catalog and the page tree in these tests.
+const written = "<</Type/Catalog/Pages 2 0 R>>\n<</Type/Pages/Count 1/Kids[3 0 R]>>\n"
+
+// check compares the objects of a result, from the page on.
+func check(t *testing.T, out []byte, want string) {
+	t.Helper()
+	if got := contents(t, out); got != written+want {
+		t.Errorf("got\n%q\nwant\n%q", got, written+want)
+	}
+}
+
+func contents(t *testing.T, out []byte) (all string) {
+	t.Helper()
+	for _, o := range objects(t, out) {
+		all += readable(t, o) + "\n"
+	}
+	return all
+}
+
+func TestStaticPages(t *testing.T) {
+	src := document(
+		"<</Type/Catalog/Pages 2 0 R/OpenAction<</S/JavaScript/JS(x)>>/Outlines 12 0 R/Metadata 13 0 R/PageMode/UseOutlines"+
+			"/AcroForm<</Fields[9 0 R]/DA(/Helv 10 Tf 0 g)>>/OCProperties<</OCGs[10 0 R 11 0 R]/D<</OFF[11 0 R]>>>>>>",
+		"<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 200 100]/Rotate 90/Resources<</Font<</F 5 0 R>>/Properties<</A 10 0 R/B 11 0 R>>>>>>",
+		"<</Type/Page/Parent 2 0 R/Contents 4 0 R/Annots[6 0 R 7 0 R 8 0 R 9 0 R]/AA<</O<</S/JavaScript/JS(x)>>>>"+
+			"/Metadata 13 0 R/PieceInfo<</X<</Private 13 0 R>>>>/StructParents 0/Tabs/S>>",
+		streamOf("", "BT /F 12 Tf 10 10 Td (Text) Tj ET\n/OC/A BDC 1 1 5 5 re f EMC\n/OC/B BDC 2 2 5 5 re f EMC"),
+		"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+		"<</Type/Annot/Subtype/Stamp/Rect[20 20 40 30]/F 4/Contents(prints)/P 3 0 R/AP<</N 14 0 R>>>>",
+		"<</Type/Annot/Subtype/Stamp/Rect[0 0 20 10]/F 0/Contents(shows)/AP<</N 14 0 R>>>>",
+		"<</Type/Annot/Subtype/Stamp/Rect[20 20 40 30]/F 6/Contents(hidden)/AP<</N 14 0 R>>>>",
+		"<</Type/Annot/Subtype/Widget/FT/Tx/T(field)/V(value)/Rect[50 50 100 70]/F 4>>",
+		"<</Type/OCG/Name(A)>>",
+		"<</Type/OCG/Name(B)>>",
+		"<</Type/Outlines>>",
+		streamOf("/Type/Metadata/Subtype/XML", "<x/>"),
+		streamOf("/Type/XObject/Subtype/Form/BBox[0 0 10 10]/Matrix[1 0 0 1 5 5]", "0 0 10 10 re S"),
+	)
+	const page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Rotate 90/Resources<</Font<</F 4 0 R>>/Properties<</A<<>>/B<<>>>>/XObject"
+	const objects = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\n" +
+		"<</Type/XObject/Subtype/Form/BBox[0 0 10 10]/Matrix[1 0 0 1 5 5]>>\n0 0 10 10 re S\n" +
+		"<</Type/XObject/Subtype/Form/BBox[50 50 100 70]/Resources<</Font<</F0<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>>>>>/Filter/FlateDecode>>\n" +
+		"1 0 0 1 50 50 cm\nq\n1 1 48 18 re\nW n BT\n0 g\n/F0 10 Tf\n1 0 0 1 2 6.4 Tm\n<76616c7565> Tj\nET Q\n\n" +
+		"<</Filter/FlateDecode>>\nq\nBT /F 12 Tf 10 10 Td (Text) Tj ET\n/OC/A BDC 1 1 5 5 re f EMC\n/OC/B BDC 2 2 5 5 re n EMC\n\nQ \n"
+	check(t, flattened(t, src, Options{}), page+"<</Flat0 5 0 R/Flat1 6 0 R>>>>/Contents[7 0 R]>>\n"+objects+
+		"q 2 0 0 1 10 15 cm /Flat0 Do Q\nq 1 0 0 1 0 0 cm /Flat1 Do Q\n\n")
+	check(t, flattened(t, src, Options{Screen: true}), page+"<</Flat0 5 0 R/Flat1 5 0 R/Flat2 6 0 R>>>>/Contents[7 0 R]>>\n"+objects+
+		"q 2 0 0 1 10 15 cm /Flat0 Do Q\nq 2 0 0 1 -10 -5 cm /Flat1 Do Q\nq 1 0 0 1 0 0 cm /Flat2 Do Q\n\n")
+}
+
+// TestConversions has an image of 128 by 400 pixels that are white, apart from those 8 to 15
+// of each row, and a text in short filters.
+func TestConversions(t *testing.T) {
+	bits := "001" + "10011" + "000101" + "1" + strings.Repeat("111", 399) // T.6: runs of 8 white and 8 black, then no change
+	fax := ""
+	for bits += "0000000"; len(bits) >= 8; bits = bits[8:] {
+		b, _ := strconv.ParseUint(bits[:8], 2, 8)
+		fax += string([]byte{byte(b)})
+	}
+	size := func(v ...uint32) (s string) {
+		for _, v := range v {
+			s += string([]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+		}
+		return s
+	}
+	// T.88: a page and a region coded like above, each behind the header of its segment.
+	jbig2 := size(0) + "\x30\x00\x01" + size(19) + size(128, 400, 0, 0) + "\x00\x00\x00" +
+		size(1) + "\x26\x00\x01" + size(uint32(18+len(fax))) + size(128, 400, 0, 0) + "\x00\x01" + fax
+	const image = "/Type/XObject/Subtype/Image/Width 128/Height 400/BitsPerComponent 1/ColorSpace/DeviceGray"
+	const rows = "/Filter/FlateDecode/DecodeParms<</Predictor 15/BitsPerComponent 1/Columns 128>>>>\n"
+	above := strings.Repeat("\x02"+strings.Repeat("\x00", 16), 399)
+	white := "\x01\xff\x01\xff" + strings.Repeat("\x00", 13) + above
+	black := "\x01\x00\xff\x01" + strings.Repeat("\x00", 13) + above
+
+	for _, c := range []struct{ dict, data, want string }{
+		{image + "/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 128/Rows 400>>", fax, image + rows + white},
+		{image + "/Filter[/CCITTFaxDecode]/DecodeParms[<</K -1/Columns 128/BlackIs1 true>>]", fax, image + rows + black},
+		{image + "/Filter/JBIG2Decode", jbig2, image + rows + white},
+		{"/Filter/RunLengthDecode", "\x02abc\x81d\x80", "/Filter/FlateDecode>>\nabc" + strings.Repeat("d", 128)},
+		{"/Filter/ASCIIHexDecode", "46 6C6 17474656 E>", ">>\nFlatten"},
+		{"/Filter/ASCII85Decode", "87cURD]i,\"\nEbo80~>", ">>\nHello World!"},
+		{"/Filter/LZWDecode", "\x80\x0b\x60\x50\x22\x0c\x0c\x85\x01", ">>\n-----A---B"},
+		{"/Filter[/AHx/RL]/DecodeParms[null null]", "00 41 80>", ">>\nA"},
+		{"/Filter[/ASCIIHexDecode/DCTDecode]", "FFD8FFD9>", "/Filter/DCTDecode>>\n\xff\xd8\xff\xd9"},
+		{"/Filter/Nonsense", "as it is", "/Filter[/Unknown]>>\nas it is"},
+	} {
+		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
+			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data))
+		check(t, flattened(t, src, Options{}), "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources<</XObject<</I 4 0 R>>>>/Contents[]>>\n<<"+c.want+"\n")
+	}
+}
+
+// TestEncrypted opens a document that qpdf has encrypted in all the ways it knows.
+func TestEncrypted(t *testing.T) {
+	plain, err := os.ReadFile("testdata/encrypted/plain.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := contents(t, flattened(t, plain, Options{}))
+	names, _ := filepath.Glob("testdata/encrypted/*-*.pdf")
+	if len(names) != 7 {
+		t.Fatal(names)
+	}
+	for _, name := range names {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, password := range []string{"schlüssel", "owner"} {
+			if got := contents(t, flattened(t, src, Options{Password: password})); got != want {
+				t.Errorf("%s: got\n%q\nwant\n%q", name, got, want)
+			}
+		}
+		for _, password := range []string{"", "Owner"} {
+			if _, err := Bytes(src, Options{Password: password}); err != ErrPassword {
+				t.Errorf("%s: opens with %q: %v", name, password, err)
+			}
+		}
+	}
+}
+
+// TestFile replaces files. The old one has to stay if that fails, with nothing left beside it.
+func TestFile(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "a.pdf")
+	src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+		"<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Contents 4 0 R>>", streamOf("", strings.Repeat("0 0 1 1 re f\n", 3000)))
+	for _, c := range []struct {
+		src []byte
+		err error
+	}{{src, nil}, {src[:9], ErrNotPDF}} {
+		if err := os.WriteFile(name, c.src, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want := c.src
+		if c.err == nil {
+			want = flattened(t, c.src, Options{})
+		}
+		if _, err := File(name, name, Options{}); err != c.err {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(name); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("got %d bytes, want %d: %v", len(got), len(want), err)
+		}
+		if st, err := os.Stat(name); err != nil || st.Mode() != 0o600 {
+			t.Errorf("mode %v: %v", st.Mode(), err)
+		}
+		if all, err := os.ReadDir(filepath.Dir(name)); err != nil || len(all) != 1 {
+			t.Errorf("%v: %v", all, err)
+		}
+	}
+}
+
+// FuzzBytes looks for documents that make it fail in a way that is not foreseen, that come
+// out differently depending on the goroutines, or whose result is not a sound document.
+func FuzzBytes(f *testing.F) {
+	names, _ := filepath.Glob("testdata/encrypted/*.pdf")
+	for _, name := range names {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(src, "owner")
+	}
+	f.Add([]byte("%PDF-1.5\n1 0 obj<</Type/ObjStm/N 3/First 15/Length 116>>stream\n2 0 3 29 4 65 <</Type/Catalog/Pages 3 0 R>><</Type/Pages/Kids[4 0 R]/Count 1>><</Type/Page/MediaBox[0 0 9 9]>>\nendstream endobj trailer<</Root 2 0 R>>"), "")
+	f.Fuzz(func(t *testing.T, src []byte, password string) {
+		o := Options{Password: password, Workers: 1, MaxStream: 1 << 20}
+		out, r, err := Append(nil, src, o)
+		if err != nil {
+			if strings.Contains(err.Error(), "internal") {
+				t.Fatal(err)
+			}
+			return
+		}
+		objects(t, out)
+		var b bytes.Buffer
+		o.Workers = 3
+		if _, err := Write(&b, src, o); err != nil || !bytes.Equal(b.Bytes(), out) {
+			t.Fatalf("3 workers write something else: %v", err)
+		}
+		again, r2, err := Append(nil, out, o)
+		if err != nil || r2.Pages != r.Pages || r2.Rebuilt {
+			t.Fatalf("%v: %+v became %+v", err, r, r2)
+		}
+		if third, _, err := Append(nil, again, o); err != nil || !slices.Equal(objects(t, third), objects(t, again)) {
+			t.Fatalf("does not stay the same: %v", err)
+		}
+	})
+}

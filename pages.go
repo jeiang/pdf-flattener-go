@@ -285,25 +285,19 @@ func (w *walker) page(p *page, nodes []node) rec {
 	default:
 		w.entry("/Resources", a.res, kRes)
 	}
+	w.out = append(w.out, "/Contents["...)
+	w.need = false
 	switch {
 	case body.changed:
-		w.out = append(w.out, "/Contents"...)
-		w.need = true
 		w.content(append(append([]byte("q\n"), body.data...), w.ending(body, forms, prefix)...))
 	case len(forms) > 0:
-		w.out = append(w.out, "/Contents["...)
-		w.need = false
 		w.content([]byte("q\n"))
 		w.contentRefs(contents)
 		w.content(w.ending(body, forms, prefix))
-		w.out = append(w.out, ']')
 	default:
-		w.out = append(w.out, "/Contents["...)
-		w.need = false
 		w.contentRefs(contents)
-		w.out = append(w.out, ']')
 	}
-	w.out = append(w.out, ">>"...)
+	w.out = append(w.out, "]>>"...)
 	w.finish(&r)
 	return r
 }

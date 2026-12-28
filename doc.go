@@ -364,9 +364,10 @@ func bigEndian(b []byte, i, n int) int {
 	return v
 }
 
-// object returns the value of an object, null when it does not exist.
+// object returns the value of an object, null when it does not exist. There is none with
+// number 0.
 func (d *doc) object(num int) val {
-	if num < 0 || num >= len(d.xref) {
+	if num <= 0 || num >= len(d.xref) {
 		return val{}
 	}
 	e := d.xref[num]
