@@ -63,24 +63,25 @@ GLOBL move2<>(SB), RODATA|NOPTR, $32
 	VMOVQ        placement_shift1(P), X8  \
 	VMOVQ        placement_shift2(P), X9
 
-// ALL64 sets 64 windows at DI for the word at 8(SI) and 8(DX).
+// ALL64 sets 64 windows at DI, given the words before and at them in Y0 and Y2, and
+// those at and after them in Y1 and Y3.
 #define ALL64 \
-	VBROADCASTI128 (SI), Y0       \
-	VBROADCASTI128 8(SI), Y1      \
-	VBROADCASTI128 (DX), Y2       \
-	VBROADCASTI128 8(DX), Y3      \
-	WINDOWS(bytes0, Y0, Y2, 0)    \
-	WINDOWS(bytes16, Y0, Y2, 32)  \
-	WINDOWS(bytes32, Y0, Y2, 64)  \
+	WINDOWS(bytes0, Y0, Y2, 0)   \
+	WINDOWS(bytes16, Y0, Y2, 32) \
+	WINDOWS(bytes32, Y0, Y2, 64) \
 	WINDOWS(bytes48, Y1, Y3, 96)
 
-// func windowsAVX2(u *[64]uint16, up1, up2 *[3]uint64, p *placement)
+// func windowsAVX2(u *[64]uint16, up1, up2 uint64, p *placement)
 TEXT ·windowsAVX2(SB), NOSPLIT, $0-32
-	MOVQ u+0(FP), DI
-	MOVQ up1+8(FP), SI
-	MOVQ up2+16(FP), DX
-	MOVQ p+24(FP), AX
+	MOVQ         u+0(FP), DI
+	VPBROADCASTQ up1+8(FP), Y0
+	VPBROADCASTQ up2+16(FP), Y2
+	MOVQ         p+24(FP), AX
 	SETUP(AX)
+	VPSRLDQ      $8, Y0, Y1
+	VPSRLDQ      $8, Y2, Y3
+	VPSLLDQ      $8, Y0, Y0
+	VPSLLDQ      $8, Y2, Y2
 	ALL64
 	VZEROUPPER
 	RET
@@ -165,6 +166,10 @@ word:
 	ORQ  8(R8), AX
 	ORQ  16(R8), AX
 	JZ   blank
+	VBROADCASTI128 (SI), Y0
+	VBROADCASTI128 8(SI), Y1
+	VBROADCASTI128 (DX), Y2
+	VBROADCASTI128 8(DX), Y3
 	ALL64
 
 blank:

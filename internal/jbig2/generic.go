@@ -143,20 +143,20 @@ func (d *decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 // narrow decodes a region whose rows fit one call of the decoder.
 func narrow(b *Bitmap, m *mq.Decoder, cx *[1 << 16]uint8, typical bool, l *layout, p *placement) {
 	var u [64]uint16
-	var up1, up2 [3]uint64
+	var up1, up2 uint64
 	mask := uint64(1)<<l.n0 - 1
 	repeat := uint(0)
 	for y := range b.pix {
 		if typical {
 			repeat ^= m.Bit(&cx[l.typical])
 		}
-		v := up1[1]
+		v := up1
 		if repeat == 0 {
-			windows(&u, &up1, &up2, p)
+			windows(&u, up1, up2, p)
 			v = m.Pixels(cx, u[:b.W], mask, 0) << (64 - uint(b.W))
 		}
 		b.pix[y] = v
-		up2[1], up1[1] = up1[1], v
+		up2, up1 = up1, v
 		if m.Exhausted() {
 			return
 		}
@@ -184,12 +184,16 @@ func (l *layout) placement() placement {
 	return p
 }
 
-// windows sets the parts of 64 contexts that come from above. The rows are given by
-// the words before, at, and after those pixels.
-func windows(u *[64]uint16, up1, up2 *[3]uint64, p *placement) {
-	if windowsWide(u, up1, up2, p) {
-		return
+// windows sets the parts of 64 contexts that come from above, given the words of the
+// two rows above with nothing before and after them.
+func windows(u *[64]uint16, up1, up2 uint64, p *placement) {
+	if !windowsWide(u, up1, up2, p) {
+		windowsBetween(u, &[3]uint64{1: up1}, &[3]uint64{1: up2}, p)
 	}
+}
+
+// windowsBetween is like windows with the words before and after.
+func windowsBetween(u *[64]uint16, up1, up2 *[3]uint64, p *placement) {
 	in1, in2 := up1[0]<<61|up1[1]>>3, up2[0]<<62|up2[1]>>2
 	next1, next2 := up1[1]<<61|up1[2]>>3, up2[1]<<62|up2[2]>>2
 	for j := range u {
@@ -250,7 +254,7 @@ func (s *lines) survey(p *placement) {
 	}
 	for i := 1; i < n; i++ {
 		if mixed[i-1]|mixed[i]|mixed[i+1] != 0 {
-			windows((*[64]uint16)(s.windows[(i-1)*64:]), (*[3]uint64)(up1[i-1:]), (*[3]uint64)(up2[i-1:]), p)
+			windowsBetween((*[64]uint16)(s.windows[(i-1)*64:]), (*[3]uint64)(up1[i-1:]), (*[3]uint64)(up2[i-1:]), p)
 		}
 	}
 }
