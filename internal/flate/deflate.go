@@ -202,8 +202,8 @@ func matchLen(in unsafe.Pointer, a, b, end int) int {
 func (e *Encoder) write(w *bitWriter, src []byte, final bool) {
 	var lens [288 + 32]uint8
 	litLens, distLens := lens[:286], lens[286:316]
-	limitedLengths(e.litFreq[:286], litLens, maxLitLen)
-	limitedLengths(e.distFreq[:30], distLens, 15)
+	Lengths(e.litFreq[:286], litLens, maxLitLen)
+	Lengths(e.distFreq[:30], distLens, 15)
 	nlit, ndist := 286, 30
 	for nlit > 257 && litLens[nlit-1] == 0 {
 		nlit--
@@ -402,10 +402,10 @@ func assignCodes(lens []uint8, out []code) {
 	}
 }
 
-// limitedLengths computes optimal codeword lengths for freq, then shortens any
+// Lengths computes optimal codeword lengths for freq, then shortens any
 // above limit at the least cost. At least two symbols get a codeword, since some
 // decoders reject incomplete codes.
-func limitedLengths(freq []uint32, lens []uint8, limit int) {
+func Lengths(freq []uint32, lens []uint8, limit int) {
 	clear(lens)
 	var a [288]uint64 // frequency above, symbol below, then the tree in place
 	n := 0
@@ -560,7 +560,7 @@ func (h *headerCode) build(lens []uint8) {
 			h.add(int(v), 0)
 		}
 	}
-	limitedLengths(h.freq[:], h.lens[:], 7)
+	Lengths(h.freq[:], h.lens[:], 7)
 	h.n = 19
 	for h.n > 4 && h.lens[preOrder[h.n-1]] == 0 {
 		h.n--
