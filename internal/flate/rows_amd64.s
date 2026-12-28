@@ -103,7 +103,7 @@ done:
 	LEAQ 1(R11)(R12*1), R11
 	DECQ left-80(SP)
 	JEQ  out
-	CMPQ R10, $const_batchLimit
+	CMPQ R10, $const_partLimit
 	JLE  row
 
 out:
@@ -132,28 +132,28 @@ MOVQ R8, (DI)            \
 	SHRXQ   AX, R8, R8 \
 	ANDL    $7, R9
 
-// func writeBMI2(r *rowEncoder, out unsafe.Pointer, n int) int
+// func writeBMI2(s *sparseEncoder, out unsafe.Pointer, pos *uint32, val *uint8, n int) int
 //
 //	R8, R9   bits and their number
 //	R10      position of the last byte
 //	R11, R15 sums
-//	R12      r
+//	R12      s
 //	R13, R14 ends of the lists of positions and bytes
 //	CX       number of the current one, counted up to zero
-TEXT ·writeBMI2(SB), NOSPLIT, $0-32
-	MOVQ r+0(FP), R12
+TEXT ·writeBMI2(SB), NOSPLIT, $0-48
+	MOVQ s+0(FP), R12
 	MOVQ out+8(FP), DI
-	MOVQ n+16(FP), CX
-	MOVQ rowEncoder_buf(R12), R8
-	MOVQ rowEncoder_n(R12), R9
-	MOVQ rowEncoder_last(R12), R10
-	MOVQ rowEncoder_pos(R12), R13
-	MOVQ rowEncoder_val(R12), R14
+	MOVQ pos+16(FP), R13
+	MOVQ val+24(FP), R14
+	MOVQ n+32(FP), CX
+	MOVQ sparseEncoder_buf(R12), R8
+	MOVQ sparseEncoder_n(R12), R9
+	MOVQ sparseEncoder_last(R12), R10
+	MOVQ sparseEncoder_sum(R12), R11
+	MOVQ sparseEncoder_weighted(R12), R15
 	LEAQ (R13)(CX*4), R13
 	ADDQ CX, R14
 	NEGQ CX
-	XORL R11, R11
-	XORL R15, R15
 	PCALIGN $32
 
 next:
@@ -162,17 +162,17 @@ next:
 	MOVQ    AX, DX
 	SUBQ    R10, DX
 	MOVQ    AX, R10
-	CMPQ    DX, rowEncoder_most(R12)
+	CMPQ    DX, sparseEncoder_most(R12)
 	JGT     far
 
 near:
 	ADDQ    BX, R11
 	IMULQ   BX, AX
 	ADDQ    AX, R15
-	MOVQ    rowEncoder_skip(R12)(DX*8), SI
-	MOVBLZX rowEncoder_skipBits(R12)(DX*1), DX
-	MOVWLZX rowEncoder_byte(R12)(BX*2), AX
-	MOVBLZX rowEncoder_byteBits(R12)(BX*1), BX
+	MOVQ    sparseEncoder_skip(R12)(DX*8), SI
+	MOVBLZX sparseEncoder_skipBits(R12)(DX*1), DX
+	MOVWLZX sparseEncoder_byte(R12)(BX*2), AX
+	MOVBLZX sparseEncoder_byteBits(R12)(BX*1), BX
 	SHLXQ   DX, AX, AX
 	ORQ     AX, SI
 	ADDL    BX, DX
@@ -182,27 +182,27 @@ near:
 	FLUSH
 	INCQ    CX
 	JNE     next
-	MOVQ    R8, rowEncoder_buf(R12)
-	MOVQ    R9, rowEncoder_n(R12)
-	MOVQ    R10, rowEncoder_last(R12)
-	MOVQ    R11, rowEncoder_sum(R12)
-	MOVQ    R15, rowEncoder_weighted(R12)
+	MOVQ    R8, sparseEncoder_buf(R12)
+	MOVQ    R9, sparseEncoder_n(R12)
+	MOVQ    R10, sparseEncoder_last(R12)
+	MOVQ    R11, sparseEncoder_sum(R12)
+	MOVQ    R15, sparseEncoder_weighted(R12)
 	SUBQ    out+8(FP), DI
-	MOVQ    DI, ret+24(FP)
+	MOVQ    DI, ret+40(FP)
 	RET
 
 far:
 	// Go part of the way.
-	MOVQ    rowEncoder_most(R12), SI
+	MOVQ    sparseEncoder_most(R12), SI
 	SUBQ    SI, DX
 	INCQ    DX
-	MOVBLZX rowEncoder_skipBits(R12)(SI*1), AX
-	MOVQ    rowEncoder_skip(R12)(SI*8), SI
+	MOVBLZX sparseEncoder_skipBits(R12)(SI*1), AX
+	MOVQ    sparseEncoder_skip(R12)(SI*8), SI
 	SHLXQ   R9, SI, SI
 	ORQ     SI, R8
 	ADDL    AX, R9
 	FLUSH
 	MOVQ    R10, AX
-	CMPQ    DX, rowEncoder_most(R12)
+	CMPQ    DX, sparseEncoder_most(R12)
 	JGT     far
 	JMP     near

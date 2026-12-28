@@ -9,35 +9,36 @@ import (
 )
 
 // scanWide does what scanMany does for the rows whose last vector lies within rows.
-func (r *rowEncoder) scanWide(rows []byte, start, stride, count, n, at int) (listed, done int) {
+func (r *rowScanner) scanWide(start, count, n, at int) (listed, done int) {
 	if !cpu.AVX2 {
 		return n, 0
 	}
-	count = min(count, (len(rows)-start-(stride+63)&^63)/stride+1)
-	if len(rows)-start < (stride+63)&^63 || count <= 0 {
+	span := (r.stride + 63) &^ 63
+	count = min(count, (len(r.rows)-start-span)/r.stride+1)
+	if len(r.rows)-start < span || count <= 0 {
 		return n, 0
 	}
-	return scanAVX2(&rows[start], stride, count, unsafe.SliceData(r.pos), unsafe.SliceData(r.val), n, at)
+	return scanAVX2(&r.rows[start], r.stride, count, unsafe.SliceData(r.pos), unsafe.SliceData(r.val), n, at)
 }
 
-func (r *rowEncoder) writeWide(out []byte, n int) (int, bool) {
+func (s *sparseEncoder) writeWide(out []byte, pos []uint32, val []uint8) (int, bool) {
 	if !cpu.AVX2 {
 		return 0, false
 	}
-	if n == 0 {
+	if len(pos) == 0 {
 		return len(out), true
 	}
-	return len(out) + writeBMI2(r, unsafe.Add(unsafe.Pointer(unsafe.SliceData(out)), len(out)), n), true
+	end := unsafe.Add(unsafe.Pointer(unsafe.SliceData(out)), len(out))
+	return len(out) + writeBMI2(s, end, unsafe.SliceData(pos), unsafe.SliceData(val), len(pos)), true
 }
 
 // scanAVX2 lists the bytes that differ in count rows from cur on. It stops early once
-// there are more than batchLimit.
+// there are more than partLimit.
 //
 //go:noescape
 func scanAVX2(cur *byte, stride, count int, pos *uint32, val *uint8, n, at int) (listed, done int)
 
-// writeBMI2 writes codes for the first n bytes listed in r and returns how many bytes
-// they fill.
+// writeBMI2 writes codes for n bytes and returns how many bytes they fill.
 //
 //go:noescape
-func writeBMI2(r *rowEncoder, out unsafe.Pointer, n int) int
+func writeBMI2(s *sparseEncoder, out unsafe.Pointer, pos *uint32, val *uint8, n int) int

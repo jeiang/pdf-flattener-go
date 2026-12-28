@@ -104,14 +104,13 @@ func (j *job) convert(s *scratch) {
 		j.tail = j.d.appendParms(j.tail, c.f[0])
 	case c.n > 0:
 		j.tail = appendOriginal(j.tail, c)
-	case columns > 0 && kept.id == filterUnknown && len(data) >= 4096:
+	case columns > 0 && kept.id == filterUnknown && len(data) >= leastRows:
 		out, filtered := s.enc.Rows(getBuf(len(data)/8+1<<16), data, (columns+7)/8)
 		replace(out)
-		j.tail = append(j.tail, "/Filter/FlateDecode"...)
-		if filtered {
-			j.tail = append(j.tail, "/DecodeParms<</Predictor 15/BitsPerComponent 1/Columns "...)
-			j.tail = append(strconv.AppendInt(j.tail, int64(columns), 10), ">>"...)
+		if !filtered {
+			columns = 0
 		}
+		j.tail = appendRows(j.tail, columns)
 	case len(data) > 64:
 		replace(s.enc.Zlib(getBuf(len(data)/2+1024), data))
 		j.tail = append(j.tail, "/Filter/FlateDecode"...)
@@ -122,6 +121,20 @@ func (j *job) convert(s *scratch) {
 		}
 	}
 	j.out, j.owned = data, owned
+}
+
+// leastRows is the size from which an image with two colors is compressed row by row.
+const leastRows = 4096
+
+// appendRows describes an image that the encoder compressed, with filters for its rows
+// unless columns is 0.
+func appendRows(out []byte, columns int) []byte {
+	out = append(out, "/Filter/FlateDecode"...)
+	if columns == 0 {
+		return out
+	}
+	out = append(out, "/DecodeParms<</Predictor 15/BitsPerComponent 1/Columns "...)
+	return append(strconv.AppendInt(out, int64(columns), 10), ">>"...)
 }
 
 // twoColors returns how many pixels a row has in the size bytes that filter f of the

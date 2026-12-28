@@ -2,8 +2,6 @@
 
 package flate
 
-func (r *rowEncoder) scanWide(rows []byte, start, stride, count, n, at int) (listed, done int) {
-	return n, 0
-}
+func (r *rowScanner) scanWide(start, count, n, at int) (listed, done int) { return n, 0 }
 
-func (r *rowEncoder) writeWide(out []byte, n int) (int, bool) { return 0, false }
+func (s *sparseEncoder) writeWide(out []byte, pos []uint32, val []uint8) (int, bool) { return 0, false }
