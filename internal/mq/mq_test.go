@@ -3,7 +3,10 @@ package mq
 import (
 	"bytes"
 	"encoding/hex"
+	"math/rand"
 	"testing"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cpu"
 )
 
 // The test sequence of T.88, H.2.
@@ -28,6 +31,9 @@ type reference struct {
 	bp, ct int
 	c, a   uint32
 }
+
+// referenceState is a row of the table times two, plus the more probable symbol.
+type referenceState uint8
 
 func (r *reference) at(i int) uint32 {
 	if i < len(r.src) {
@@ -62,7 +68,7 @@ func (r *reference) reset(src []byte) {
 	r.a = 0x8000
 }
 
-func (r *reference) bit(cx *uint8) uint {
+func (r *reference) bit(cx *referenceState) uint {
 	row, mps := rows[*cx>>1], *cx&1
 	qe := uint32(row.qe)
 	r.a -= qe
@@ -82,9 +88,9 @@ func (r *reference) bit(cx *uint8) uint {
 		if row.swap == 1 {
 			mps = 1 - mps
 		}
-		*cx = uint8(row.lps)<<1 | mps
+		*cx = referenceState(row.lps)<<1 | mps
 	} else {
-		*cx = uint8(row.mps)<<1 | mps
+		*cx = referenceState(row.mps)<<1 | mps
 	}
 	for {
 		if r.ct == 0 {
@@ -113,7 +119,8 @@ func FuzzAgainstReference(f *testing.F) {
 		var r reference
 		m.Reset(src)
 		r.reset(src)
-		var c1, c2 [256]uint8
+		var c1 [256]uint8
+		var c2 [256]referenceState
 		history := uint8(0)
 		for i := range 8*len(src) + 200 {
 			x, y := m.Bit(&c1[history&mask]), r.bit(&c2[history&mask])
@@ -127,11 +134,59 @@ func FuzzAgainstReference(f *testing.F) {
 				d, k := Run(m.D, st, 40)
 				m.D = d
 				for range k {
-					if r.bit(&c2[history&mask]) != uint(st&1) {
+					if r.bit(&c2[history&mask]) != Likely(st) {
 						t.Fatalf("run of %d after symbol %d is wrong", k, i)
 					}
 				}
 			}
 		}
 	})
+}
+
+// The vector code must leave the decoder, the states, and the symbols as Go code does.
+func TestWide(t *testing.T) {
+	if !cpu.AVX2 {
+		t.Skip("no vector code here")
+	}
+	defer func() { cpu.AVX2 = true }()
+	for seed := range int64(3000) {
+		r := rand.New(rand.NewSource(seed))
+		src := make([]byte, r.Intn(400))
+		few := 1 + r.Intn(20)
+		for i := range src {
+			if r.Intn(few) == 0 {
+				src[i] = byte(r.Intn(256))
+			} else if seed&1 != 0 {
+				src[i] = 0xff >> (i & 1)
+			}
+		}
+		bits := 2 + seed%3
+		mask := uint64(1)<<bits - 1
+		u := make([]uint16, 63)
+		spread := 1 + r.Intn(1<<(16-bits))
+		var states [2][1 << 16]uint8
+		var decoders [2]Decoder
+		decoders[0].Reset(src)
+		decoders[1].Reset(src)
+		symbols := [2]uint64{}
+		for round := range 60 {
+			n := r.Intn(57)
+			for i := range u {
+				u[i] = uint16(r.Intn(spread) << bits)
+			}
+			for i, wide := range []bool{false, true} {
+				cpu.AVX2 = wide
+				symbols[i] = decoders[i].Pixels(&states[i], u[:n], mask, symbols[i]&mask)
+			}
+			if symbols[0] != symbols[1] {
+				t.Fatalf("seed %d, round %d: %d symbols are %b, want %b", seed, round, n, symbols[1], symbols[0])
+			}
+			if a, b := &decoders[0], &decoders[1]; a.D != b.D || a.s != b.s || a.t != b.t || a.ct != b.ct || a.pos != b.pos || a.over != b.over {
+				t.Fatalf("seed %d, round %d: decoder is %+v, want %+v", seed, round, *b, *a)
+			}
+			if states[0] != states[1] {
+				t.Fatalf("seed %d, round %d: states differ", seed, round)
+			}
+		}
+	}
 }

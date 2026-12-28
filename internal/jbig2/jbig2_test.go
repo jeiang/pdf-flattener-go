@@ -2,10 +2,15 @@ package jbig2
 
 import (
 	"bytes"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+	"github.com/jeiang/pdf-flattener-go/internal/mq"
 )
 
 // The files in testdata exercise every feature of the format, and all of them hold
@@ -36,6 +41,59 @@ func TestSuiteDecodesToOneImage(t *testing.T) {
 	for _, name := range files {
 		if got := decode(name); !bytes.Equal(got, want) {
 			t.Errorf("%s: differs in %d of %d bytes", name, differences(got, want), len(want))
+		}
+	}
+}
+
+// Generic regions decode by runs and vector code. The result has to be what decoding
+// pixel by pixel gives, down to the contexts and the position in the data.
+func TestGenericMatchesPixelByPixel(t *testing.T) {
+	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
+	for _, wide := range []bool{false, cpu.AVX2} {
+		cpu.AVX2 = wide
+		d := &decoder{}
+		for seed := range int64(1500) {
+			r := rand.New(rand.NewSource(seed))
+			data := make([]byte, 3000)
+			few := 1 + r.Intn(60)
+			for i := range data {
+				if r.Intn(few) == 0 {
+					data[i] = byte(r.Intn(256))
+				} else if seed&4 != 0 {
+					data[i] = 0xff >> (i & 1) // more of the less probable symbol
+				}
+			}
+			w, h := 1+r.Intn(400), 40
+			if seed&8 != 0 {
+				w = 1 + r.Intn(70)
+			}
+			stride := (w + 63) / 64
+			got, want := &Bitmap{w, h, stride, make([]uint64, stride*h)}, &Bitmap{w, h, stride, make([]uint64, stride*h)}
+			g := &generic{template: int(seed & 3), typical: seed&16 != 0}
+			g.at = g.places()
+			var m1, m2 mq.Decoder
+			m1.Reset(data)
+			m2.Reset(data)
+			cx1, cx2 := make([]uint8, 1<<16), make([]uint8, 1<<16)
+			d.generic(got, &m1, cx1, g)
+			l := &layouts[g.template]
+			repeat := uint(0)
+			for y := range h {
+				if g.typical {
+					repeat ^= m2.Bit(&cx2[l.typical])
+				}
+				if repeat == 0 {
+					want.slowRow(y, &m2, cx2, l, nil, nil)
+				} else if y > 0 {
+					copy(want.row(y), want.row(y-1))
+				}
+				if !slices.Equal(got.row(y), want.row(y)) {
+					t.Fatalf("seed %d, vectors %v: row %d of template %d, %d wide, is\n%064b\nwant\n%064b", seed, wide, y, g.template, w, got.row(y), want.row(y))
+				}
+			}
+			if m1.D != m2.D || m1.Pos() != m2.Pos() || !slices.Equal(cx1, cx2) {
+				t.Fatalf("seed %d, vectors %v: the decoder is in another state", seed, wide)
+			}
 		}
 	}
 }

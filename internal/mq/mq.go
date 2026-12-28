@@ -7,8 +7,8 @@
 // the step is over as long as A stays at or above T = max(S, one half). Hot loops keep
 // D = A - T in a register:
 //
-//	d -= mq.Qe[state]
-//	bit := uint(state & 1)
+//	d -= mq.Qe(state)
+//	bit := mq.Likely(state)
 //	if d < 0 {
 //		d, bit = m.Slow(d, &contexts[cx])
 //	}
@@ -77,23 +77,23 @@ func (m *Decoder) fill() {
 // Slow finishes a symbol for which D became negative.
 func (m *Decoder) Slow(d int64, cx *uint8) (int64, uint) {
 	st := *cx
-	qe := Qe[st]
+	qe := Qe(st)
 	a := d + m.t
-	bit := uint(st & 1)
+	bit := Likely(st)
 	if a >= m.s {
 		if a < qe {
 			bit ^= 1
-			*cx = lps[st]
+			*cx = table.next[2*st+1]
 		} else {
-			*cx = mps[st]
+			*cx = table.next[2*st]
 		}
 	} else {
 		m.s -= a
 		if a < qe {
-			*cx = mps[st]
+			*cx = table.next[2*st]
 		} else {
 			bit ^= 1
-			*cx = lps[st]
+			*cx = table.next[2*st+1]
 		}
 		a = qe
 	}
@@ -111,14 +111,36 @@ func (m *Decoder) Slow(d int64, cx *uint8) (int64, uint) {
 // Bit decodes one symbol.
 func (m *Decoder) Bit(cx *uint8) uint {
 	st := *cx
-	d := m.D - Qe[st]
+	d := m.D - Qe(st)
 	if d >= 0 {
 		m.D = d
-		return uint(st & 1)
+		return Likely(st)
 	}
 	d, bit := m.Slow(d, cx)
 	m.D = d
 	return bit
+}
+
+// MostPixels is how many symbols one call of Pixels decodes at most.
+const MostPixels = 56
+
+// Pixels decodes a symbol for each entry of u, whose context is the entry combined with
+// the symbols before it that mask covers. before holds earlier symbols, the last one in
+// bit 0; the result has the new ones appended. There may be up to MostPixels.
+func (m *Decoder) Pixels(cx *[1 << 16]uint8, u []uint16, mask, before uint64) uint64 {
+	before, left := m.pixelsWide(cx, u, mask, before)
+	d := m.D
+	for _, v := range u[len(u)-left:] {
+		c := &cx[v|uint16(before&mask)]
+		st := *c
+		bit := Likely(st)
+		if d -= Qe(st); d < 0 {
+			d, bit = m.Slow(d, c)
+		}
+		before = before<<1 | uint64(bit)
+	}
+	m.D = d
+	return before
 }
 
 // Run returns how many symbols in a row, up to n, are certain to be the more probable
@@ -128,24 +150,38 @@ func Run(d int64, state uint8, n int) (int64, int) {
 	if k > n {
 		k = n
 	}
-	return d - int64(k)*Qe[state], k
+	return d - int64(k)*Qe(state), k
 }
 
-// A context's state is its row in the table below times two, plus the more probable
-// symbol. The arrays have 256 entries to be indexed without a check.
+// State returns the state of a context at the given row of the table below, with 0
+// as the more probable symbol. That symbol is in bit 3 of states, where the row's
+// low bits end.
+func State(row int) uint8 { return uint8(row&7 | row>>3<<4) }
+
+// Likely returns the more probable symbol of a state.
+func Likely(state uint8) uint { return uint(state>>3) & 1 }
+
+// Qe returns the size of the less probable symbol's interval in a state.
+func Qe(state uint8) int64 { return table.qe[state] }
+
+// stateTable has 256 entries of each kind to be indexed without a check.
+type stateTable struct {
+	qe   [256]int64
+	next [256]uint8 // by twice the state, plus one after the less probable symbol
+}
+
 var (
-	Qe         [256]int64
-	mps, lps   [256]uint8
+	table      stateTable
 	reciprocal [256]uint32
 )
 
 func init() {
 	for i, r := range rows {
-		for sense := range 2 {
-			st := 2*i + sense
-			Qe[st] = int64(r.qe) << scale
-			mps[st] = uint8(2*r.mps + sense)
-			lps[st] = uint8(2*r.lps + sense ^ r.swap)
+		for sense := range uint8(2) {
+			st := State(i) | sense<<3
+			table.qe[st] = int64(r.qe) << scale
+			table.next[2*st] = State(r.mps) | sense<<3
+			table.next[2*st+1] = State(r.lps) | (sense^r.swap)<<3
 			reciprocal[st] = uint32(1<<32/int64(r.qe) + 1)
 			if r.qe == 1 {
 				reciprocal[st] = 1<<32 - 1
@@ -155,7 +191,10 @@ func init() {
 }
 
 // Table E.1 of T.88, which is also table C.2 of T.800.
-var rows = [47]struct{ qe, mps, lps, swap int }{
+var rows = [47]struct {
+	qe, mps, lps int
+	swap         uint8
+}{
 	{0x5601, 1, 1, 1}, {0x3401, 2, 6, 0}, {0x1801, 3, 9, 0}, {0x0AC1, 4, 12, 0},
 	{0x0521, 5, 29, 0}, {0x0221, 38, 33, 0}, {0x5601, 7, 6, 1}, {0x5401, 8, 14, 0},
 	{0x4801, 9, 14, 0}, {0x3801, 10, 14, 0}, {0x3001, 11, 17, 0}, {0x2401, 12, 18, 0},

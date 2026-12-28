@@ -158,6 +158,7 @@ type decoder struct {
 
 	arena []uint64
 	blank []uint64
+	lines lines
 	fax   []byte
 	ccitt ccitt.Decoder
 	gb    []uint8

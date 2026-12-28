@@ -1,0 +1,27 @@
+//go:build !purego
+
+package jbig2
+
+import "github.com/jeiang/pdf-flattener-go/internal/cpu"
+
+//go:noescape
+func windowsAVX2(u *[64]uint16, up1, up2 *[3]uint64, p *placement)
+
+// surveyAVX2 takes a multiple of four words.
+//
+//go:noescape
+func surveyAVX2(up1, up2, mixed, start *uint64, words int, u *uint16, p *placement)
+
+func windowsWide(u *[64]uint16, up1, up2 *[3]uint64, p *placement) bool {
+	if cpu.AVX2 {
+		windowsAVX2(u, up1, up2, p)
+	}
+	return cpu.AVX2
+}
+
+func surveyWide(s *lines, words int, p *placement) bool {
+	if cpu.AVX2 {
+		surveyAVX2(&s.up1[0], &s.up2[0], &s.mixed[0], &s.start[0], words, &s.windows[0], p)
+	}
+	return cpu.AVX2
+}

@@ -92,7 +92,7 @@ func (t *coder) begin(w, h int, orient uint8, style uint8) {
 }
 
 func (t *coder) resetContexts() {
-	t.cx = [32]uint8{0: 2 * 4, ctxRun: 2 * 3, ctxUniform: 2 * 46}
+	t.cx = [32]uint8{0: mq.State(4), ctxRun: mq.State(3), ctxUniform: mq.State(46)}
 }
 
 func (t *coder) valid(stripe, word int) uint64 {
@@ -173,8 +173,8 @@ func (t *coder) significance(one uint32) {
 				seen |= 1 << i
 				f := fl[i>>2] >> (3 * (i & 3))
 				cx := &t.cx[t.zero[f&0x1ff]&31]
-				d -= mq.Qe[*cx]
-				bit := uint(*cx & 1)
+				d -= mq.Qe(*cx)
+				bit := mq.Likely(*cx)
 				if d < 0 {
 					d, bit = m.Slow(d, cx)
 				}
@@ -183,8 +183,8 @@ func (t *coder) significance(one uint32) {
 				}
 				sc := signCoding[signIndex(f)]
 				cx = &t.cx[sc&31]
-				d -= mq.Qe[*cx]
-				bit = uint(*cx & 1)
+				d -= mq.Qe(*cx)
+				bit = mq.Likely(*cx)
 				if d < 0 {
 					d, bit = m.Slow(d, cx)
 				}
@@ -230,8 +230,8 @@ func (t *coder) refinement(half uint32) {
 				if first>>i&1 != 0 {
 					cx = &t.cx[ctxRefine+near>>i&1]
 				}
-				d -= mq.Qe[*cx]
-				bit := uint(*cx & 1)
+				d -= mq.Qe(*cx)
+				bit := mq.Likely(*cx)
 				if d < 0 {
 					d, bit = m.Slow(d, cx)
 				}
@@ -270,7 +270,7 @@ func (t *coder) cleanup(one uint32) {
 				var f uint64
 				if busy>>(i&^3)&1 == 0 {
 					cx := &t.cx[ctxRun]
-					if *cx&1 == 0 {
+					if mq.Likely(*cx) == 0 {
 						blank := (bits.TrailingZeros64(busy>>i) + 3) >> 2
 						blank = min(blank, 16-int(i>>2))
 						var n int
@@ -279,8 +279,8 @@ func (t *coder) cleanup(one uint32) {
 							continue
 						}
 					}
-					d -= mq.Qe[*cx]
-					bit := uint(*cx & 1)
+					d -= mq.Qe(*cx)
+					bit := mq.Likely(*cx)
 					if d < 0 {
 						d, bit = m.Slow(d, cx)
 					}
@@ -300,8 +300,8 @@ func (t *coder) cleanup(one uint32) {
 					todo &= todo - 1
 					f = fl[i>>2] >> (3 * (i & 3))
 					cx := &t.cx[t.zero[f&0x1ff]&31]
-					d -= mq.Qe[*cx]
-					bit := uint(*cx & 1)
+					d -= mq.Qe(*cx)
+					bit := mq.Likely(*cx)
 					if d < 0 {
 						d, bit = m.Slow(d, cx)
 					}
@@ -311,8 +311,8 @@ func (t *coder) cleanup(one uint32) {
 				}
 				sc := signCoding[signIndex(f)]
 				cx := &t.cx[sc&31]
-				d -= mq.Qe[*cx]
-				bit := uint(*cx & 1)
+				d -= mq.Qe(*cx)
+				bit := mq.Likely(*cx)
 				if d < 0 {
 					d, bit = m.Slow(d, cx)
 				}

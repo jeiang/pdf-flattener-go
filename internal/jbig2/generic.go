@@ -99,129 +99,256 @@ func (d *decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 			away = append(away, moved{int(g.at[i].x), int(g.at[i].y), l.contextBit(int(home[i].x), int(home[i].y))})
 		}
 	}
-	d.blank = grow(d.blank, b.stride)
-	clear(d.blank)
-	above, above2 := d.blank, d.blank
 	repeat := uint(0)
+	if len(away) > 0 || g.skip != nil {
+		for y := range b.H {
+			if g.typical {
+				repeat ^= m.Bit(&cx[l.typical])
+			}
+			if repeat == 0 {
+				b.slowRow(y, m, cx, l, away, g.skip)
+			} else if y > 0 {
+				copy(b.row(y), b.row(y-1))
+			}
+			if m.Exhausted() {
+				return
+			}
+		}
+		return
+	}
+	states, p := (*[1 << 16]uint8)(cx[:1<<16]), l.placement()
+	if b.W <= mq.MostPixels {
+		narrow(b, m, states, g.typical, l, &p)
+		return
+	}
+	s := &d.lines
+	s.begin(b.stride)
 	for y := range b.H {
-		row := b.row(y)
 		if g.typical {
 			repeat ^= m.Bit(&cx[l.typical])
 		}
-		switch {
-		case repeat != 0:
-			copy(row, above)
-		case len(away) > 0 || g.skip != nil:
-			b.slowRow(y, m, cx, l, away, g.skip)
-		case g.template == 0:
-			row0(row, above, above2, b.W, m, (*[1 << 16]uint8)(cx))
-		default:
-			rowN(row, above, above2, b.W, m, cx, l)
+		if repeat != 0 {
+			copy(s.row, s.up1)
+		} else {
+			s.decode(b.W, m, states, l, &p)
 		}
-		above, above2 = row, above
+		copy(b.row(y), s.row[1:])
+		s.row, s.up1, s.up2 = s.up2, s.row, s.up1
 		if m.Exhausted() {
 			return
 		}
 	}
 }
 
-// row0 decodes a row with template 0.
-func row0(row, up1, up2 []uint64, w int, m *mq.Decoder, cx *[1 << 16]uint8) {
-	d := m.D
-	up1, up2 = up1[:len(row)], up2[:len(row)]
-	ctx := up1[0]>>60<<4 | up2[0]>>61<<11
-	for i := range row {
-		// The pixels that enter the context's upper rows, in order.
-		in1, in2 := up1[i]<<4, up2[i]<<3
-		if i+1 < len(row) {
-			in1 |= up1[i+1] >> 60
-			in2 |= up2[i+1] >> 61
+// narrow decodes a region whose rows fit one call of the decoder.
+func narrow(b *Bitmap, m *mq.Decoder, cx *[1 << 16]uint8, typical bool, l *layout, p *placement) {
+	var u [64]uint16
+	var up1, up2 [3]uint64
+	mask := uint64(1)<<l.n0 - 1
+	repeat := uint(0)
+	for y := range b.pix {
+		if typical {
+			repeat ^= m.Bit(&cx[l.typical])
 		}
-		out := uint64(0)
-		n := min(w-i<<6, 64)
-		left := n
-		for left > 0 {
-			if ctx == 0 && cx[0]&1 == 0 {
-				// All around is white and will be for some pixels.
-				var k int
-				if d, k = mq.Run(d, cx[0], min(bits.LeadingZeros64(in1|in2)+1, left)); k > 0 {
-					out <<= k & 63
-					left -= k
-					in1 <<= (k - 1) & 63
-					in2 <<= (k - 1) & 63
-					ctx = in1>>63<<4 | in2>>63<<11
-					in1 <<= 1
-					in2 <<= 1
-					continue
-				}
-			}
-			st := cx[uint16(ctx)]
-			bit := uint(st & 1)
-			if d -= mq.Qe[st]; d < 0 {
-				d, bit = m.Slow(d, &cx[uint16(ctx)])
-			}
-			out = out<<1 | uint64(bit)
-			ctx = ctx<<1&0xf7ee | uint64(bit) | in1>>63<<4 | in2>>63<<11
-			in1 <<= 1
-			in2 <<= 1
-			left--
+		v := up1[1]
+		if repeat == 0 {
+			windows(&u, &up1, &up2, p)
+			v = m.Pixels(cx, u[:b.W], mask, 0) << (64 - uint(b.W))
 		}
-		row[i] = out << (64 - uint(n)) & lastWord(n)
+		b.pix[y] = v
+		up2[1], up1[1] = up1[1], v
+		if m.Exhausted() {
+			return
+		}
 	}
-	m.D = d
 }
 
-func lastWord(n int) uint64 { return ^uint64(0) << (64 - uint(n)) }
+// placement tells how the pixels from above get into a context: a window with pixel
+// x-3 of the row above, or x-2 of the one before it, in the highest of 16 bits is
+// shifted down and masked.
+type placement struct {
+	shift1, shift2 uint64
+	mask1, mask2   uint16
+	same           [2][8]uint16 // for surroundings of one color
+}
 
-// rowN decodes a row with any template whose adaptive pixels are in place.
-func rowN(row, up1, up2 []uint64, w int, m *mq.Decoder, cx []uint8, l *layout) {
-	d := m.D
-	up1, up2 = up1[:len(row)], up2[:len(row)]
-	low1, low2 := uint(l.n0), uint(l.n0+l.n1)
-	keep := uint64(1)<<(l.n0+l.n1+l.n2) - 1
-	keep &^= 1 | 1<<low1 | 1<<low2
-	cx = cx[:1<<(l.n0+l.n1+l.n2)]
-	if l.n2 == 0 {
-		up2 = make([]uint64, len(row))
+func (l *layout) placement() placement {
+	low1, low2 := l.n0, l.n0+l.n1
+	p := placement{
+		shift1: uint64(12 - l.ahead1 - low1), shift2: uint64(13 - l.ahead2 - low2),
+		mask1: (1<<l.n1 - 1) << low1, mask2: (1<<l.n2 - 1) << low2,
 	}
-	ctx := up1[0]>>(63-uint(l.ahead1))<<low1 | up2[0]>>(63-uint(l.ahead2))<<low2
-	for i := range row {
-		in1, in2 := up1[i]<<uint(l.ahead1+1), up2[i]<<uint(l.ahead2+1)
-		if i+1 < len(row) {
-			in1 |= up1[i+1] >> (63 - uint(l.ahead1))
-			in2 |= up2[i+1] >> (63 - uint(l.ahead2))
+	for i := range p.same[1] {
+		p.same[1][i] = p.mask1 | p.mask2
+	}
+	return p
+}
+
+// windows sets the parts of 64 contexts that come from above. The rows are given by
+// the words before, at, and after those pixels.
+func windows(u *[64]uint16, up1, up2 *[3]uint64, p *placement) {
+	if windowsWide(u, up1, up2, p) {
+		return
+	}
+	in1, in2 := up1[0]<<61|up1[1]>>3, up2[0]<<62|up2[1]>>2
+	next1, next2 := up1[1]<<61|up1[2]>>3, up2[1]<<62|up2[2]>>2
+	for j := range u {
+		u[j] = uint16(in1>>48>>p.shift1)&p.mask1 | uint16(in2>>48>>p.shift2)&p.mask2
+		in1, in2 = in1<<1|next1>>63, in2<<1|next2>>63
+		next1, next2 = next1<<1, next2<<1
+	}
+}
+
+// lines holds the row being decoded and the two above it, and what those tell about
+// the current row's contexts. Rows have a blank word before the first pixel and some
+// after the last.
+//
+// The surroundings of a pixel are the pixels above it that its context may take in. A
+// run is a stretch of longRun or more pixels with surroundings of one color; the
+// decoder skips along runs and decodes one by one what lies between.
+type lines struct {
+	row, up1, up2 []uint64
+	mixed         []uint64 // surroundings with both colors, by the pixel three to the left
+	start         []uint64 // where longRun pixels without those follow, likewise
+	windows       []uint16 // set for pixels close to mixed surroundings
+	words         []uint64
+}
+
+const (
+	longRun = 16
+	lead    = 64 - 3 // from a pixel to its bit in mixed and start
+)
+
+func (s *lines) begin(stride int) {
+	n := (stride+1+3)&^3 + 1
+	s.words = grow(s.words, 5*n)
+	clear(s.words)
+	s.row, s.up1, s.up2 = s.words[:n], s.words[n:2*n], s.words[2*n:3*n]
+	s.mixed, s.start = s.words[3*n:4*n], s.words[4*n:]
+	s.windows = grow(s.windows, 64*n)
+}
+
+// survey finds the runs and prepares the contexts between them.
+func (s *lines) survey(p *placement) {
+	n := len(s.row) - 1
+	up1, up2, mixed, start := s.up1[:n+1], s.up2[:n+1], s.mixed[:n+1], s.start[:n+1]
+	if surveyWide(s, n, p) {
+		return
+	}
+	// Each step looks twice as far to the right for a change of color or a
+	// difference between the two rows.
+	var z, z2, z4, z8 uint64 // of the word to the right
+	for i := n - 1; i >= 0; i-- {
+		a, b := up1[i], up2[i]
+		v := (a ^ (a<<1 | up1[i+1]>>63)) | (b ^ (b<<1 | up2[i+1]>>63)) | (a ^ b)
+		v2 := v | v<<1 | z>>63
+		v4 := v2 | v2<<2 | z2>>62
+		v8 := v4 | v4<<4 | z4>>60
+		mixed[i] = v4 | v2<<4 | z2>>60
+		start[i] = ^(v8 | v8<<8 | z8>>56 | v8<<(longRun-3) | z8>>(64-(longRun-3)))
+		z, z2, z4, z8 = v, v2, v4, v8
+	}
+	for i := 1; i < n; i++ {
+		if mixed[i-1]|mixed[i]|mixed[i+1] != 0 {
+			windows((*[64]uint16)(s.windows[(i-1)*64:]), (*[3]uint64)(up1[i-1:]), (*[3]uint64)(up2[i-1:]), p)
 		}
-		out := uint64(0)
-		n := min(w-i<<6, 64)
-		left := n
-		for left > 0 {
-			if ctx == 0 && cx[0]&1 == 0 {
+	}
+}
+
+// find returns the first pixel from x on whose bit in mixed or start is set, or w.
+func find(set []uint64, x, w int) int {
+	x += lead
+	i := x >> 6
+	v := set[i] << (x & 63)
+	for v == 0 {
+		i++
+		x = i << 6
+		if x >= w+lead {
+			return w
+		}
+		v = set[i]
+	}
+	return min(x+bits.LeadingZeros64(v)-lead, w)
+}
+
+// put sets n pixels from x on, which are the low bits of v, in a clear part of a row.
+func put(row []uint64, x, n int, v uint64) {
+	v <<= 64 - uint(n)
+	i, r := x>>6, uint(x&63)
+	row[i+1] |= v >> r
+	if int(r)+n > 64 {
+		row[i+2] |= v << (64 - r)
+	}
+}
+
+// blacken sets the pixels from x to end.
+func blacken(row []uint64, x, end int) {
+	i, last := x>>6+1, (end-1)>>6+1
+	first, tail := ^uint64(0)>>(x&63), lastMask(end)
+	if i == last {
+		row[i] |= first & tail
+		return
+	}
+	row[i] |= first
+	for i++; i < last; i++ {
+		row[i] = ^uint64(0)
+	}
+	row[last] |= tail
+}
+
+// decode decodes a row of w pixels.
+func (s *lines) decode(w int, m *mq.Decoder, cx *[1 << 16]uint8, l *layout, p *placement) {
+	s.survey(p)
+	row := s.row
+	clear(row)
+	mask := uint64(1)<<l.n0 - 1
+	h := uint64(0) // pixels decoded, the last in bit 0
+	x := 0
+	for x < w {
+		// The first pixels of a run have others in their contexts to the left.
+		end := find(s.start, x, w)
+		if end > x {
+			end = min(end+2, w)
+		}
+		for x < end {
+			n := min(end-x, mq.MostPixels)
+			h = m.Pixels(cx, s.windows[x:x+n], mask, h)
+			put(row, x, n, h)
+			x += n
+		}
+		if x == w {
+			return
+		}
+		end = find(s.mixed, x, w)
+		color := s.up1[x>>6+1] >> (63 - x&63) & 1
+		all := -color
+		same := &p.same[color]
+		c := &cx[uint64(same[0])|all&mask]
+		for x < end {
+			n := end - x
+			if off := (h ^ all) & mask; off != 0 {
+				// Something else in the run, which has to leave the contexts.
+				n = min(l.n0-bits.TrailingZeros64(off), n)
+				h = m.Pixels(cx, same[:n], mask, h)
+				put(row, x, n, h)
+				x += n
+				continue
+			}
+			if uint64(mq.Likely(*c)) == color {
 				var k int
-				if d, k = mq.Run(d, cx[0], min(bits.LeadingZeros64(in1|in2)+1, left)); k > 0 {
-					out <<= k & 63
-					left -= k
-					in1 <<= (k - 1) & 63
-					in2 <<= (k - 1) & 63
-					ctx = in1>>63<<low1 | in2>>63<<low2
-					in1 <<= 1
-					in2 <<= 1
-					continue
+				m.D, k = mq.Run(m.D, *c, n)
+				if color != 0 && k > 0 {
+					blacken(row, x, x+k)
+				}
+				if x += k; k == n {
+					break
 				}
 			}
-			st := cx[ctx]
-			bit := uint(st & 1)
-			if d -= mq.Qe[st]; d < 0 {
-				d, bit = m.Slow(d, &cx[ctx])
-			}
-			out = out<<1 | uint64(bit)
-			ctx = ctx<<1&keep | uint64(bit) | in1>>63<<low1 | in2>>63<<low2
-			in1 <<= 1
-			in2 <<= 1
-			left--
+			h = h<<1 | uint64(m.Bit(c))
+			put(row, x, 1, h)
+			x++
 		}
-		row[i] = out << (64 - uint(n)) & lastWord(n)
 	}
-	m.D = d
 }
 
 // slowRow decodes row y with adaptive pixels anywhere and an optional skip mask.
