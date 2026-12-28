@@ -1,0 +1,9 @@
+result
+result-*
+.direnv/
+.worktrees/
+/corpus/
+/out/
+*.test
+*.prof
+*.pprof
