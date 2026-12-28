@@ -1,0 +1,139 @@
+package flate
+
+import (
+	"bytes"
+	stdflate "compress/flate"
+	"compress/zlib"
+	"io"
+	"math/rand/v2"
+	"testing"
+)
+
+// samples covers the shapes that select different decoder paths: runs, short
+// distances, literals only, long codewords, stored blocks, and block changes.
+func samples() map[string][]byte {
+	rng := rand.New(rand.NewPCG(1, 2))
+	random := make([]byte, 200_000)
+	for i := range random {
+		random[i] = byte(rng.Uint32())
+	}
+	skewed := make([]byte, 300_000)
+	for i := range skewed {
+		v := rng.ExpFloat64() * 9
+		skewed[i] = byte(min(v, 255))
+	}
+	text := bytes.Repeat([]byte("BT /F1 12 Tf 72 720 Td (Flattened page content) Tj ET\n0.5 0 0 rg 10 10 200 300 re f\n"), 2000)
+	for i := 0; i < len(text); i += 1 + int(rng.Uint32N(97)) {
+		text[i] = byte('0' + rng.Uint32N(10))
+	}
+	short := make([]byte, 0, 120_000)
+	for len(short) < 120_000 {
+		period := 1 + int(rng.Uint32N(20))
+		pat := random[len(short)%1000 : len(short)%1000+period]
+		for range 1 + rng.Uint32N(40) {
+			short = append(short, pat...)
+		}
+	}
+	mixed := append(append(append([]byte{}, random[:70_000]...), text...), skewed...)
+	return map[string][]byte{
+		"empty": {}, "one": {42}, "zeros": make([]byte, 500_000), "random": random,
+		"skewed": skewed, "text": text, "periods": short, "mixed": mixed, "tiny": []byte("q 1 0 0 1 0 0 cm Q"),
+	}
+}
+
+func TestInflateMatchesStandardLibrary(t *testing.T) {
+	var d Decoder
+	for name, want := range samples() {
+		for _, level := range []int{stdflate.HuffmanOnly, 0, 1, 6, 9} {
+			var buf bytes.Buffer
+			w, _ := stdflate.NewWriter(&buf, level)
+			w.Write(want)
+			w.Close()
+			tail := buf.Len()
+			buf.WriteString("trailing bytes")
+			got, n, err := d.Inflate([]byte("prefix"), buf.Bytes(), 0)
+			if err != nil || !bytes.Equal(got[6:], want) || n != tail {
+				t.Errorf("%s level %d: err %v, %d bytes want %d, consumed %d want %d", name, level, err, len(got)-6, len(want), n, tail)
+			}
+		}
+	}
+}
+
+func TestInflateLimit(t *testing.T) {
+	var buf bytes.Buffer
+	w := zlib.NewWriter(&buf)
+	w.Write(make([]byte, 1<<20))
+	w.Close()
+	var d Decoder
+	for _, limit := range []int{1, 1000, 1<<20 - 1} {
+		out, err := d.Zlib(nil, buf.Bytes(), limit)
+		if err != ErrTooLarge || len(out) != limit {
+			t.Errorf("limit %d: %d bytes, err %v", limit, len(out), err)
+		}
+	}
+	if out, err := d.Zlib(nil, buf.Bytes(), 1<<20); err != nil || len(out) != 1<<20 {
+		t.Errorf("exact limit: %d bytes, err %v", len(out), err)
+	}
+}
+
+func FuzzInflate(f *testing.F) {
+	for _, s := range samples() {
+		var buf bytes.Buffer
+		w, _ := stdflate.NewWriter(&buf, 6)
+		w.Write(s[:min(len(s), 5000)])
+		w.Close()
+		f.Add(buf.Bytes())
+	}
+	var d Decoder
+	f.Fuzz(func(t *testing.T, src []byte) {
+		const limit = 1 << 20
+		want, wantErr := io.ReadAll(io.LimitReader(stdflate.NewReader(bytes.NewReader(src)), limit+1))
+		got, _, err := d.Inflate(nil, src, limit)
+		if wantErr == nil && len(want) <= limit {
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("standard library decodes %d bytes; got %d, err %v", len(want), len(got), err)
+			}
+			return
+		}
+		if n := min(len(got), len(want)); !bytes.Equal(got[:n], want[:n]) {
+			t.Fatal("prefix before the fault differs")
+		}
+	})
+}
+
+func TestDeflateDecodesWithStandardLibrary(t *testing.T) {
+	var e Encoder
+	var d Decoder
+	for range 3 { // the hash table carries over between calls
+		for name, want := range samples() {
+			enc := e.Zlib([]byte("prefix"), want)[6:]
+			r, err := zlib.NewReader(bytes.NewReader(enc))
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			got, err := io.ReadAll(r)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Errorf("%s: err %v, %d bytes want %d", name, err, len(got), len(want))
+			}
+			if own, err := d.Zlib(nil, enc, 0); err != nil || !bytes.Equal(own, want) {
+				t.Errorf("%s: own decoder err %v", name, err)
+			}
+		}
+	}
+}
+
+func FuzzDeflate(f *testing.F) {
+	for _, s := range samples() {
+		f.Add(s[:min(len(s), 5000)])
+	}
+	var e Encoder
+	f.Fuzz(func(t *testing.T, src []byte) {
+		r, err := zlib.NewReader(bytes.NewReader(e.Zlib(nil, src)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := io.ReadAll(r); err != nil || !bytes.Equal(got, src) {
+			t.Fatalf("round trip failed: %v", err)
+		}
+	})
+}
