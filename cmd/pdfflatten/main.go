@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 
@@ -30,6 +31,9 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400) // most documents are done before there is much to collect
+	}
 	args := flag.Args()
 	if len(args) == 0 || *dir == "" && len(args) != 2 {
 		flag.Usage()
@@ -60,9 +64,13 @@ func main() {
 				if i >= len(args) {
 					return
 				}
-				if err := convert(targets[i], args[i], o); err != nil {
+				r, err := convert(targets[i], args[i], o)
+				if err != nil {
 					fmt.Fprintf(os.Stderr, "pdfflatten: %s: %v\n", args[i], err)
 					failed.Store(true)
+				}
+				if r.Incomplete > 0 {
+					fmt.Fprintf(os.Stderr, "pdfflatten: %s: %d fields or comments lack text that no font at hand can show\n", args[i], r.Incomplete)
 				}
 			}
 		})
@@ -73,14 +81,14 @@ func main() {
 	}
 }
 
-func convert(dst, src string, o flatten.Options) error {
+func convert(dst, src string, o flatten.Options) (flatten.Report, error) {
 	if dst != "-" && src != "-" {
-		_, err := flatten.File(dst, src, o)
+		r, err := flatten.File(dst, src, o)
 		var p *os.PathError
 		if errors.As(err, &p) && p.Path == src {
 			err = p.Err // the caller names it
 		}
-		return err
+		return r, err
 	}
 	read := func() ([]byte, error) { return os.ReadFile(src) }
 	if src == "-" {
@@ -88,15 +96,14 @@ func convert(dst, src string, o flatten.Options) error {
 	}
 	in, err := read()
 	if err != nil {
-		return err
+		return flatten.Report{}, err
 	}
 	if dst == "-" {
-		_, err = flatten.Write(os.Stdout, in, o)
-		return err
+		return flatten.Write(os.Stdout, in, o)
 	}
-	out, err := flatten.Bytes(in, o)
+	out, r, err := flatten.Append(nil, in, o)
 	if err != nil {
-		return err
+		return r, err
 	}
-	return os.WriteFile(dst, out, 0o666)
+	return r, os.WriteFile(dst, out, 0o666)
 }
