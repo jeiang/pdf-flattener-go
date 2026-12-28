@@ -16,6 +16,7 @@ const (
 	kMap                 // keys are names the content refers to, never dropped
 	kProps               // marked-content property lists by name
 	kNodeRes             // the Resources entry inside a page tree node
+	kForm                // a stream to be drawn as a form, even if it does not say so
 	numKinds
 
 	kExtra // an object made for the record that holds the reference, by index
@@ -62,8 +63,7 @@ type walker struct {
 	num  uint32 // object being copied, for string decryption
 	gen  uint16
 	jpx  jpxKeys // for the dictionary of a JPEG 2000 image that will be decoded
-
-	report Report
+	lost int     // drawn annotations with text that is not complete
 }
 
 // jpxKeys says which entries of an image dictionary give way to new ones.
@@ -81,7 +81,7 @@ func (w *walker) reset(d *doc, mark []uint32, shared bool) {
 	clear(w.recs)
 	clear(w.extras)
 	w.recs, w.extras = w.recs[:0], w.extras[:0]
-	w.report = Report{}
+	w.lost = 0
 }
 
 // claim queues object num unless some walker already has it as this kind.
@@ -148,8 +148,8 @@ func (w *walker) copyObject(num uint32, k kind) {
 // held collects the entries of an object's own dictionary that are written only
 // once it is known whether the object is a stream.
 type held struct {
-	v                               val
-	length, filter, parms, oc, kind int // positions of the values, 0 when absent
+	v                                    val
+	length, filter, parms, oc, kind, res int // positions of the values, 0 when absent
 }
 
 func (h *held) val(i int) val {
@@ -167,6 +167,25 @@ func (w *walker) object(v val, k kind, r *rec) {
 		raw, r.stream = w.d.rawStream(v.b, end, h.val(h.length))
 	}
 	if r.stream {
+		if h.oc != 0 && !w.d.visible(h.val(h.oc)) {
+			w.out, w.refs = append(w.out[:r.pos], "<</Type/XObject/Subtype/Form/BBox[0 0 0 0]"...), w.refs[:r.ref0]
+			return
+		}
+		if k == kForm && h.kind == 0 {
+			w.out = append(w.out, "/Subtype/Form"...)
+		}
+		if h.res == 0 {
+			if k == kForm {
+				w.entry("/Resources", w.d.get(w.d.get(w.d.root, "AcroForm"), "DR"), kRes)
+			}
+		} else if hidden := w.d.hiddenProperties(h.val(h.res)); hidden != nil {
+			if data, _ := w.d.streamBytes(v); data != nil {
+				if s := settle(data, hidden); s.changed {
+					r.job = &job{d: w.d, raw: s.data}
+					return
+				}
+			}
+		}
 		w.stream(raw, &h, k, r)
 		return
 	}
@@ -201,6 +220,7 @@ const (
 	holdParms
 	holdOC
 	noteKind
+	noteRes
 )
 
 // rule says what becomes of a dictionary entry and how its value is to be read.
@@ -224,7 +244,7 @@ func (w *walker) rule(k kind, key []byte) (kind, hold) {
 		"OPI", "Alternates", "AF", "Measure", "PtData":
 		return kAny, dropKey
 	case "Resources":
-		return kRes, keepKey
+		return kRes, noteRes
 	case "CharProcs", "Colorants":
 		return kMap, keepKey
 	case "OC":
@@ -299,9 +319,11 @@ func (w *walker) dict(b []byte, i int, k kind, depth int, h *held) int {
 					h.oc = at
 				case noteKind:
 					h.kind = at
+				case noteRes:
+					h.res = at
 				}
 			}
-			if act != noteKind {
+			if act != noteKind && act != noteRes {
 				i = max(skipNested(b, at, depth), at+1)
 				continue
 			}
@@ -323,6 +345,19 @@ func (w *walker) dict(b []byte, i int, k kind, depth int, h *held) int {
 	}
 	w.need = false
 	return min(i, len(b))
+}
+
+// entry writes a dictionary entry whose value is v, or nothing if that is null.
+func (w *walker) entry(key string, v val, k kind) {
+	if v.isNull() {
+		return
+	}
+	w.out = append(w.out, key...)
+	w.need = true
+	num, gen := w.num, w.gen
+	w.num, w.gen = v.num, v.gen
+	w.value(v.b, v.i, k, 1)
+	w.num, w.gen = num, gen
 }
 
 // property copies one marked-content property list. Layers become empty lists:

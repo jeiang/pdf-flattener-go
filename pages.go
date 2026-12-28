@@ -153,7 +153,7 @@ func (w *walker) page(p page, nodes []node) rec {
 	if len(nodes) > 0 {
 		a = nodes[p.node]
 	}
-	var contents, group, unit val
+	var contents, group, unit, annots, intents val
 	for key, e := range v.entries() {
 		switch string(key) {
 		case "Resources":
@@ -170,9 +170,26 @@ func (w *walker) page(p page, nodes []node) rec {
 			group = e
 		case "UserUnit":
 			unit = e
+		case "Annots":
+			annots = e
+		case "OutputIntents":
+			intents = e
 		}
 	}
+	rotate, _ := d.deref(a.rot).integer()
+	if rotate = (rotate%360 + 360) % 360; rotate%90 != 0 {
+		rotate = 0
+	}
+	extras := uint32(len(w.extras))
+	forms := w.annotations(annots, rotate)
+	hidden := d.hiddenProperties(a.res)
+	var body settled
+	if len(forms) > 0 || hidden != nil {
+		body = settle(d.pageContent(contents), hidden)
+	}
+
 	r := w.begin(p.num, kAny)
+	r.extra0 = extras
 	w.num, w.gen = v.num, v.gen
 	w.out = append(w.out, "<</Type/Page/Parent 2 0 R/MediaBox"...)
 	media, ok := d.rect(a.media)
@@ -180,58 +197,147 @@ func (w *walker) page(p page, nodes []node) rec {
 		media = letter
 	}
 	w.out = appendRect(w.out, media)
-	if crop, ok := d.rect(a.crop); ok && crop != media {
-		w.out = append(w.out, "/CropBox"...)
-		w.out = appendRect(w.out, crop)
+	if crop, ok := d.rect(a.crop); ok {
+		crop = [4]float64{max(crop[0], media[0]), max(crop[1], media[1]), min(crop[2], media[2]), min(crop[3], media[3])}
+		if crop != media && crop[0] < crop[2] && crop[1] < crop[3] {
+			w.out = append(w.out, "/CropBox"...)
+			w.out = appendRect(w.out, crop)
+		}
 	}
-	if rot, ok := d.deref(a.rot).integer(); ok && rot%360 != 0 && rot%90 == 0 {
+	if rotate != 0 {
 		w.out = append(w.out, "/Rotate "...)
-		w.out = strconv.AppendInt(w.out, int64((rot%360+360)%360), 10)
+		w.out = strconv.AppendInt(w.out, int64(rotate), 10)
 	}
 	if u, ok := d.deref(unit).number(); ok && u > 0 && u != 1 {
 		w.out = append(w.out, "/UserUnit "...)
 		w.out = appendNumber(w.out, u)
 	}
 	if d.deref(group).isDict() {
-		w.out = append(w.out, "/Group"...)
-		w.need = true
-		w.value(group.b, group.i, kAny, 1)
+		w.entry("/Group", group, kAny)
 	}
-	w.out = append(w.out, "/Resources"...)
-	w.need = true
+	w.intents(intents)
+	prefix := ""
 	switch {
+	case len(forms) > 0:
+		prefix = freePrefix(d.get(d.deref(a.res), "XObject"))
+		w.out = append(w.out, "/Resources"...)
+		w.resourcesWith(a.res, forms, prefix)
 	case !d.deref(a.res).isDict():
-		w.out = append(w.out, "<<>>"...)
+		w.out = append(w.out, "/Resources<<>>"...)
 	case a.num != 0:
+		w.out = append(w.out, "/Resources"...)
+		w.need = true
 		w.refer(a.num, kNodeRes)
 	default:
-		w.num, w.gen = a.res.num, a.res.gen
-		w.value(a.res.b, a.res.i, kRes, 1)
+		w.entry("/Resources", a.res, kRes)
 	}
-	w.contents(contents)
+	switch {
+	case body.changed:
+		w.out = append(w.out, "/Contents"...)
+		w.need = true
+		w.content(append(append([]byte("q\n"), body.data...), w.ending(body, forms, prefix)...))
+	case len(forms) > 0:
+		w.out = append(w.out, "/Contents["...)
+		w.need = false
+		w.content([]byte("q\n"))
+		w.contentRefs(contents)
+		w.content(w.ending(body, forms, prefix))
+		w.out = append(w.out, ']')
+	default:
+		w.out = append(w.out, "/Contents["...)
+		w.need = false
+		w.contentRefs(contents)
+		w.out = append(w.out, ']')
+	}
 	w.out = append(w.out, ">>"...)
 	w.finish(&r)
 	return r
 }
 
-// contents writes the page's content streams.
-func (w *walker) contents(v val) {
-	if !w.d.deref(v).isArray() {
-		if num := v.ref(); num != 0 && w.d.exists(num) {
-			w.out = append(w.out, "/Contents"...)
-			w.need = true
-			w.refer(uint32(num), kAny)
-		}
-		return
+// ending returns the content that follows b and draws the forms.
+func (w *walker) ending(b settled, forms []drawing, prefix string) []byte {
+	end := []byte("\n")
+	if b.text {
+		end = append(end, "ET "...)
 	}
-	w.out = append(w.out, "/Contents["...)
-	w.need = false
-	for e := range w.d.deref(v).elems() {
+	for range b.open + 1 {
+		end = append(end, "Q "...)
+	}
+	return append(append(end, '\n'), overlay(forms, prefix)...)
+}
+
+// content writes a reference to a new stream that holds b.
+func (w *walker) content(b []byte) {
+	w.extra(&job{d: w.d, raw: b, tail: []byte("<<")})
+}
+
+// contentRefs writes references to the content streams of a page.
+func (w *walker) contentRefs(v val) {
+	add := func(e val) {
 		if num := e.ref(); num != 0 && w.d.exists(num) {
 			w.refer(uint32(num), kAny)
 		}
 	}
-	w.out = append(w.out, ']')
+	list := w.d.deref(v)
+	if !list.isArray() {
+		add(v)
+	}
+	for e := range list.elems() {
+		add(e)
+	}
+}
+
+// pageContent returns the decoded content streams of a page as one.
+func (d *doc) pageContent(v val) (all []byte) {
+	add := func(e val) {
+		if s := d.deref(e); s.isDict() {
+			data, _ := d.streamBytes(s)
+			all = append(append(all, data...), '\n')
+			putBuf(data)
+		}
+	}
+	list := d.deref(v)
+	if !list.isArray() {
+		add(v)
+	}
+	for e := range list.elems() {
+		add(e)
+	}
+	return all
+}
+
+// catalog writes the record of the document's root.
+func (w *walker) catalog() rec {
+	r := w.begin(0, kAny)
+	w.out = append(w.out, "<</Type/Catalog/Pages 2 0 R"...)
+	w.intents(w.d.root.raw("OutputIntents"))
+	w.out = append(w.out, ">>"...)
+	w.finish(&r)
+	return r
+}
+
+// intents writes the output intents of list that come with a profile, which is
+// what gives device colors their meaning.
+func (w *walker) intents(list val) {
+	start := len(w.out)
+	for e := range w.d.deref(list).elems() {
+		e = w.d.deref(e)
+		profile := e.raw("DestOutputProfile")
+		if !w.d.deref(profile).isDict() || e.raw("S").isNull() {
+			continue
+		}
+		if len(w.out) == start {
+			w.out = append(w.out, "/OutputIntents["...)
+		}
+		w.out = append(w.out, "<</Type/OutputIntent"...)
+		w.entry("/S", e.raw("S"), kAny)
+		w.entry("/OutputConditionIdentifier", e.raw("OutputConditionIdentifier"), kAny)
+		w.entry("/DestOutputProfile", profile, kAny)
+		w.out = append(w.out, ">>"...)
+	}
+	if len(w.out) > start {
+		w.out = append(w.out, ']')
+	}
 	w.need = false
 }
 

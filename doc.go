@@ -50,7 +50,9 @@ type doc struct {
 	trailer val
 	root    val
 	crypt   *crypt
-	limit   int // most bytes one stream may decode to
+	limit   int             // most bytes one stream may decode to
+	screen  bool            // show what viewers show, not what they print
+	off     map[uint32]bool // hidden optional content groups, nil if there are none
 
 	broken  atomic.Bool // an object was not where the table says
 	rebuilt bool

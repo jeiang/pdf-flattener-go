@@ -91,11 +91,15 @@ func (e *engine) err() error {
 
 // copyPages runs the walkers over all pages.
 func (e *engine) copyPages() {
-	e.done = make([]pageRec, len(e.pages))
+	e.done = make([]pageRec, len(e.pages)+1) // the last one is the catalog
 	var next atomic.Int64
 	batch := max(1, min(16, len(e.pages)/(4*e.workers)))
 	e.parallel(e.workers, func(i int) {
 		w := e.walkers[i]
+		if i == 0 {
+			e.done[len(e.pages)] = pageRec{w.catalog(), 0}
+			w.drain()
+		}
 		for {
 			at := int(next.Add(int64(batch))) - batch
 			if at >= len(e.pages) {
@@ -128,14 +132,14 @@ func (e *engine) assign() error {
 	if int(next)+made >= 1<<24 {
 		return ErrTooLarge
 	}
-	objects := make([]slot, next-first, int(next-first)+made+len(e.pages))
+	objects := make([]slot, next-first, int(next-first)+made+len(e.done))
 	for i, w := range e.walkers {
 		for k := range w.recs {
 			num := e.numberOf(ref{num: w.recs[k].num, kind: w.recs[k].kind})
 			objects[num-first] = slot{num, uint32(k), uint16(i), fromRecs}
 		}
 	}
-	e.seq = make([]slot, 0, len(e.pages)+len(objects)+made)
+	e.seq = make([]slot, 0, len(e.done)+len(objects)+made)
 	add := func(s slot) {
 		e.seq = append(e.seq, s)
 		r := e.rec(s)
@@ -144,7 +148,8 @@ func (e *engine) assign() error {
 			next++
 		}
 	}
-	for i := range e.done {
+	add(slot{1, uint32(len(e.pages)), 0, fromPages})
+	for i := range e.pages {
 		add(slot{uint32(firstPage + i), uint32(i), e.done[i].walker, fromPages})
 	}
 	if made == 0 {
@@ -504,13 +509,11 @@ func (o *writer) flush(i int, c *chunk) error {
 	return err
 }
 
-// trailer appends the catalog, the page tree root, and the cross-reference table
-// for a file that is pos bytes long so far.
+// trailer appends the page tree root and the cross-reference table for a file that
+// is pos bytes long so far.
 func (e *engine) trailer(b []byte, pos int64) ([]byte, error) {
 	start := len(b)
-	e.offs[1] = pos
-	b = append(b, "1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n"...)
-	e.offs[2] = pos + int64(len(b)-start)
+	e.offs[2] = pos
 	b = append(b, "2 0 obj\n<</Type/Pages/Count "...)
 	b = strconv.AppendInt(b, int64(len(e.pages)), 10)
 	b = append(b, "/Kids["...)

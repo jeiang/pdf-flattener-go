@@ -19,6 +19,10 @@ type Options struct {
 	// GOMAXPROCS by the size of the document; the output does not depend on it.
 	Workers int
 
+	// Screen keeps what a viewer shows on the screen. By default the result is what
+	// it prints, which can differ in annotations, form fields, and layers.
+	Screen bool
+
 	// MaxStream bounds the bytes a single stream or image may decode to, against
 	// inputs that unpack to far more than they are worth. 0 means 1 GiB.
 	MaxStream int
@@ -30,6 +34,10 @@ type Report struct {
 	Objects   int  // objects in the output
 	Rebuilt   bool // the cross-reference data was damaged and was reconstructed
 	Decrypted bool
+
+	// Incomplete counts form fields and comments that come without an appearance and
+	// have text that no font at hand can show, such as Arabic. The rest of them is drawn.
+	Incomplete int
 }
 
 // Bytes returns the flattened form of the PDF in src.
@@ -79,7 +87,7 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	if limit <= 0 {
 		limit = 1 << 30
 	}
-	d := &doc{data: src, limit: limit}
+	d := &doc{data: src, limit: limit, screen: o.Screen}
 	defer d.release()
 	e := &engine{d: d}
 	var err error
@@ -118,12 +126,16 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 		return Report{}, err
 	}
 	r := Report{Pages: len(e.pages), Objects: len(e.offs) - 1, Rebuilt: d.rebuilt, Decrypted: d.crypt != nil}
+	for _, w := range e.walkers {
+		r.Incomplete += w.lost
+	}
 	return r, finish(e)
 }
 
 // collect finds the pages and copies them with all they need.
 func (e *engine) collect() {
 	d := e.d
+	d.loadLayers()
 	e.pages, e.nodes = d.collectPages()
 	if len(e.pages) == 0 {
 		if !d.rebuilt {

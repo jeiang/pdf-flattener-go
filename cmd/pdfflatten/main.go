@@ -13,6 +13,7 @@ func main() {
 	var o flatten.Options
 	flag.StringVar(&o.Password, "password", "", "user or owner password of the input")
 	flag.IntVar(&o.Workers, "workers", 0, "goroutines per document, 0 for automatic")
+	flag.BoolVar(&o.Screen, "screen", false, "keep what shows on a screen instead of what prints")
 	flag.Parse()
 	if flag.NArg() != 2 {
 		fmt.Fprintln(os.Stderr, "usage: pdfflatten [flags] input.pdf output.pdf")
