@@ -340,13 +340,14 @@ func (p *picture) toJPEG(s *scratch) bool {
 					mask.add(t)
 				}
 			})
+			e.Write(run)
 			return slab{run, mask.segment(s)}
 		}, func() { r.Help(); r.Close(); mask.close() }
 	}, func(t slab) {
 		e.Add(t.run)
 		soft.join(t.soft)
 	})
-	p.main = coded{e.Finish(), []byte("/BitsPerComponent 8/Filter/DCTDecode")}
+	p.main = coded{e.Finish(s.all), []byte("/BitsPerComponent 8/Filter/DCTDecode")}
 	p.soft = soft.finish()
 	return true
 }

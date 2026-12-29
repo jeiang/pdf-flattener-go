@@ -23,6 +23,7 @@ func encode(w, h, comps, strips int, at func(c, x, y int) float32) []byte {
 	r := NewRun()
 	for y := 0; y < h; y += 8 {
 		if y > 0 && y/8%strips == 0 {
+			e.Write(r)
 			e.Add(r)
 			r = NewRun()
 		}
@@ -34,8 +35,15 @@ func encode(w, h, comps, strips int, at func(c, x, y int) float32) []byte {
 		}
 		e.Strip(r, planes, stride)
 	}
+	e.Write(r)
 	e.Add(r)
-	return e.Finish()
+	return e.Finish(all)
+}
+
+func all(n int, do func(int)) {
+	for i := range n {
+		do(i)
+	}
 }
 
 // TestDecodes compares what the standard library reads with what was written.
@@ -170,9 +178,10 @@ func TestStrips(t *testing.T) {
 					at = at[:len(at)-4*len(p)]
 				}
 				e.Strip(run, in, stride)
+				e.Write(run)
 				e.Add(run)
 			}
-			got := e.Finish()
+			got := e.Finish(all)
 			if want == nil {
 				want = got
 			}
@@ -195,11 +204,21 @@ func TestWrite(t *testing.T) {
 		}
 		e := Encoder{Width: 8, Height: 8, Components: 3}
 		e.Start(nil)
-		run := NewRun()
-		run.tokens = append(run.tokens, tokens...)
-		e.waiting = append(e.waiting, run)
+		for rest := tokens; len(rest) > 0; {
+			run := NewRun()
+			n := 1 + r.IntN(len(rest))
+			run.tokens, rest = append(run.tokens, rest[:n]...), rest[n:]
+			run.alone = r.IntN(n + 1)
+			run.count()
+			e.waiting = append(e.waiting, run)
+		}
 		e.begin(0)
 		start := len(e.out)
+		for _, run := range e.waiting {
+			if r.IntN(4) > 0 {
+				run.write(&e.codes)
+			}
+		}
 		var want []byte
 		b, n := byte(0), 0
 		bit := func(v uint32) {
@@ -222,7 +241,7 @@ func TestWrite(t *testing.T) {
 		for n != 0 {
 			bit(1)
 		}
-		if got := e.Finish()[start:]; !bytes.Equal(got, append(want, 0xff, 0xd9)) {
+		if got := e.Finish(all)[start:]; !bytes.Equal(got, append(want, 0xff, 0xd9)) {
 			t.Fatalf("%d tokens: got %x, want %x", len(tokens), got, want)
 		}
 	}

@@ -160,8 +160,13 @@ func measure(data, original []byte, qualities []float64, low float64) (samples i
 		for _, s := range strips {
 			e.Strip(run, s, stride)
 		}
+		e.Write(run)
 		e.Add(run)
-		out := e.Finish()
+		out := e.Finish(func(n int, do func(int)) {
+			for i := range n {
+				do(i)
+			}
+		})
 		took := time.Since(start)
 		back, err := jpeg.Decode(bytes.NewReader(out))
 		if err != nil {

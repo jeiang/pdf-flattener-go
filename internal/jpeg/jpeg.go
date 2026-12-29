@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 )
@@ -27,21 +28,19 @@ type Encoder struct {
 	Quant         [2][64]uint8 // steps for the first and the other two of three components, row by row
 
 	out     []byte
-	acc     uint64 // ends with the bits not written yet
-	n       uint32 // how many
+	end     packer // the bits that go behind it
 	dc      [4]int32
 	scale   [2][64]float32    // by kind, what to multiply the transform's output by, column by column
 	wide    [2][8][16]float32 // the same as stripWide needs it
-	begun   bool              // codes are settled and the scan has begun
+	begun   atomic.Bool       // codes are settled and the scan has begun
 	waiting []*Run            // for that
 	count   int               // their tokens
-
-	// By table and symbol: the code, with room below for the bits that follow, and from
-	// bit 27 on how many it is with those.
-	codes [1 << tokenBits]uint32
-
-	packed [packedSize + 8]byte
+	codes   codebook
 }
+
+// codebook has for each table and symbol the code, with room below for the bits that follow,
+// and from bit 27 on how many it is with those.
+type codebook [1 << tokenBits]uint32
 
 // Run is a number of strips on their way to the encoder. Runs of the same image can be
 // filled at the same time.
@@ -51,7 +50,13 @@ type Run struct {
 	dc     [4]int32
 	first  [4]int32 // the first DC coefficient of each component
 	at     [4]int   // the token for it, which depends on the run before
+	alone  int      // tokens from here on depend on no other run
 	tokens []uint32 // each a table and symbol, and from bit 16 on the bits that follow
+
+	counts  [1 << tokenBits]uint32 // how often there is each table and symbol
+	written bool                   // the bits of tokens[alone:] are there
+	bits    []byte
+	end     packer // the bits that go behind them
 }
 
 var runs = sync.Pool{New: func() any { return new(Run) }}
@@ -59,9 +64,19 @@ var runs = sync.Pool{New: func() any { return new(Run) }}
 // NewRun returns an empty run. The encoder that it is added to disposes of it.
 func NewRun() *Run {
 	r := runs.Get().(*Run)
-	r.dc, r.tokens = [4]int32{}, r.tokens[:0]
+	r.dc, r.tokens, r.written, r.bits = [4]int32{}, r.tokens[:0], false, r.bits[:0]
+	r.end.reset()
 	return r
 }
+
+// packer makes bytes of bits.
+type packer struct {
+	acc uint64 // ends with the bits that do not fill a byte
+	n   uint32 // how many
+	buf [packedSize + 8]byte
+}
+
+func (p *packer) reset() { p.acc, p.n = 0, 0 }
 
 const (
 	symbolBits = 8
@@ -86,8 +101,9 @@ func (e *Encoder) kind(c int) int {
 
 // Start appends the headers to dst, which also receives everything after them.
 func (e *Encoder) Start(dst []byte) {
-	e.out, e.acc, e.n = dst, 0, 0
-	e.dc, e.begun, e.waiting, e.count = [4]int32{}, false, e.waiting[:0], 0
+	e.out, e.dc, e.waiting, e.count = dst, [4]int32{}, e.waiting[:0], 0
+	e.end.reset()
+	e.begun.Store(false)
 	e.out = append(e.out, 0xff, 0xd8)
 	if e.Components == 4 {
 		// Adobe's marker says that the components are colors as they are.
@@ -127,7 +143,44 @@ func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 				r.first[c], r.at[c] = int32(r.coef[0]), len(r.tokens)
 			}
 			r.block(nonzero, uint32(k)*chroma, &r.dc[c])
+			if fresh && x == 0 {
+				r.alone = len(r.tokens)
+			}
 		}
+	}
+}
+
+// Write is to be called once r has all its strips. It does the part of the encoding that
+// does not depend on other runs.
+func (e *Encoder) Write(r *Run) {
+	if e.begun.Load() {
+		r.write(&e.codes)
+	} else {
+		r.count()
+	}
+}
+
+// count counts the symbols, in two tables for the same one twice in a row to be no wait.
+func (r *Run) count() {
+	var more [1 << tokenBits]uint32
+	clear(r.counts[:])
+	t := r.tokens
+	for ; len(t) >= 2; t = t[2:] {
+		r.counts[t[0]&(1<<tokenBits-1)]++
+		more[t[1]&(1<<tokenBits-1)]++
+	}
+	if len(t) > 0 {
+		r.counts[t[0]&(1<<tokenBits-1)]++
+	}
+	for i, n := range more {
+		r.counts[i] += n
+	}
+}
+
+func (r *Run) write(codes *codebook) {
+	r.written = true
+	for tokens := range slices.Chunk(r.tokens[r.alone:], writeSize) {
+		r.bits = append(r.bits, r.end.tokens(tokens, codes)...)
 	}
 }
 
@@ -135,28 +188,32 @@ func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 func (e *Encoder) Add(r *Run) {
 	for c := range e.Components {
 		size, v := magnitude(r.first[c] - e.dc[c])
-		r.tokens[r.at[c]] = v<<16 | uint32(e.kind(c))*chroma | size
+		t := &r.tokens[r.at[c]]
+		r.counts[*t&(1<<tokenBits-1)]--
+		*t = v<<16 | uint32(e.kind(c))*chroma | size
+		r.counts[*t&(1<<tokenBits-1)]++
 		e.dc[c] = r.dc[c]
 	}
 	e.waiting = append(e.waiting, r)
 	e.count += len(r.tokens)
-	if !e.begun && e.count >= settled {
+	if !e.begun.Load() && e.count >= settled {
 		e.begin(1)
 	}
-	if e.begun {
+	if e.begun.Load() {
 		e.flush()
 	}
 }
 
-// Finish ends the image and returns the buffer.
-func (e *Encoder) Finish() []byte {
-	if !e.begun {
+// Finish ends the image and returns the buffer. It has all call do for every number below
+// n, at the same time if possible.
+func (e *Encoder) Finish(all func(n int, do func(i int))) []byte {
+	if !e.begun.Load() {
 		e.begin(0)
+		all(len(e.waiting), func(i int) { e.waiting[i].write(&e.codes) })
 	}
 	e.flush()
-	if e.n > 0 {
-		e.packed[0] = byte(e.acc<<(8-e.n) | (1<<(8-e.n) - 1)) // filled up with ones
-		e.stuff(e.packed[:1])
+	if left := 8 - e.end.n; left < 8 {
+		e.stuff(e.end.bits(1<<left-1, left)) // filled up with ones
 	}
 	return append(e.out, 0xff, 0xd9)
 }
@@ -201,20 +258,11 @@ func magnitude(v int32) (size, code uint32) {
 // begin settles the codes and starts the scan. With spare, symbols that have not
 // come up yet get codes too.
 func (e *Encoder) begin(spare uint32) {
-	e.begun = true
-	var counts, more [1 << tokenBits]uint32 // two, for the same symbol twice in a row to be no wait
+	var counts [1 << tokenBits]uint32
 	for _, r := range e.waiting {
-		t := r.tokens
-		for ; len(t) >= 2; t = t[2:] {
-			counts[t[0]&(1<<tokenBits-1)]++
-			more[t[1]&(1<<tokenBits-1)]++
+		for i, n := range &r.counts {
+			counts[i] += n
 		}
-		if len(t) > 0 {
-			counts[t[0]&(1<<tokenBits-1)]++
-		}
-	}
-	for i, n := range more {
-		counts[i] += n
 	}
 	kinds := e.kind(1) + 1
 	for table := range 2 * kinds {
@@ -236,6 +284,7 @@ func (e *Encoder) begin(spare uint32) {
 		e.out = append(e.out, byte(c+1), byte(e.kind(c)*0x11))
 	}
 	e.out = append(e.out, 0, 63, 0)
+	e.begun.Store(true)
 }
 
 // define writes the Huffman table with the given lengths and fills codes from it.
@@ -260,41 +309,78 @@ func (e *Encoder) define(id byte, lens []uint8, codes []uint32) {
 	e.out[start+2], e.out[start+3] = byte(size>>8), byte(size)
 }
 
-// flush writes the codes of all runs that wait.
+// flush writes the bits of all runs that wait.
 func (e *Encoder) flush() {
 	for _, r := range e.waiting {
-		for tokens := range slices.Chunk(r.tokens, writeSize) {
-			e.write(tokens)
+		here := r.tokens
+		if r.written {
+			here = here[:r.alone]
 		}
+		for tokens := range slices.Chunk(here, writeSize) {
+			e.stuff(e.end.tokens(tokens, &e.codes))
+		}
+		for b := range slices.Chunk(r.bits, packedSize) {
+			e.stuff(e.end.bytes(b))
+		}
+		e.stuff(e.end.bits(r.end.acc, r.end.n))
 		runs.Put(r)
 	}
 	clear(e.waiting)
 	e.waiting, e.count = e.waiting[:0], 0
 }
 
-func (e *Encoder) write(tokens []uint32) {
-	acc, n, at := e.acc, e.n, uint(0)
+// tokens adds the codes for up to writeSize tokens. Like the others, it returns the bytes
+// that are full, which are good until the next call.
+func (p *packer) tokens(tokens []uint32, codes *codebook) []byte {
+	acc, n, at := p.acc, p.n, uint(0)
 	for ; len(tokens) >= 2; tokens = tokens[2:] {
 		a, b := tokens[0], tokens[1]
-		x, y := e.codes[a&(1<<tokenBits-1)], e.codes[b&(1<<tokenBits-1)]
+		x, y := codes[a&(1<<tokenBits-1)], codes[b&(1<<tokenBits-1)]
 		pair := uint64(x&(1<<27-1)|a>>16)<<(y>>27) | uint64(y&(1<<27-1)|b>>16)
 		size := x>>27 + y>>27
 		acc = acc<<(size&63) | pair
 		n += size
-		binary.BigEndian.PutUint64(e.packed[at%packedSize:][:8], acc<<(-n&63))
+		binary.BigEndian.PutUint64(p.buf[at%packedSize:][:8], acc<<(-n&63))
 		at += uint(n >> 3)
 		n &= 7
 	}
 	for _, t := range tokens {
-		x := e.codes[t&(1<<tokenBits-1)]
+		x := codes[t&(1<<tokenBits-1)]
 		acc = acc<<(x>>27) | uint64(x&(1<<27-1)|t>>16)
 		n += x >> 27
-		binary.BigEndian.PutUint64(e.packed[at%packedSize:][:8], acc<<(-n&63))
+		binary.BigEndian.PutUint64(p.buf[at%packedSize:][:8], acc<<(-n&63))
 		at += uint(n >> 3)
 		n &= 7
 	}
-	e.acc, e.n = acc, n
-	e.stuff(e.packed[:at])
+	p.acc, p.n = acc, n
+	return p.buf[:at]
+}
+
+// bytes adds up to packedSize whole bytes.
+func (p *packer) bytes(b []byte) []byte {
+	acc, at := p.acc, 0
+	for ; len(b)-at >= 8; at += 8 {
+		v := binary.BigEndian.Uint64(b[at:])
+		binary.BigEndian.PutUint64(p.buf[at%packedSize:][:8], acc<<1<<(63-p.n&63)|v>>(p.n&63))
+		acc = v
+	}
+	for ; at < len(b); at++ {
+		acc = acc<<8 | uint64(b[at])
+		p.buf[at] = byte(acc >> p.n)
+	}
+	p.acc = acc
+	return p.buf[:at]
+}
+
+// bits adds the last n bits of v, up to eight.
+func (p *packer) bits(v uint64, n uint32) []byte {
+	p.acc = p.acc<<n | v&(1<<n-1)
+	if p.n += n; p.n < 8 {
+		return nil
+	}
+	p.n -= 8
+	p.buf[0] = byte(p.acc >> p.n)
+	return p.buf[:1]
 }
 
 // stuff appends b with a zero behind each 0xFF, to tell those from markers.

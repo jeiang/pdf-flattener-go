@@ -95,19 +95,21 @@ func (e *Encoder) stripWide(r *Run, planes [][]float32, stride int) bool {
 			t := r.tokens[len(r.tokens):cap(r.tokens)][:64*todo+64]
 			left, size := tokensAVX512(&t[0], &r.blocks[n+i], todo, n, i%n, other, &symbols[0])
 			r.tokens = r.tokens[:len(r.tokens)+size]
-			if i += todo - left; left == 0 {
-				continue
-			}
-			nonzero := uint64(0)
-			for z, v := range r.blocks[n+i] {
-				r.coef[columns[z]] = v
-				if v != 0 {
-					nonzero |= 1 << columns[z]
+			if i += todo - left; left > 0 {
+				nonzero := uint64(0)
+				for z, v := range r.blocks[n+i] {
+					r.coef[columns[z]] = v
+					if v != 0 {
+						nonzero |= 1 << columns[z]
+					}
 				}
+				dc := int32(r.blocks[i][0])
+				r.block(nonzero, uint32(e.kind(i%n))*chroma, &dc)
+				i++
 			}
-			dc := int32(r.blocks[i][0])
-			r.block(nonzero, uint32(e.kind(i%n))*chroma, &dc)
-			i++
+			if fresh && x == 0 && i <= n {
+				r.alone = len(r.tokens)
+			}
 		}
 	}
 	return true

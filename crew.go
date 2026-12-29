@@ -127,6 +127,21 @@ func (c *crew) share(s *scratch, work func(*scratch)) {
 	work(s)
 }
 
+// all calls do for every number below n.
+func (s *scratch) all(n int, do func(int)) {
+	var next atomic.Int64
+	work := func(*scratch) {
+		for i := int(next.Add(1)); i <= n; i = int(next.Add(1)) {
+			do(i - 1)
+		}
+	}
+	if s.crew == nil || n < 2 {
+		work(s)
+		return
+	}
+	s.crew.share(s, work)
+}
+
 // each has something made for every number below n and passes that to take, in order and
 // one at a time. begin returns the function that makes it, for use by one goroutine, and
 // one to call after that.
