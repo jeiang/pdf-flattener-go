@@ -30,11 +30,26 @@ func (s *sparseEncoder) writeWide(out []byte, pos []uint32, val []uint8) (int, b
 	if !cpu.AVX2 {
 		return 0, false
 	}
-	if len(pos) == 0 {
-		return len(out), true
+	start, size := unsafe.Pointer(unsafe.SliceData(out)), len(out)
+	some := func(n int) {
+		size += writeBMI2(s, unsafe.Add(start, size), &pos[0], &val[0], n)
+		pos, val = pos[n:], val[n:]
 	}
-	end := unsafe.Add(unsafe.Pointer(unsafe.SliceData(out)), len(out))
-	return len(out) + writeBMI2(s, end, unsafe.SliceData(pos), unsafe.SliceData(val), len(pos)), true
+	if cpu.AVX512 && s.least > 1 && len(pos) > writeBlock {
+		some(1)
+		for len(pos) >= writeBlock {
+			n, done := writeAVX512(s, unsafe.Add(start, size), &pos[0], &val[0], len(pos)/writeBlock)
+			size += n
+			pos, val = pos[done*writeBlock:], val[done*writeBlock:]
+			if len(pos) >= writeBlock {
+				some(writeBlock)
+			}
+		}
+	}
+	if len(pos) > 0 {
+		some(len(pos))
+	}
+	return size, true
 }
 
 // scanAVX2 lists the bytes that differ in count rows from cur on, step bytes apart. It stops
@@ -52,3 +67,9 @@ func scanWordsAVX2(cur unsafe.Pointer, step, stride, count int, pos *uint32, val
 //
 //go:noescape
 func writeBMI2(s *sparseEncoder, out unsafe.Pointer, pos *uint32, val *uint8, n int) int
+
+// writeAVX512 does so for up to 64 blocks behind another byte in the list, if no code for a
+// byte has a single bit. It stops early at a block whose bytes are too far apart.
+//
+//go:noescape
+func writeAVX512(s *sparseEncoder, out unsafe.Pointer, pos *uint32, val *uint8, blocks int) (size, done int)

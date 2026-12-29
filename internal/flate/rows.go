@@ -13,6 +13,10 @@ const (
 	partLimit  = 1 << 16 // bytes listed that end a part
 	slack      = 64      // entries that the vector code may write behind the last one
 
+	packedBits = 26 // of a code in packed, with its size on top
+	writeBlock = 64 // bytes that the vector code writes at a time
+	writeLimit = 64*writeBlock + 1
+
 	tagSub = 1
 	tagUp  = 2
 
@@ -38,7 +42,9 @@ type sparseEncoder struct {
 	skipBits [maxSkip + 1]uint8
 	byte     [256]uint16
 	byteBits [256]uint8
-	most     int64 // the longest distance with a code
+	least    uint8               // of these but the one of 0
+	most     int64               // the longest distance with a code
+	packed   [maxSkip + 2]uint32 // the same for codes that are short enough
 
 	buf      uint64 // bits that do not fill a byte yet
 	n        uint64 // how many
@@ -47,6 +53,8 @@ type sparseEncoder struct {
 	weighted uint64 // of each of them times its position
 
 	freq [maxSkip + 1]uint32 // of these distances
+
+	tables [13 * 64]uint8 // for the vector code
 }
 
 // Sparse appends the parts that next returns up to the last one to dst as a zlib stream.
@@ -68,7 +76,7 @@ func (e *Encoder) Sparse(dst []byte, width int, next func() Sparse) (out []byte,
 		s.buf, s.n = w.buf, uint64(w.n)
 		s.sum, s.weighted = 0, 0
 		for i := 0; i < len(p.Pos); {
-			n := min(len(p.Pos)-i, exactLimit)
+			n := min(len(p.Pos)-i, writeLimit)
 			w.reserve(8*n + int(p.Pos[i+n-1]-p.Pos[i])/64 + 64)
 			w.out = s.write(w.out, p.Pos[i:i+n], p.Val[i:i+n])
 			i += n
@@ -196,13 +204,21 @@ func matchSize(n int) int {
 
 // pack fills the tables of codes from those of the symbols.
 func (s *sparseEncoder) pack(e *Encoder, width int) {
-	for i := range s.byte {
-		s.byte[i], s.byteBits[i] = uint16(e.lit[i].bits), uint8(e.lit[i].n)
+	s.least = maxLitLen
+	for i, c := range e.lit[:256] {
+		s.byte[i], s.byteBits[i] = uint16(c.bits), uint8(c.n)
+		if i > 0 && c.n > 0 {
+			s.least = min(s.least, uint8(c.n))
+		}
 	}
 	var match [maxSkip]uint64 // code for so many zeros after another one
 	var size [maxSkip]uint32
 	zero, dist := e.lit[0], e.dist[0]
 	plain, bits := uint64(0), uint32(0)
+	for i := range s.packed {
+		s.packed[i] = 63 << packedBits
+	}
+	s.packed[1] = 0
 	s.most = 1
 	for way := 2; way <= min(width, maxSkip); way++ {
 		if bits += zero.n; bits <= skipLimit {
@@ -228,6 +244,9 @@ func (s *sparseEncoder) pack(e *Encoder, width int) {
 			break
 		}
 		s.skip[way], s.skipBits[way] = code, uint8(best)
+		if best <= packedBits {
+			s.packed[way] = uint32(code) | best<<packedBits
+		}
 		s.most = int64(way)
 	}
 }

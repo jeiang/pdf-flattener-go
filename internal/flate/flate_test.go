@@ -197,8 +197,8 @@ func unfilter(t *testing.T, b []byte, stride int) (rows []byte) {
 }
 
 func TestRows(t *testing.T) {
-	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
-	wide := cpu.AVX2
+	avx2, avx512 := cpu.AVX2, cpu.AVX512
+	defer func() { cpu.AVX2, cpu.AVX512 = avx2, avx512 }()
 	region, other := guard.New(1<<20), guard.New(1<<20)
 	var e Encoder
 	for seed := range uint64(1500) {
@@ -227,12 +227,8 @@ func TestRows(t *testing.T) {
 				}
 			}
 		}
-		cpu.AVX2 = wide
+		cpu.AVX2, cpu.AVX512 = false, false
 		out, filtered := e.Rows([]byte("prefix"), rows, stride)
-		cpu.AVX2 = false
-		if plain, _ := e.Rows([]byte("prefix"), rows, stride); !bytes.Equal(out, plain) {
-			t.Fatalf("seed %d: vector code differs", seed)
-		}
 		step := (stride + 7) / 8
 		words := make([]uint64, 0, len(rows)/stride*step)
 		for y := 0; y < len(rows); y += stride {
@@ -245,9 +241,13 @@ func TestRows(t *testing.T) {
 			}
 		}
 		words = guard.Put(other, words)
-		for _, cpu.AVX2 = range []bool{false, wide} {
+		for level := range 3 {
+			cpu.AVX2, cpu.AVX512 = avx2 && level > 0, avx512 && level > 1
+			if got, _ := e.Rows([]byte("prefix"), rows, stride); !bytes.Equal(got, out) {
+				t.Fatalf("seed %d: level %d differs", seed, level)
+			}
 			if got := e.Words([]byte("prefix"), words, step, stride); filtered && !bytes.Equal(got, out) || !filtered && got != nil {
-				t.Fatalf("seed %d, vectors %v: rows of words give something else", seed, cpu.AVX2)
+				t.Fatalf("seed %d, level %d: rows of words give something else", seed, level)
 			}
 		}
 		r, err := zlib.NewReader(bytes.NewReader(out[6:]))
@@ -263,6 +263,68 @@ func TestRows(t *testing.T) {
 		}
 		if !bytes.Equal(got, rows) {
 			t.Fatalf("seed %d: %d rows of %d bytes come back different", seed, len(rows)/stride, stride)
+		}
+	}
+}
+
+// TestSparse writes bytes at all kinds of distances, and with codes of all sizes.
+func TestSparse(t *testing.T) {
+	avx2, avx512 := cpu.AVX2, cpu.AVX512
+	defer func() { cpu.AVX2, cpu.AVX512 = avx2, avx512 }()
+	var e Encoder
+	for seed := range uint64(1000) {
+		rng := rand.New(rand.NewPCG(seed, 1))
+		width, near := 2+rng.IntN(3000), 1<<rng.IntN(12)
+		often, values := rng.IntN(100), 1+rng.IntN(1<<rng.IntN(9))
+		var parts []Sparse
+		var want []byte
+		way := 1
+		for more := rng.IntN(3); len(parts) <= more; {
+			p := Sparse{Size: way - 1}
+			for range rng.IntN(1 << rng.IntN(16)) {
+				v := uint8(1)
+				if rng.IntN(100) >= often {
+					v += uint8(min(rng.IntN(values), rng.IntN(values), 254))
+				}
+				p.Pos, p.Val = append(p.Pos, uint32(p.Size)), append(p.Val, v)
+				if way = 1 + rng.IntN(near); rng.IntN(50) == 0 {
+					way = 1 + rng.IntN(width)
+				}
+				way = min(way, width-1)
+				p.Size += way
+			}
+			p.Size -= way - 1
+			if p.Last = len(parts) == more; p.Last {
+				p.Size += rng.IntN(width)
+			}
+			data := make([]byte, p.Size)
+			for i, at := range p.Pos {
+				data[at] = p.Val[i]
+			}
+			parts, want = append(parts, p), append(want, data...)
+		}
+		var first []byte
+		for level := range 3 {
+			cpu.AVX2, cpu.AVX512 = avx2 && level > 0, avx512 && level > 1
+			n := 0
+			out, ok := e.Sparse(nil, width, func() Sparse { n++; return parts[n-1] })
+			if level > 0 {
+				if !bytes.Equal(out, first) {
+					t.Fatalf("seed %d: level %d differs", seed, level)
+				}
+				continue
+			}
+			first = out
+			if !ok {
+				continue
+			}
+			r, err := zlib.NewReader(bytes.NewReader(out))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := io.ReadAll(r); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("seed %d: %d bytes come back as %d others: %v", seed, len(want), len(got), err)
+			}
 		}
 	}
 }
