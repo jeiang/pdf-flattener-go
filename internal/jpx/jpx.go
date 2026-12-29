@@ -16,8 +16,11 @@ type Image struct {
 	stepX, stepY  int // distance of pixels on the reference grid
 }
 
-// rowCost is what a row costs beyond its samples, in samples.
-const rowCost = 64
+// What one component of a tile costs beyond its samples, in samples.
+const (
+	rowCost   = 64  // for each row
+	levelCost = 256 // for each resolution
+)
 
 // Parse reads everything but the samples of data. Images are refused if decoding
 // takes the work of more than limit samples.
@@ -39,7 +42,8 @@ func Parse(data []byte, limit int) (*Image, error) {
 	if im.Width <= 0 || im.Height <= 0 {
 		return nil, ErrFormat
 	}
-	if im.Width+rowCost > limit/len(cs.comps)/im.Height {
+	cs.limit = limit
+	if im.Width+rowCost*cs.across > limit/len(cs.comps)/im.Height || !cs.affords(&cs.main) {
 		return nil, ErrTooLarge
 	}
 	return im, nil

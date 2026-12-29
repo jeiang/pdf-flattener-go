@@ -86,6 +86,7 @@ type codestream struct {
 	tiles            []tileParts
 	complete         bool // the data ends the way it should
 	packedHeaders    []numbered
+	limit            int // of the work, in samples
 }
 
 type numbered struct {
@@ -451,6 +452,15 @@ func (cs *codestream) splitPacked() [][]byte {
 	return parts
 }
 
+// affords reports whether the limit allows for all tiles to have as many resolutions as p says.
+func (cs *codestream) affords(p *params) bool {
+	n := 0
+	for i := range p.comps {
+		n += p.comps[i].levels + 1
+	}
+	return n*len(cs.tiles) <= cs.limit/levelCost
+}
+
 // tileParams returns the parameters of tile t and its packed packet headers, if any.
 func (cs *codestream) tileParams(t *tileParts) (*params, []byte, error) {
 	p := &cs.main
@@ -479,6 +489,9 @@ func (cs *codestream) tileParams(t *tileParts) (*params, []byte, error) {
 				}
 			}
 		}
+	}
+	if own && !cs.affords(p) {
+		return nil, nil, ErrTooLarge
 	}
 	if own && p.volumes == nil {
 		p.volumes = cs.main.volumes
