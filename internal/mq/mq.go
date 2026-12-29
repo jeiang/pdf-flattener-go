@@ -65,6 +65,9 @@ func (m *Decoder) Load(a, c uint16, at int) {
 	m.D = int64(a)<<scale - m.t
 }
 
+// Source returns the data, and the position in it after which it counts as exhausted.
+func (m *Decoder) Source() (src []byte, limit int) { return m.src, 8*len(m.src) + maxOver }
+
 // Exhausted reports whether decoding has gone well past the end of the data.
 func (m *Decoder) Exhausted() bool { return m.at() > 8*len(m.src)+maxOver }
 

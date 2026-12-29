@@ -26,6 +26,8 @@ type task struct {
 func (e *engine) work(n int, own func(*scratch)) {
 	c := &crew{size: n, busy: n}
 	c.change.L = &c.mu
+	rendering.Add(1)
+	defer rendering.Add(-1)
 	e.parallel(n, func(int) {
 		s := scratches.Get().(*scratch)
 		if n > 1 {

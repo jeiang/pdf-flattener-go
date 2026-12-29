@@ -2,6 +2,8 @@ package jbig2
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -78,45 +80,233 @@ func TestGenericMatchesPixelByPixel(t *testing.T) {
 			if seed&8 != 0 {
 				w = 1 + r.Intn(70)
 			}
-			stride := (w + 63) / 64
-			got := &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
-			want := &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
-			for i := range got.pix {
-				got.pix[i] = 0x5555555555555555 // of an earlier use of the memory
-			}
 			g := &generic{template: int(seed & 3), typical: seed&16 != 0}
 			g.at = g.places()
-			var bits mq.Bits
-			bits.Start(nil)
-			bits.Add(data[:r.Intn(len(data))])
-			data = region.Put(bits.End())
-			var m1, m2 mq.Decoder
-			m1.Reset(data)
-			m2.Reset(data)
-			cx1, cx2 := make([]uint8, 1<<16), make([]uint8, 1<<16)
-			d.generic(got, &m1, cx1, g)
-			l := &layouts[g.template]
-			repeat := uint(0)
-			for y := range h {
-				if g.typical {
-					repeat ^= m2.Bit(&cx2[l.typical])
-				}
-				if repeat == 0 {
-					want.slowRow(y, &m2, cx2, l, nil, nil)
-				} else if y > 0 {
-					copy(want.row(y), want.row(y-1))
-				}
-				if !slices.Equal(got.row(y), want.row(y)) {
-					t.Fatalf("seed %d, vectors %v: row %d of template %d, %d wide, is\n%064b\nwant\n%064b", seed, wide, y, g.template, w, got.row(y), want.row(y))
-				}
-			}
-			a1, c1, at1 := m1.Save()
-			a2, c2, at2 := m2.Save()
-			if a1 != a2 || c1 != c2 || at1 != at2 || !slices.Equal(cx1, cx2) {
-				t.Fatalf("seed %d, vectors %v: the decoder is in another state", seed, wide)
+			data = region.Put(unstuffed(data[:r.Intn(len(data))]))
+			if _, err := compareGeneric(d, w, h, data, g); err != nil {
+				t.Fatalf("seed %d, vectors %v: %v", seed, wide, err)
 			}
 		}
 	}
+}
+
+// The same goes for regions that are decoded together.
+func TestTogetherMatchesPixelByPixel(t *testing.T) {
+	seed := int64(0)
+	Together(func() func(*Decoder) {
+		if seed++; seed > 600 {
+			return nil
+		}
+		seed := seed
+		return func(d *Decoder) {
+			r := rand.New(rand.NewSource(seed))
+			w := 1 + r.Intn([]int{300, 3000, laneWidth}[r.Intn(3)])
+			h := laneArea/w + 1 + r.Intn(50)
+			data := make([]byte, r.Intn(6000))
+			few := 1 + r.Intn(200)
+			for i := range data {
+				if r.Intn(few) == 0 {
+					data[i] = byte(r.Intn(256))
+				} else if seed&4 != 0 {
+					data[i] = 0xff >> (i & 1)
+				}
+			}
+			g := &generic{typical: seed&16 != 0}
+			g.at = g.places()
+			var picture *Bitmap
+			switch {
+			case seed%100 == 0:
+				data, h = data[:len(data)/8], h*60 // for more rows than there is data
+			case seed&3 == 0:
+				g.typical = false
+				picture = speckled(r, w, h)
+				data = encodeGeneric(picture)
+			}
+			got, err := compareGeneric(d, w, h, unstuffed(data), g)
+			if err != nil {
+				t.Errorf("seed %d: %v", seed, err)
+			} else if picture != nil && !slices.Equal(got.pix, picture.pix) {
+				t.Errorf("seed %d: not the picture that was encoded", seed)
+			}
+		}
+	})
+}
+
+// A panic in one of the functions, such as after a fault in the input, stops all of them.
+func TestTogetherStops(t *testing.T) {
+	data := encodeGeneric(speckled(rand.New(rand.NewSource(1)), 1000, 1000))
+	ended := 0
+	run := func(bad int) {
+		n := 0
+		Together(func() func(*Decoder) {
+			if n++; n > 50 {
+				return nil
+			}
+			n := n
+			return func(d *Decoder) {
+				defer func() { ended++ }()
+				if n == bad {
+					panic("stop")
+				}
+				g := &generic{}
+				g.at = g.places()
+				if _, err := compareGeneric(d, 1000, 1000, unstuffed(data), g); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	func() {
+		defer func() {
+			if r := recover(); r != "stop" || ended < 30 || ended > 45 {
+				t.Errorf("got %v, after %d functions", r, ended)
+			}
+		}()
+		run(30)
+	}()
+	if ended = 0; !t.Failed() {
+		run(0)
+	}
+	if ended != 50 {
+		t.Errorf("only %d functions afterwards", ended)
+	}
+}
+
+// speckled returns a picture with what takes many bits: pixels that are far from others.
+func speckled(r *rand.Rand, w, h int) *Bitmap {
+	b := &Bitmap{W: w, H: h, stride: (w + 63) / 64}
+	b.pix = make([]uint64, b.stride*h)
+	for y := h / 2; y < h; y++ {
+		if r.Intn(4) > 0 {
+			continue
+		}
+		step := 5 + r.Intn(9)
+		for x := r.Intn(w); x < w && r.Intn(40) > 0; x += step {
+			b.pix[y*b.stride+x>>6] |= 1 << (63 - x&63)
+		}
+	}
+	if r.Intn(2) == 0 {
+		last := lastMask(w)
+		for i := range b.pix {
+			if b.pix[i] ^= ^uint64(0); i%b.stride == b.stride-1 {
+				b.pix[i] &= last
+			}
+		}
+	}
+	return b
+}
+
+// encodeGeneric returns the data of a generic region with template 0, as T.88 describes the
+// encoder in E.2.
+func encodeGeneric(b *Bitmap) []byte {
+	out := []byte{0}
+	a, c, ct := uint32(0x8000), uint32(0), 12
+	put := func() {
+		last := &out[len(out)-1]
+		if *last != 0xff && c>>27 != 0 {
+			*last++
+			c &= 1<<27 - 1
+		}
+		if ct = 8; *last == 0xff {
+			ct = 7
+		}
+		out = append(out, byte(c>>(27-ct)))
+		c &= 1<<(27-ct) - 1
+	}
+	contexts := make([]struct {
+		row    int
+		likely uint
+	}, 1<<16)
+	for y := range b.H {
+		for x := range b.W {
+			i := 0
+			for _, p := range [16]offset{{-2, -2}, {-1, -2}, {0, -2}, {1, -2}, {2, -2}, {-3, -1}, {-2, -1}, {-1, -1},
+				{0, -1}, {1, -1}, {2, -1}, {3, -1}, {-4, 0}, {-3, 0}, {-2, 0}, {-1, 0}} {
+				i = i<<1 | int(b.at(x+int(p.x), y+int(p.y)))
+			}
+			s := &contexts[i]
+			qe, mps, lps, swap := mq.Row(s.row)
+			a -= uint32(qe)
+			likely := b.at(x, y) == s.likely
+			if likely && a >= 0x8000 {
+				c += uint32(qe)
+				continue
+			}
+			if likely == (a < uint32(qe)) {
+				a = uint32(qe)
+			} else {
+				c += uint32(qe)
+			}
+			if s.row = mps; !likely {
+				if s.row = lps; swap {
+					s.likely ^= 1
+				}
+			}
+			for ; a < 0x8000; a <<= 1 {
+				if c <<= 1; ct == 1 {
+					put()
+				} else {
+					ct--
+				}
+			}
+		}
+	}
+	end := c + a
+	if c |= 0xffff; c >= end {
+		c -= 0x8000
+	}
+	c <<= ct
+	put()
+	c <<= ct
+	put()
+	return out[1:]
+}
+
+func unstuffed(data []byte) []byte {
+	var b mq.Bits
+	b.Start(nil)
+	b.Add(data)
+	return b.End()
+}
+
+func compareGeneric(d *Decoder, w, h int, data []byte, g *generic) (got *Bitmap, err error) {
+	stride := (w + 63) / 64
+	got = &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
+	want := &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
+	for i := range got.pix {
+		got.pix[i] = 0x5555555555555555 // of an earlier use of the memory
+	}
+	var m1, m2 mq.Decoder
+	m1.Reset(data)
+	m2.Reset(data)
+	cx1, cx2 := make([]uint8, 1<<16), make([]uint8, 1<<16)
+	d.generic(got, &m1, cx1, g)
+	l := &layouts[g.template]
+	repeat := uint(0)
+	for y := range h {
+		if m2.Exhausted() {
+			break
+		}
+		if g.typical {
+			repeat ^= m2.Bit(&cx2[l.typical])
+		}
+		if repeat == 0 {
+			want.slowRow(y, &m2, cx2, l, nil, nil)
+		} else if y > 0 {
+			copy(want.row(y), want.row(y-1))
+		}
+	}
+	for y := range h {
+		if !slices.Equal(got.row(y), want.row(y)) {
+			return nil, fmt.Errorf("row %d of template %d, %d wide, is\n%064b\nwant\n%064b", y, g.template, w, got.row(y), want.row(y))
+		}
+	}
+	a1, c1, at1 := m1.Save()
+	a2, c2, at2 := m2.Save()
+	if a1 != a2 || c1 != c2 || at1 != at2 || !slices.Equal(cx1, cx2) {
+		return nil, errors.New("the decoder is in another state")
+	}
+	return got, nil
 }
 
 func differences(a, b []byte) int {
@@ -141,16 +331,41 @@ func FuzzDecode(f *testing.F) {
 	var d Decoder
 	f.Fuzz(func(t *testing.T, data, globals []byte) {
 		const limit = 1 << 20
-		slow := time.AfterFunc(3*time.Second, func() { panic("takes too long") })
+		slow := time.AfterFunc(time.Minute, func() { panic("takes too long") })
 		defer slow.Stop()
-		b, err := d.Decode(data, ParseGlobals(globals, limit), 64, 64, limit)
-		if b == nil && err == nil {
-			t.Fatal("neither image nor error")
-		}
-		if b != nil {
-			if n := len(b.Append(nil, 100, 100)); n != 1300 {
-				t.Fatalf("%d bytes", n)
+		g := ParseGlobals(globals, limit)
+		// Cut in different places, the image is several ones to decode together.
+		var want [fewLanes + 2][]byte
+		for i := range want {
+			slow.Reset(3 * time.Second)
+			b, err := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit)
+			if b == nil && err == nil {
+				t.Fatal("neither image nor error")
+			}
+			if b != nil {
+				want[i] = b.Append(nil, 100, 100)
+				if n := len(want[i]); n != 1300 {
+					t.Fatalf("%d bytes", n)
+				}
+				want[i] = b.Append(want[i], b.W, min(b.H, 4000))
 			}
 		}
+		slow.Reset(time.Minute)
+		n := -1
+		Together(func() func(*Decoder) {
+			if n++; n >= len(want) {
+				return nil
+			}
+			i := n
+			return func(d *Decoder) {
+				var got []byte
+				if b, _ := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit); b != nil {
+					got = b.Append(b.Append(nil, 100, 100), b.W, min(b.H, 4000))
+				}
+				if !bytes.Equal(got, want[i]) {
+					t.Errorf("image %d differs when it is decoded with others", i)
+				}
+			}
+		})
 	})
 }

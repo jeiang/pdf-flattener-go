@@ -149,6 +149,7 @@ type Globals struct {
 type Decoder struct {
 	image
 	buffers
+	yield func(*region) bool // has a region decoded, nil if that is not possible
 }
 
 // image is the state that belongs to one image.

@@ -127,9 +127,21 @@ func (d *Decoder) genericRows(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) 
 	if b.W <= 64 {
 		return narrow(b, m, states, g.typical, l, &p)
 	}
+	y := 0
+	if g.template == 0 {
+		if y, repeat = d.share(b, m, states, g.typical); y == b.H || y > 0 && m.Exhausted() {
+			return y
+		}
+	}
 	s := &d.lines
 	s.begin(b.stride)
-	for y := range b.H {
+	if y > 0 {
+		copy(s.up1[1:], b.row(y-1))
+	}
+	if y > 1 {
+		copy(s.up2[1:], b.row(y-2))
+	}
+	for ; y < b.H; y++ {
 		if g.typical {
 			repeat ^= m.Bit(&cx[l.typical])
 		}

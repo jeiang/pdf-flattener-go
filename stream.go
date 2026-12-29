@@ -58,6 +58,8 @@ type job struct {
 	chain chain
 	pic   *picture // the image the data comes from instead
 	soft  bool     // or rather its soft mask
+	batch *batch   // that it is part of, or nil
+	done  bool     // likewise, with batch.mu held
 
 	out   []byte // resulting data
 	tail  []byte // dictionary entries that describe it
@@ -95,16 +97,21 @@ func (j *job) divides() bool {
 }
 
 func (j *job) run(s *scratch) {
+	if j.batch != nil {
+		j.batch.convert(j, s)
+		return
+	}
 	j.once.Do(func() {
 		if j.pic != nil {
 			j.pic.deliver(j, s)
 		} else {
-			j.convert(s)
+			j.convert(s, nil)
 		}
 	})
 }
 
-func (j *job) convert(s *scratch) {
+// convert does so for a stream. bits decodes a JBIG2 image, unless it is nil.
+func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 	c := &j.chain
 	data, owned := j.d.decrypt(j.raw, j.v, c)
 	replace := func(b []byte) {
@@ -122,7 +129,7 @@ func (j *job) convert(s *scratch) {
 		if f.id == filterCCITT && c.n == 1 {
 			out, packed = j.d.recodeCCITT(s, f.parms, data, j.v)
 		} else if f.id == filterJBIG2 && c.n == 1 {
-			out, packed = j.d.recodeJBIG2(s, f.parms, data, j.v)
+			out, packed = j.d.recodeJBIG2(s, bits, f.parms, data, j.v)
 		} else {
 			out, _ = j.d.decodeOne(f, data, j.v)
 		}
@@ -191,10 +198,12 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 	return out, 0
 }
 
-// recodeJBIG2 does so for a JBIG2 image.
-func (d *doc) recodeJBIG2(s *scratch, parms val, data []byte, v val) (out []byte, columns int) {
-	c := jbig2Decoders.Get().(*jbig2.Decoder)
-	defer jbig2Decoders.Put(c)
+// recodeJBIG2 does so for a JBIG2 image. c may be nil.
+func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, v val) (out []byte, columns int) {
+	if c == nil {
+		c = jbig2Decoders.Get().(*jbig2.Decoder)
+		defer jbig2Decoders.Put(c)
+	}
 	b, w, h, _ := d.bitmap(c, parms, data, v)
 	if b == nil {
 		return nil, 0

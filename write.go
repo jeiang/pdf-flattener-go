@@ -310,6 +310,7 @@ func (e *engine) split() (parts []part, workers int) {
 	all := 0
 	spliced := 0
 	divides := false
+	var images []batched
 	for i, s := range e.seq {
 		r := e.rec(s)
 		p.size += int(r.end-r.pos) + 64
@@ -323,6 +324,9 @@ func (e *engine) split() (parts []part, workers int) {
 			p.size += min(len(r.job.raw), inlineData)
 			p.cost += r.job.cost()
 			divides = divides || r.job.divides()
+			if size := r.job.bitmap(); size >= leastBitmap {
+				images = append(images, batched{r.job, size})
+			}
 		}
 		p.to = i + 1
 		if p.to < len(e.seq) && e.seq[p.to].from == fromExtras {
@@ -339,6 +343,7 @@ func (e *engine) split() (parts []part, workers int) {
 		all += p.cost
 		parts = append(parts, p)
 	}
+	makeBatches(images)
 	workers = min(e.limit, 1+all/workerCost)
 	if !divides {
 		workers = min(workers, len(parts))
