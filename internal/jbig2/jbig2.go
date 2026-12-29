@@ -168,17 +168,18 @@ type image struct {
 
 // buffers is memory that the next image uses again.
 type buffers struct {
-	words   slab[uint64]
-	pages   []*page // of large bitmaps
-	bitmaps slab[Bitmap]
-	blank   []uint64
-	lines   lines
-	fax     []byte
-	ccitt   ccitt.Decoder
-	bits    []byte // what the arithmetic decoder reads
-	gb      []uint8
-	gr      []uint8
-	tc      textContexts
+	words    slab[uint64]
+	pages    []*page // of large bitmaps
+	bitmaps  slab[Bitmap]
+	blank    []uint64
+	lines    lines
+	refining *refining
+	fax      []byte
+	ccitt    ccitt.Decoder
+	bits     []byte // what the arithmetic decoder reads
+	gb       []uint8
+	gr       []uint8
+	tc       textContexts
 }
 
 // slab hands out parts of the chunks that it holds.
@@ -576,7 +577,7 @@ func (d *Decoder) refinementRegion(b *Bitmap, f *fields, refs []uint32, x, y int
 	d.fill(b, 0)
 	var m mq.Decoder
 	d.start(&m, f.b)
-	d.gr = d.contexts(d.gr, 1<<13)
+	d.gr = d.refineStates(d.gr)
 	d.refine(b, ref, 0, 0, &m, d.gr, &r)
 	if m.Exhausted() {
 		return errCorrupt
@@ -616,7 +617,7 @@ func (d *Decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
 			t.symbols = append(t.symbols, r.symbols...)
 		}
 	}
-	d.gr = d.contexts(d.gr, 1<<13)
+	d.gr = d.refineStates(d.gr)
 	if !t.huffman {
 		t.idBits = log2(len(t.symbols))
 		d.tc.reset(t.idBits)

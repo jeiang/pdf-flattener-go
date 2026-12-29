@@ -2,6 +2,8 @@
 
 package mq
 
+import "github.com/jeiang/pdf-flattener-go/internal/cpu"
+
 // The kernels decode symbols whose contexts combine u[i] with the last 4, 3, or 2
 // symbols, and set them in row from bit x on. They read u up to three entries past the end.
 
@@ -27,4 +29,15 @@ func (m *Decoder) pixelsWide(cx *[1 << 16]uint8, u []uint16, mask, before uint64
 		return pixels2AVX2(m, cx, &u[0], n, before, r, x), true
 	}
 	return 0, false
+}
+
+//go:noescape
+func refinedBMI2(m *Decoder, cx *uint8, u *uint16, n, width int, history uint64, out *uint64)
+
+func (m *Decoder) refinedWide(cx []uint8, u []uint16, width int, history uint64, out []uint64) bool {
+	if !cpu.AVX2 || len(u) == 0 {
+		return false
+	}
+	refinedBMI2(m, &cx[0], &u[0], len(u), width, history, &out[0])
+	return true
 }

@@ -25,3 +25,15 @@ func surveyWide(s *lines, words int, p *placement) bool {
 	}
 	return cpu.AVX2
 }
+
+// surroundAVX2 writes up to 15 entries more.
+//
+//go:noescape
+func surroundAVX2(lines *uint64, above *uint16, w, rows int)
+
+func (s *refining) surroundWide(w, rows int) bool {
+	if cpu.AVX2 {
+		surroundAVX2(&s.lines[0], &s.above[0], w, rows)
+	}
+	return cpu.AVX2
+}

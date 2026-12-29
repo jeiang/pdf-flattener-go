@@ -159,6 +159,36 @@ func (m *Decoder) Pixels(cx *[1 << 16]uint8, u []uint16, mask, before uint64, ro
 	return before
 }
 
+// Fixed is a state whose symbol is 0 without any data.
+const Fixed uint8 = 0x57
+
+// MaxRefined is the width of the widest image that Refined decodes.
+const MaxRefined = 59
+
+// Refined decodes a symbol for each entry of u. The context is the entry, which has the
+// lowest four bits clear, with the symbol before in bit 0 and above that those from width
+// to width+2 before. So for an image with one more pixel at the end of each row, those are
+// the pixel to the left and the three above. history has the earlier symbols, the last one in
+// bit 3, and so has each entry of out up to its own symbol.
+func (m *Decoder) Refined(cx []uint8, u []uint16, width int, history uint64, out []uint64) {
+	out = out[:len(u)]
+	if m.refinedWide(cx, u, width, history, out) {
+		return
+	}
+	d := m.D
+	for i, v := range u {
+		c := &cx[uint(v)|uint(history>>((width+1)&63)&14|history>>3&1)]
+		st := *c
+		bit := Likely(st)
+		if d -= Qe(st); d < 0 {
+			d, bit = m.Slow(d, c)
+		}
+		history = history<<1 | uint64(bit)<<3
+		out[i] = history
+	}
+	m.D = d
+}
+
 // Put sets n pixels from x on, which are the low bits of v, in a clear part of a row. The
 // word behind them has to exist, too.
 func Put(row []uint64, x, n int, v uint64) {

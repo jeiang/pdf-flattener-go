@@ -65,7 +65,7 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 
 	res := &result{isSymbols: true}
 	d.gb = d.contexts(d.gb, 1<<16)
-	d.gr = d.contexts(d.gr, 1<<13)
+	d.gr = d.refineStates(d.gr)
 	if flags>>8&1 != 0 && last != nil {
 		copy(d.gb, last.gb)
 		copy(d.gr, last.gr)

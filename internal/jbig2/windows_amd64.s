@@ -181,3 +181,81 @@ blank:
 	JNZ  word
 	VZEROUPPER
 	RET
+
+// Which bytes of a word hold pixels x-1 to x+1, where the leftmost is that left of the
+// first, for 64 pixels.
+DATA near<>+0(SB)/8, $0x0706070607060706
+DATA near<>+8(SB)/8, $0x0706070607060706
+DATA near<>+16(SB)/8, $0x0605060506050605
+DATA near<>+24(SB)/8, $0x0605060506050605
+DATA near<>+32(SB)/8, $0x0504050405040504
+DATA near<>+40(SB)/8, $0x0504050405040504
+DATA near<>+48(SB)/8, $0x0403040304030403
+DATA near<>+56(SB)/8, $0x0403040304030403
+DATA near<>+64(SB)/8, $0x0302030203020302
+DATA near<>+72(SB)/8, $0x0302030203020302
+DATA near<>+80(SB)/8, $0x0201020102010201
+DATA near<>+88(SB)/8, $0x0201020102010201
+DATA near<>+96(SB)/8, $0x0100010001000100
+DATA near<>+104(SB)/8, $0x0100010001000100
+DATA near<>+112(SB)/8, $0x0080008000800080
+DATA near<>+120(SB)/8, $0x0080008000800080
+GLOBL near<>(SB), RODATA|NOPTR, $128
+
+// Factors that move pixel x-1 to the highest bit.
+DATA move1<>+0(SB)/8, $0x0008000400020001
+DATA move1<>+8(SB)/8, $0x0080004000200010
+GLOBL move1<>(SB), RODATA|NOPTR, $16
+
+DATA mask0<>+0(SB)/4, $0x1c001c00
+GLOBL mask0<>(SB), RODATA|NOPTR, $4
+DATA mask1<>+0(SB)/4, $0x03800380
+GLOBL mask1<>(SB), RODATA|NOPTR, $4
+DATA mask2<>+0(SB)/4, $0x00700070
+GLOBL mask2<>(SB), RODATA|NOPTR, $4
+
+// func surroundAVX2(lines *uint64, above *uint16, w, rows int)
+TEXT ·surroundAVX2(SB), NOSPLIT, $0-32
+	MOVQ           lines+0(FP), SI
+	MOVQ           above+8(FP), DI
+	MOVQ           w+16(FP), R8
+	MOVQ           rows+24(FP), CX
+	LEAQ           near<>(SB), R9
+	VBROADCASTI128 move1<>(SB), Y7
+	VPBROADCASTD   mask0<>(SB), Y8
+	VPBROADCASTD   mask1<>(SB), Y9
+	VPBROADCASTD   mask2<>(SB), Y10
+
+row:
+	VPBROADCASTQ (SI), Y0
+	VPBROADCASTQ 8(SI), Y1
+	VPBROADCASTQ 16(SI), Y2
+	ADDQ         $8, SI
+	XORL         AX, AX
+
+part:
+	VMOVDQU (R9)(AX*2), Y6
+	VPSHUFB Y6, Y0, Y3
+	VPSHUFB Y6, Y1, Y4
+	VPSHUFB Y6, Y2, Y5
+	VPMULLW Y7, Y3, Y3
+	VPMULLW Y7, Y4, Y4
+	VPMULLW Y7, Y5, Y5
+	VPSRLW  $3, Y3, Y3
+	VPSRLW  $6, Y4, Y4
+	VPSRLW  $9, Y5, Y5
+	VPAND   Y8, Y3, Y3
+	VPAND   Y9, Y4, Y4
+	VPAND   Y10, Y5, Y5
+	VPOR    Y3, Y4, Y4
+	VPOR    Y4, Y5, Y5
+	VMOVDQU Y5, (DI)(AX*2)
+	ADDQ    $16, AX
+	CMPQ    AX, R8
+	JLT     part
+	MOVW    $const_refineNothing, (DI)(R8*2)
+	LEAQ    2(DI)(R8*2), DI
+	DECQ    CX
+	JNZ     row
+	VZEROUPPER
+	RET

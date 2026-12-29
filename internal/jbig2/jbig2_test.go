@@ -90,7 +90,66 @@ func TestGenericMatchesPixelByPixel(t *testing.T) {
 	}
 }
 
-// The same goes for regions that are decoded together.
+// Small symbols are refined some rows at a time, which must give what the general code does.
+func TestRefineMatchesPixelByPixel(t *testing.T) {
+	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
+	region := guard.New(1 << 12)
+	for _, wide := range []bool{false, cpu.AVX2} {
+		cpu.AVX2 = wide
+		d := &Decoder{}
+		for seed := range int64(4000) {
+			r := rand.New(rand.NewSource(seed))
+			data := make([]byte, r.Intn(1500))
+			few := 1 + r.Intn(20)
+			for i := range data {
+				if r.Intn(few) == 0 {
+					data[i] = byte(r.Intn(256))
+				} else if seed&4 != 0 {
+					data[i] = 0xff >> (i & 1)
+				}
+			}
+			ref := &Bitmap{W: r.Intn(100), H: r.Intn(90)}
+			ref.stride = (ref.W + 63) / 64
+			ref.pix = make([]uint64, ref.stride*ref.H)
+			for i := range ref.pix {
+				if ref.pix[i] = r.Uint64() >> r.Intn(64) << r.Intn(64); i%ref.stride == ref.stride-1 {
+					ref.pix[i] &= lastMask(ref.W)
+				}
+			}
+			w, h := 1+r.Intn(mq.MaxRefined), r.Intn(90)
+			dx, dy := r.Intn(9)-4, r.Intn(9)-4
+			if seed&8 != 0 {
+				dx, dy = r.Intn(300)-150, r.Intn(300)-150
+			}
+			f := &refinement{template: int(seed & 1), at: nominalRefinement}
+			data = region.Put(unstuffed(data))
+			var pix [2][]uint64
+			var decoders [2]mq.Decoder
+			var states [2][]uint8
+			for i := range pix {
+				b := &Bitmap{W: w, H: h, stride: 1, pix: make([]uint64, h)}
+				states[i] = d.refineStates(nil)
+				decoders[i].Reset(data)
+				if i == 0 {
+					d.refineAny(b, ref, dx, dy, &decoders[i], states[i], f, false)
+				} else {
+					d.refine(b, ref, dx, dy, &decoders[i], states[i], f)
+				}
+				pix[i] = b.pix
+			}
+			if !slices.Equal(pix[0], pix[1]) {
+				t.Fatalf("seed %d, vectors %v: %d by %d pixels are\n%016x\nwant\n%016x", seed, wide, w, h, pix[1], pix[0])
+			}
+			a1, c1, at1 := decoders[0].Save()
+			a2, c2, at2 := decoders[1].Save()
+			if a1 != a2 || c1 != c2 || at1 != at2 || !slices.Equal(states[0], states[1]) {
+				t.Fatalf("seed %d, vectors %v: the decoder is in another state", seed, wide)
+			}
+		}
+	}
+}
+
+// Regions that are decoded together must be what they are on their own.
 func TestTogetherMatchesPixelByPixel(t *testing.T) {
 	seed := int64(0)
 	Together(func() func(*Decoder) {

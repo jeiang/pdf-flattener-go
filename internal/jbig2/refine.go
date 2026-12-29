@@ -10,12 +10,35 @@ type refinement struct {
 
 var nominalRefinement = [2]offset{{-1, -1}, {-1, -1}}
 
-// Contexts for refinement hold, from the highest bit down, pixels of the decoded
-// row above, the decoded pixel to the left, and pixels of three reference rows.
+// Contexts for refinement hold, from the lowest bit up, the decoded pixel to the left, three
+// decoded ones above from right to left, and pixels of three rows of the reference. Behind
+// them come 16 for a pixel that is always 0.
 const (
-	refineTypical0 = 1 << 4 // context that codes whether a row repeats: only the center is set
-	refineTypical1 = 1 << 3
+	refineContexts = 1<<13 + 16
+	refineNothing  = 1 << 13
+
+	refineTypical0 = 1 << 8 // context that codes whether a row repeats: only the center is set
+	refineTypical1 = 1 << 7
 )
+
+// refineStates returns states for these contexts, in place of those in b.
+func (d *Decoder) refineStates(b []uint8) []uint8 {
+	b = d.contexts(b, refineContexts)
+	for i := range b[refineNothing:] {
+		b[refineNothing+i] = mq.Fixed
+	}
+	return b
+}
+
+// refineRows is how many rows of a symbol are decoded at a time.
+const refineRows = 32
+
+// refining is memory for that.
+type refining struct {
+	lines [refineRows + 2]uint64                    // of the reference, from the pixel left of the first
+	above [refineRows*(mq.MaxRefined+1) + 16]uint16 // contexts without the decoded pixels
+	out   [refineRows * (mq.MaxRefined + 1)]uint64
+}
 
 // refine decodes a refinement region into b, which must be clear. The reference is
 // ref with its upper left corner at dx, dy.
@@ -23,12 +46,60 @@ func (d *Decoder) refine(b, ref *Bitmap, dx, dy int, m *mq.Decoder, cx []uint8, 
 	if b.W == 0 || b.H == 0 {
 		return
 	}
-	cx = cx[:1<<13]
+	if moved := r.template == 0 && r.at != nominalRefinement; moved || r.typical || b.W > mq.MaxRefined {
+		d.refineAny(b, ref, dx, dy, m, cx, r, moved)
+		return
+	}
+	if d.refining == nil {
+		d.refining = new(refining)
+	}
+	s, w := d.refining, b.W
+	history := uint64(0)
+	for y := 0; y < b.H && !m.Exhausted(); y += refineRows {
+		rows := min(b.H-y, refineRows)
+		for i := range rows + 2 {
+			s.lines[i] = 0
+			if at := y - dy - 1 + i; uint(at) < uint(ref.H) {
+				s.lines[i] = fetch(ref.row(at), -dx-1)
+			}
+		}
+		s.surround(w, rows, r.template)
+		n := rows * (w + 1)
+		m.Refined(cx, s.above[:n], w, history, s.out[:])
+		history = s.out[n-1]
+		for i := range rows {
+			b.pix[y+i] = s.out[(i+1)*(w+1)-2] << (61 - w)
+		}
+	}
+}
+
+// surround sets above for some rows of w pixels, each with one more at the end.
+func (s *refining) surround(w, rows, template int) {
+	if template == 0 && s.surroundWide(w, rows) {
+		return
+	}
+	shift0, shift1, mask0, mask2 := 10, 7, uint64(7), uint64(7)
+	if template != 0 {
+		shift0, shift1, mask0, mask2 = 8, 6, 2, 3
+	}
+	for y := range rows {
+		l0, l1, l2 := s.lines[y], s.lines[y+1], s.lines[y+2]
+		row := s.above[y*(w+1):][:w+1]
+		for x := range row {
+			at := (61 - x) & 63
+			row[x] = uint16(l0>>at&mask0<<shift0 | l1>>at&7<<shift1 | l2>>at&mask2<<4)
+		}
+		row[w] = refineNothing
+	}
+}
+
+// refineAny does what refine does for images of any width and with any refinement.
+func (d *Decoder) refineAny(b, ref *Bitmap, dx, dy int, m *mq.Decoder, cx []uint8, r *refinement, moved bool) {
+	cx = cx[:refineContexts]
 	typicalContext := refineTypical0
 	if r.template != 0 {
 		typicalContext = refineTypical1
 	}
-	moved := r.template == 0 && r.at != nominalRefinement
 	d.blank = grow(d.blank, max(b.stride, ref.stride))
 	clear(d.blank)
 	above := d.blank
@@ -68,14 +139,14 @@ func (d *Decoder) refine(b, ref *Bitmap, dx, dy int, m *mq.Decoder, cx []uint8, 
 				case implicit != 0 && c0 == c1 && c1 == c2 && (c0 == 0 || c0 == 7):
 					bit = c0 & 1
 				case r.template != 0:
-					bit = m.Bit(&cx[p<<7|left<<6|c0>>1&1<<5|c1<<2|c2&3])
+					bit = m.Bit(&cx[c0&2<<8|c1<<6|c2&3<<4|p<<1|left])
 				default:
-					c := p<<10 | left<<9 | c0<<6 | c1<<3 | c2
+					c := c0<<10 | c1<<7 | c2<<4 | p<<1 | left
 					if moved {
 						x := i<<6 + j
 						row[i] = out << (63 - uint(j)) << 1
-						c = c&^(1<<12|1<<8) | b.at(x+int(r.at[0].x), y+int(r.at[0].y))<<12 |
-							ref.at(x-dx+int(r.at[1].x), y-dy+int(r.at[1].y))<<8
+						c = c&^(1<<12|1<<3) | b.at(x+int(r.at[0].x), y+int(r.at[0].y))<<3 |
+							ref.at(x-dx+int(r.at[1].x), y-dy+int(r.at[1].y))<<12
 					}
 					bit = m.Bit(&cx[c])
 				}
