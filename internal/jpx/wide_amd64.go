@@ -20,6 +20,12 @@ func lift97StepAVX2(dst, a, b *float32, n int, f float32)
 func lift97AVX2(r0, r1, r2, r3, r4, r5 *float32, n int, f *[4]float32)
 
 //go:noescape
+func lift97TwiceAVX2(r0, r1, r2, r3, r4, r5, r6, r7 *float32, n int, f *[4]float32)
+
+//go:noescape
+func lift97TwiceAVX512(r0, r1, r2, r3, r4, r5, r6, r7 *float32, n int, f *[4]float32)
+
+//go:noescape
 func across53AVX2(dst, lo, hi *int32, blocks, odd int)
 
 //go:noescape
@@ -107,6 +113,24 @@ func lift97Wide(r0, r1, r2, r3, r4, r5 []float32) int {
 		lift97AVX2(&r0[0], &r1[0], &r2[0], &r3[0], &r4[0], &r5[0], n, &lifting97)
 	}
 	return n
+}
+
+// lift97TwiceWide does what lift97Wide does for these rows without the last two, and then
+// without the first two. It returns false if it does nothing.
+func lift97TwiceWide(r0, r1, r2, r3, r4, r5, r6, r7 []float32) bool {
+	n := len(r0)
+	if !cpu.AVX2 || n == 0 {
+		return false
+	}
+	all := (n + 15) &^ 15
+	_, _, _, _ = r0[:all], r1[:all], r2[:all], r3[:all]
+	_, _, _, _ = r4[:all], r5[:all], r6[:all], r7[:all]
+	if cpu.AVX512 {
+		lift97TwiceAVX512(&r0[0], &r1[0], &r2[0], &r3[0], &r4[0], &r5[0], &r6[0], &r7[0], n, &lifting97)
+	} else {
+		lift97TwiceAVX2(&r0[0], &r1[0], &r2[0], &r3[0], &r4[0], &r5[0], &r6[0], &r7[0], n, &lifting97)
+	}
+	return true
 }
 
 // across53Wide and across97Wide do a whole row, or nothing if it is too short for the

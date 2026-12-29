@@ -143,6 +143,124 @@ loop:
 	VZEROUPPER
 	RET
 
+// func lift97TwiceAVX2(r0, r1, r2, r3, r4, r5, r6, r7 *float32, n int, f *[4]float32)
+TEXT ·lift97TwiceAVX2(SB), NOSPLIT, $0-80
+	MOVQ         r0+0(FP), R8
+	MOVQ         r1+8(FP), R9
+	MOVQ         r2+16(FP), R10
+	MOVQ         r3+24(FP), R11
+	MOVQ         r4+32(FP), R12
+	MOVQ         r5+40(FP), R13
+	MOVQ         r6+48(FP), DI
+	MOVQ         r7+56(FP), SI
+	MOVQ         n+64(FP), CX
+	MOVQ         f+72(FP), DX
+	VBROADCASTSS 0(DX), Y12
+	VBROADCASTSS 4(DX), Y13
+	VBROADCASTSS 8(DX), Y14
+	VBROADCASTSS 12(DX), Y15
+	XORQ         AX, AX
+
+loop:
+	VMOVUPS (R11)(AX*4), Y3
+	VMOVUPS (R13)(AX*4), Y5
+	VADDPS  Y5, Y3, Y0
+	VADDPS  (SI)(AX*4), Y5, Y1
+	VMULPS  Y12, Y0, Y0
+	VMULPS  Y12, Y1, Y1
+	VADDPS  (R12)(AX*4), Y0, Y4
+	VADDPS  (DI)(AX*4), Y1, Y6
+	VMOVUPS (R10)(AX*4), Y2
+	VADDPS  Y4, Y2, Y0
+	VADDPS  Y6, Y4, Y1
+	VMULPS  Y13, Y0, Y0
+	VMULPS  Y13, Y1, Y1
+	VADDPS  Y3, Y0, Y3
+	VADDPS  Y5, Y1, Y5
+	VMOVUPS (R9)(AX*4), Y7
+	VADDPS  Y3, Y7, Y0
+	VADDPS  Y5, Y3, Y1
+	VMULPS  Y14, Y0, Y0
+	VMULPS  Y14, Y1, Y1
+	VADDPS  Y2, Y0, Y2
+	VADDPS  Y4, Y1, Y4
+	VADDPS  (R8)(AX*4), Y2, Y0
+	VADDPS  Y4, Y2, Y1
+	VMULPS  Y15, Y0, Y0
+	VMULPS  Y15, Y1, Y1
+	VADDPS  Y7, Y0, Y7
+	VADDPS  Y3, Y1, Y3
+	VMOVUPS Y7, (R9)(AX*4)
+	VMOVUPS Y2, (R10)(AX*4)
+	VMOVUPS Y3, (R11)(AX*4)
+	VMOVUPS Y4, (R12)(AX*4)
+	VMOVUPS Y5, (R13)(AX*4)
+	VMOVUPS Y6, (DI)(AX*4)
+	ADDQ    $8, AX
+	CMPQ    AX, CX
+	JLT     loop
+	VZEROUPPER
+	RET
+
+// func lift97TwiceAVX512(r0, r1, r2, r3, r4, r5, r6, r7 *float32, n int, f *[4]float32)
+TEXT ·lift97TwiceAVX512(SB), NOSPLIT, $0-80
+	MOVQ         r0+0(FP), R8
+	MOVQ         r1+8(FP), R9
+	MOVQ         r2+16(FP), R10
+	MOVQ         r3+24(FP), R11
+	MOVQ         r4+32(FP), R12
+	MOVQ         r5+40(FP), R13
+	MOVQ         r6+48(FP), DI
+	MOVQ         r7+56(FP), SI
+	MOVQ         n+64(FP), CX
+	MOVQ         f+72(FP), DX
+	VBROADCASTSS 0(DX), Z12
+	VBROADCASTSS 4(DX), Z13
+	VBROADCASTSS 8(DX), Z14
+	VBROADCASTSS 12(DX), Z15
+	XORQ         AX, AX
+
+loop:
+	VMOVUPS (R11)(AX*4), Z3
+	VMOVUPS (R13)(AX*4), Z5
+	VADDPS  Z5, Z3, Z0
+	VADDPS  (SI)(AX*4), Z5, Z1
+	VMULPS  Z12, Z0, Z0
+	VMULPS  Z12, Z1, Z1
+	VADDPS  (R12)(AX*4), Z0, Z4
+	VADDPS  (DI)(AX*4), Z1, Z6
+	VMOVUPS (R10)(AX*4), Z2
+	VADDPS  Z4, Z2, Z0
+	VADDPS  Z6, Z4, Z1
+	VMULPS  Z13, Z0, Z0
+	VMULPS  Z13, Z1, Z1
+	VADDPS  Z3, Z0, Z3
+	VADDPS  Z5, Z1, Z5
+	VMOVUPS (R9)(AX*4), Z7
+	VADDPS  Z3, Z7, Z0
+	VADDPS  Z5, Z3, Z1
+	VMULPS  Z14, Z0, Z0
+	VMULPS  Z14, Z1, Z1
+	VADDPS  Z2, Z0, Z2
+	VADDPS  Z4, Z1, Z4
+	VADDPS  (R8)(AX*4), Z2, Z0
+	VADDPS  Z4, Z2, Z1
+	VMULPS  Z15, Z0, Z0
+	VMULPS  Z15, Z1, Z1
+	VADDPS  Z7, Z0, Z7
+	VADDPS  Z3, Z1, Z3
+	VMOVUPS Z7, (R9)(AX*4)
+	VMOVUPS Z2, (R10)(AX*4)
+	VMOVUPS Z3, (R11)(AX*4)
+	VMOVUPS Z4, (R12)(AX*4)
+	VMOVUPS Z5, (R13)(AX*4)
+	VMOVUPS Z6, (DI)(AX*4)
+	ADDQ    $16, AX
+	CMPQ    AX, CX
+	JLT     loop
+	VZEROUPPER
+	RET
+
 // The horizontal transforms take eight pairs of samples at a time. DX points to the
 // high-pass ones, SI to the low-pass ones, which are one element further along if the row
 // begins with a high-pass one. In vectors, "from i-1" means the pairs i-1 to i+6.

@@ -196,21 +196,25 @@ func TestRowKernels(t *testing.T) {
 			regions[i][k] = guard.New(1 << 14)
 		}
 	}
-	kernels := map[string]func(n int, p [][]int32){
-		"even 5-3": func(n int, p [][]int32) { lift53Even(p[0][:n], p[1], p[2]) },
-		"odd 5-3":  func(n int, p [][]int32) { lift53Odd(p[0][:n], p[1], p[2]) },
-		"both 5-3": func(n int, p [][]int32) { lift53(p[0], p[1], p[2], p[3]) },
-		"step 9-7": func(n int, p [][]int32) { lift97Step(floats(p[0]), floats(p[1]), floats(p[2]), lifting97[n&3]) },
-		"all 9-7": func(n int, p [][]int32) {
+	inRing := func(f func(ring *[8][]int32, n int)) func(n int, p [][]int32) {
+		return func(n int, p [][]int32) {
 			var ring [8][]int32
 			for i := range ring {
 				ring[i] = append(p[i][:n:n], make([]int32, tail)...)
 			}
-			lift97(&ring, 5, n)
+			f(&ring, n)
 			for i := range ring {
 				copy(p[i], ring[i])
 			}
-		},
+		}
+	}
+	kernels := map[string]func(n int, p [][]int32){
+		"even 5-3":    func(n int, p [][]int32) { lift53Even(p[0][:n], p[1], p[2]) },
+		"odd 5-3":     func(n int, p [][]int32) { lift53Odd(p[0][:n], p[1], p[2]) },
+		"both 5-3":    func(n int, p [][]int32) { lift53(p[0], p[1], p[2], p[3]) },
+		"step 9-7":    func(n int, p [][]int32) { lift97Step(floats(p[0]), floats(p[1]), floats(p[2]), lifting97[n&3]) },
+		"all 9-7":     inRing(func(ring *[8][]int32, n int) { lift97(ring, 5, n) }),
+		"twice 9-7":   inRing(func(ring *[8][]int32, n int) { lift97Twice(ring, 7, n) }),
 		"to centered": func(n int, p [][]int32) { center(p[0], 1+n%16, n&16 != 0) },
 		"to luma":     func(n int, p [][]int32) { mixFloats(floats(p[0]), floats(p[1]), floats(p[2])) },
 		"to colors":   func(n int, p [][]int32) { unmixFloats(floats(p[0]), floats(p[1]), floats(p[2])) },

@@ -558,4 +558,23 @@ func (r *Reader) share() {
 		}
 		b.after = r.reach[b.level].first(b.band)
 	}
+	steps := r.synth
+	for _, t := range r.open {
+		if t == nil {
+			continue
+		}
+		for i := range t.comps {
+			c := &t.comps[i]
+			if c.x0 >= c.x1 || c.y0 >= c.y1 {
+				continue
+			}
+			row := im.compRow(i, c, end-1)
+			for k := c.levels; k > 0; k-- {
+				row = min((row+c.margin())|1, c.res[k].y1-1)
+				steps[k-1].last = row
+				row >>= 1
+			}
+			steps = steps[c.levels:]
+		}
+	}
 }

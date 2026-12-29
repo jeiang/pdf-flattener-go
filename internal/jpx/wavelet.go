@@ -182,8 +182,10 @@ type synth struct {
 	reversible bool
 	x0, x1     int
 	y0, y1     int
-	in, out    int // next row to bring in, next row to hand out
-	ready      int // rows before it are final and no longer needed here
+	in, out    int  // next row to bring in, next row to hand out
+	last       int  // the last one to bring in for this slab
+	ready      int  // rows before it are final and no longer needed here
+	waits      bool // the lifting steps for the last odd row are to be done with those for the next
 	ring       [8][]int32
 }
 
@@ -249,7 +251,13 @@ func (s *synth) advance() {
 		}
 		s.ready = v - 1
 	} else {
-		if inside(v-5) && inside(v) {
+		if s.waits {
+			lift97Twice(&s.ring, v, w)
+			s.waits = false
+		} else if inside(v-5) && v+2 <= s.last {
+			s.waits = true
+			return
+		} else if inside(v-5) && inside(v) {
 			lift97(&s.ring, v, w)
 		} else {
 			for k, f := range lifting97 {
@@ -347,6 +355,15 @@ func lift97(ring *[8][]int32, v, w int) {
 		e2 := r2[i] + float32(lifting97[2]*(r1[i]+e3))
 		r1[i] += float32(lifting97[3] * (r0[i] + e2))
 		r2[i], r3[i], r4[i] = e2, e3, e4
+	}
+}
+
+// lift97Twice does what lift97 does for row v-2 and then for row v.
+func lift97Twice(ring *[8][]int32, v, w int) {
+	r := func(k int) []float32 { return floats(ring[(v-7+k)&7])[:w] }
+	if !lift97TwiceWide(r(0), r(1), r(2), r(3), r(4), r(5), r(6), r(7)) {
+		lift97(ring, v-2, w)
+		lift97(ring, v, w)
 	}
 }
 
