@@ -348,8 +348,9 @@ func (w *walker) ending(b settled, forms []drawing, prefix string) []byte {
 	if b.text {
 		end = append(end, "ET "...)
 	}
-	for range b.open + 1 {
-		end = append(end, "Q "...)
+	end = append(end, leave...)
+	for range b.open {
+		end = append(end, " Q"...)
 	}
 	return append(append(end, '\n'), overlay(forms, prefix)...)
 }

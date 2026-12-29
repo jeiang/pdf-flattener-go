@@ -279,6 +279,10 @@ func (d *doc) place(a *annotation, ref val, rotate int) (g drawing, ok bool) {
 	return g, true
 }
 
+// leave ends a path that was never painted, and a clip by the even-odd rule: MuPDF
+// carries both over q and Q into the next form and clips it with them.
+const leave = "0 0 m W n Q"
+
 // overlay returns the content that draws the forms under names that start with prefix.
 func overlay(all []drawing, prefix string) []byte {
 	var b []byte
@@ -291,7 +295,7 @@ func overlay(all []drawing, prefix string) []byte {
 		b = append(b, "cm /"...)
 		b = append(b, prefix...)
 		b = strconv.AppendInt(b, int64(i), 10)
-		b = append(b, " Do Q\n"...)
+		b = append(b, " Do "+leave+"\n"...)
 	}
 	return b
 }

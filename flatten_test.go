@@ -147,11 +147,11 @@ func TestStaticPages(t *testing.T) {
 		"<</Type/XObject/Subtype/Form/BBox[0 0 10 10]/Matrix[1 0 0 1 5 5]>>\n0 0 10 10 re S\n" +
 		"<</Type/XObject/Subtype/Form/BBox[50 50 100 70]/Resources<</Font<</F0<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>>>>>/Filter/FlateDecode>>\n" +
 		"1 0 0 1 50 50 cm\nq\n1 1 48 18 re\nW n BT\n0 g\n/F0 10 Tf\n1 0 0 1 2 6.4 Tm\n<76616c7565> Tj\nET Q\n\n" +
-		"<</Filter/FlateDecode>>\nq\nBT /F 12 Tf 10 10 Td (Text) Tj ET\n/OC/A BDC 1 1 5 5 re f EMC\n/OC/B BDC 2 2 5 5 re n EMC\n\nQ \n"
+		"<</Filter/FlateDecode>>\nq\nBT /F 12 Tf 10 10 Td (Text) Tj ET\n/OC/A BDC 1 1 5 5 re f EMC\n/OC/B BDC 2 2 5 5 re n EMC\n\n0 0 m W n Q\n"
 	check(t, flattened(t, src, Options{}), page+"<</Flat0 5 0 R/Flat1 6 0 R>>>>/Contents[7 0 R]>>\n"+objects+
-		"q 2 0 0 1 10 15 cm /Flat0 Do Q\nq 1 0 0 1 0 0 cm /Flat1 Do Q\n\n")
+		"q 2 0 0 1 10 15 cm /Flat0 Do 0 0 m W n Q\nq 1 0 0 1 0 0 cm /Flat1 Do 0 0 m W n Q\n\n")
 	check(t, flattened(t, src, Options{Screen: true}), page+"<</Flat0 5 0 R/Flat1 5 0 R/Flat2 6 0 R>>>>/Contents[7 0 R]>>\n"+objects+
-		"q 2 0 0 1 10 15 cm /Flat0 Do Q\nq 2 0 0 1 -10 -5 cm /Flat1 Do Q\nq 1 0 0 1 0 0 cm /Flat2 Do Q\n\n")
+		"q 2 0 0 1 10 15 cm /Flat0 Do 0 0 m W n Q\nq 2 0 0 1 -10 -5 cm /Flat1 Do 0 0 m W n Q\nq 1 0 0 1 0 0 cm /Flat2 Do 0 0 m W n Q\n\n")
 }
 
 // TestConversions has an image of 128 by 400 pixels that are white, apart from those 8 to 15
