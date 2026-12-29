@@ -45,6 +45,7 @@ type Decoder struct {
 	row        []uint64
 	align      bool // rows start at byte boundaries
 	trial      int  // bits that search may still read
+	odd        int  // Group 3 rows that do not make sense, and 1 if some are missing
 
 	// For Next.
 	list   *list
@@ -118,6 +119,14 @@ func (d *Decoder) skip(n uint) {
 // nextByte skips the rest of the current one.
 func (d *Decoder) nextByte() { d.skip(d.n & 7) }
 
+// What is between two rows, besides an end-of-line code that Group 3 data can have.
+const (
+	fillBefore = iota // any number of zeros if there is a code, otherwise nothing
+	alignFirst        // zeros up to a byte boundary, where the code or the row starts
+	alignRow          // zeros behind the code, up to a byte boundary where the row starts
+	ways
+)
+
 // Decode appends the rows in src to dst, each padded to whole bytes, up to limit bytes.
 // It returns the position in src after the last row. When the data ends before
 // p.Rows rows, the missing ones are white.
@@ -125,6 +134,28 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 	if p.Columns <= 0 || p.Columns > 1<<24 || p.Rows < 0 || p.Rows > 1<<24 || p.Rows*((p.Columns+7)/8) > limit {
 		return dst, 0, ErrCorrupt
 	}
+	way := fillBefore
+	if p.ByteAlign {
+		way = alignFirst
+	}
+	out, used, err = d.decode(dst, src, p, limit, way)
+	if p.K < 0 || d.odd == 0 {
+		return out, used, err
+	}
+	// Encoders disagree on what ByteAlign means for end-of-line codes, and some data does not
+	// keep to it. The way that makes the most sense of the rows is right.
+	least, best := d.odd, way
+	for other := range ways {
+		if other != way {
+			if d.decode(out[:len(dst)], src, p, limit, other); d.odd < least {
+				least, best = d.odd, other
+			}
+		}
+	}
+	return d.decode(out[:len(dst)], src, p, limit, best)
+}
+
+func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte, used int, err error) {
 	d.reset(src, p)
 	stride := (p.Columns + 7) / 8
 	white := ^uint64(0)
@@ -140,6 +171,7 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 		most = limit / stride
 	}
 	rows := 0
+	with, without := 0, 0 // rows before an end-of-line code, and the other ones except the last
 	twoDim := p.K < 0
 	if p.K >= 0 {
 		d.eol()
@@ -178,6 +210,7 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 		rows++
 		if !ok {
 			err = ErrCorrupt
+			d.odd++
 			if p.K < 0 && p.Rows > 0 {
 				gap := d.search(p.Rows - rows)
 				for range gap * stride {
@@ -187,14 +220,23 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 			} else if p.K < 0 || !d.resync() {
 				break
 			}
-		} else if p.ByteAlign {
+		} else if way == alignFirst {
 			d.nextByte()
 		}
 		if p.K >= 0 {
-			if d.eol() && d.returnToControl(p.K) {
-				break
+			code := d.eol()
+			if code {
+				with++
+			} else if rows < most {
+				without++
 			}
 			twoDim = p.K > 0 && !d.tag()
+			if way == alignRow {
+				d.nextByte()
+			}
+			if code && d.returnToControl() {
+				break
+			}
 		}
 	}
 	if p.K < 0 {
@@ -203,7 +245,9 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 			d.skip(24)
 		}
 	}
+	d.odd += min(with, without) // all rows end alike
 	if missing := p.Rows - rows; missing > 0 {
+		d.odd++
 		at := len(dst)
 		dst = dst[:start+p.Rows*stride]
 		for i := at; i < len(dst); i++ {
@@ -414,14 +458,18 @@ func (d *Decoder) row1D() bool {
 		if !ok {
 			return d.fail(n)
 		}
-		at = min(at+r, columns)
+		if at += r; at > columns {
+			at = columns
+			d.odd++
+		}
 		n = add(cur, n, at)
 	}
 	d.finish(n)
 	return true
 }
 
-// run reads the length of a white (0) or black (1) run, which ends with the row at the latest.
+// run reads the length of a white (0) or black (1) run. All that are longer than a row
+// count as one pixel more than it.
 func (d *Decoder) run(color int) (int32, bool) {
 	total := int32(0)
 	for {
@@ -444,7 +492,7 @@ func (d *Decoder) run(color int) (int32, bool) {
 		}
 		d.skip(n)
 		r := int32(e >> 4)
-		total = min(total+r, d.columns)
+		total = min(total+r, d.columns+1)
 		if r < 64 {
 			return total, true
 		}
@@ -485,13 +533,11 @@ func (d *Decoder) atEnd() bool {
 	return d.buf == 0 && d.end || d.buf>>(64-12) == 1 && d.n >= 12
 }
 
-// returnToControl reports whether another end-of-line code directly follows one.
-func (d *Decoder) returnToControl(k int) bool {
+// returnToControl reports whether another end-of-line code follows one, which ends the data.
+// No row starts with as many zeros.
+func (d *Decoder) returnToControl() bool {
 	d.refill()
-	if k > 0 {
-		return d.buf<<1>>(64-12) == 1 && d.n >= 13
-	}
-	return d.buf>>(64-12) == 1 && d.n >= 12
+	return d.buf>>(64-11) == 0 && d.n >= 12
 }
 
 // search looks for Group 4 data that makes sense behind a fault. As the row above is not

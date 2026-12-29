@@ -166,36 +166,53 @@ func firstDiff(a, b []byte) int {
 	return min(len(a), len(b))
 }
 
+var words = [2][]string{strings.Fields(whiteShort + " " + whiteMakeUp + " " + sharedMakeUp),
+	strings.Fields(blackShort + " " + blackMakeUp + " " + sharedMakeUp)}
+
+// writer collects codes.
+type writer struct {
+	out []byte
+	n   int // bits
+}
+
+func (w *writer) put(code string) {
+	for _, c := range code {
+		if w.n&7 == 0 {
+			w.out = append(w.out, 0)
+		}
+		w.out[w.n>>3] |= byte(c-'0') << (7 - w.n&7)
+		w.n++
+	}
+}
+
+func (w *writer) run(color, size int) {
+	for size >= 64 {
+		k := min(size/64, 40)
+		w.put(words[color][63+k])
+		size -= 64 * k
+	}
+	w.put(words[color][size])
+}
+
+// fill adds zeros so that a byte ends some bits later.
+func (w *writer) fill(bits int) {
+	for (w.n+bits)&7 != 0 {
+		w.put("0")
+	}
+}
+
+func at(row []byte, x int) int {
+	if x < 0 {
+		return 0
+	}
+	return int(row[x>>3] >> (7 - x&7) & 1)
+}
+
 // encode returns the Group 4 codes of rows whose black pixels are 1, which start at byte
 // boundaries if align is set. It writes runs for some changes that have a shorter code.
-func encode(rows []byte, columns int, align bool, rng *rand.Rand) (out []byte) {
-	n := 0
-	put := func(code string) {
-		for _, c := range code {
-			if n&7 == 0 {
-				out = append(out, 0)
-			}
-			out[n>>3] |= byte(c-'0') << (7 - n&7)
-			n++
-		}
-	}
-	words := [2][]string{strings.Fields(whiteShort + " " + whiteMakeUp + " " + sharedMakeUp),
-		strings.Fields(blackShort + " " + blackMakeUp + " " + sharedMakeUp)}
-	run := func(color, size int) {
-		for size >= 64 {
-			k := min(size/64, 40)
-			put(words[color][63+k])
-			size -= 64 * k
-		}
-		put(words[color][size])
-	}
+func encode(rows []byte, columns int, align bool, rng *rand.Rand) []byte {
+	var w writer
 	stride := (columns + 7) / 8
-	at := func(row []byte, x int) int {
-		if x < 0 {
-			return 0
-		}
-		return int(row[x>>3] >> (7 - x&7) & 1)
-	}
 	find := func(row []byte, x, color int) int { // the next pixel of that color
 		for x < columns && at(row, x) != color {
 			x++
@@ -214,25 +231,84 @@ func encode(rows []byte, columns int, align bool, rng *rand.Rand) (out []byte) {
 			b2 := find(above, b1, color)
 			switch d := a1 - b1; {
 			case b2 < a1:
-				put("0001")
+				w.put("0001")
 				a0 = b2
 			case d >= -3 && d <= 3 && (a1 == columns || rng.IntN(30) > 0):
-				put([]string{"0000010", "000010", "010", "1", "011", "000011", "0000011"}[d+3])
+				w.put([]string{"0000010", "000010", "010", "1", "011", "000011", "0000011"}[d+3])
 				a0, color = a1, color^1
 			default:
-				put("001")
-				run(color, a1-max(a0, 0))
+				w.put("001")
+				w.run(color, a1-max(a0, 0))
 				a0 = find(row, a1, color)
-				run(color^1, a0-a1)
+				w.run(color^1, a0-a1)
 			}
 		}
 		above = row
 		if align {
-			n = len(out) * 8
+			w.fill(0)
 		}
 	}
-	put("000000000001000000000001")
-	return out
+	w.put("000000000001000000000001")
+	return w.out
+}
+
+const eol = "000000000001"
+
+// between are the ways in which encoders separate the rows of Group 3 data. Tag is empty
+// or the bit that says that the next row is one-dimensional.
+var between = []struct {
+	name string
+	put  func(w *writer, tag string)
+}{
+	{"nothing", func(w *writer, tag string) { w.put(tag) }},
+	{"code", func(w *writer, tag string) { w.put(eol + tag) }},
+	{"zeros, code up to the boundary", func(w *writer, tag string) { w.fill(len(eol + tag)); w.put(eol + tag) }},
+	{"zeros up to the boundary, code", func(w *writer, tag string) { w.fill(0); w.put(eol + tag) }},
+	{"code, zeros up to the boundary", func(w *writer, tag string) { w.put(eol + tag); w.fill(0) }},
+	{"zeros up to the boundary", func(w *writer, tag string) { w.fill(0); w.put(tag) }},
+}
+
+// TestBetweenRows checks that Group 3 data is read however its rows are separated, and
+// whatever ByteAlign says. Only mixed data without codes needs the right value, as almost
+// all bits make sense as a two-dimensional row.
+func TestBetweenRows(t *testing.T) {
+	var d Decoder
+	for seed := range uint64(300) {
+		rng := rand.New(rand.NewPCG(seed, 8))
+		columns, count := 200+rng.IntN(3000), 20+rng.IntN(40)
+		want := picture(rng, columns, count)
+		for _, tag := range []string{"", "1"} {
+			for i, b := range between {
+				var w writer
+				w.put(eol + tag)
+				for y := range count {
+					if y > 0 {
+						b.put(&w, tag)
+					}
+					row := want[y*((columns+7)/8):]
+					for x, color := 0, 0; x < columns; color ^= 1 {
+						from := x
+						for x < columns && at(row, x) == color {
+							x++
+						}
+						w.run(color, x-from)
+					}
+				}
+				for range 6 {
+					b.put(&w, tag)
+				}
+				for _, align := range []bool{false, true} {
+					if tag != "" && (i == 0 && align || i == len(between)-1 && !align) {
+						continue
+					}
+					p := Params{K: len(tag), Columns: columns, Rows: count, ByteAlign: align, BlackIs1: true}
+					if got, _, err := d.Decode(nil, w.out, p, 1<<30); err != nil || !bytes.Equal(got, want) {
+						t.Errorf("seed %d, %+v, between rows %s: %v, first difference at %d of %d", seed, p, b.name, err, firstDiff(got, want), len(want))
+					}
+				}
+			}
+		}
+	}
 }
 
 // picture returns rows that follow the one above in many ways.
