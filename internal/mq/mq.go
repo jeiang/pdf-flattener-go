@@ -14,7 +14,11 @@
 //	}
 package mq
 
-import "math/bits"
+import (
+	"math/bits"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cpu"
+)
 
 const (
 	scale = 47 // position of the lowest bit of A
@@ -125,26 +129,42 @@ func (m *Decoder) Bit(cx *uint8) uint {
 	return bit
 }
 
-// MostPixels is how many symbols one call of Pixels decodes at most.
-const MostPixels = 56
-
 // Pixels decodes a symbol for each entry of u, whose context is the entry combined with
 // the symbols before it that mask covers. before holds earlier symbols, the last one in
-// bit 0; the result has the new ones appended. There may be up to MostPixels.
-func (m *Decoder) Pixels(cx *[1 << 16]uint8, u []uint16, mask, before uint64) uint64 {
-	before, left := m.pixelsWide(cx, u, mask, before)
-	d := m.D
-	for _, v := range u[len(u)-left:] {
-		c := &cx[v|uint16(before&mask)]
-		st := *c
-		bit := Likely(st)
-		if d -= Qe(st); d < 0 {
-			d, bit = m.Slow(d, c)
+// bit 0; the result has the new ones appended. They are also put in row from x on.
+func (m *Decoder) Pixels(cx *[1 << 16]uint8, u []uint16, mask, before uint64, row []uint64, x int) uint64 {
+	if cpu.AVX2 && cap(u) >= len(u)+3 && len(u) > 0 {
+		if after, ok := m.pixelsWide(cx, u[:len(u)+3], mask, before, row, x); ok {
+			return after
 		}
-		before = before<<1 | uint64(bit)
+	}
+	d := m.D
+	for len(u) > 0 {
+		n := min(len(u), 64)
+		for _, v := range u[:n] {
+			c := &cx[v|uint16(before&mask)]
+			st := *c
+			bit := Likely(st)
+			if d -= Qe(st); d < 0 {
+				d, bit = m.Slow(d, c)
+			}
+			before = before<<1 | uint64(bit)
+		}
+		Put(row, x, n, before)
+		u, x = u[n:], x+n
 	}
 	m.D = d
 	return before
+}
+
+// Put sets n pixels from x on, which are the low bits of v, in a clear part of a row. The
+// word behind them has to exist, too.
+func Put(row []uint64, x, n int, v uint64) {
+	v <<= 64 - uint(n)
+	r := uint(x & 63)
+	w := row[x>>6:][:2]
+	w[0] |= v >> r
+	w[1] |= v << 1 << (63 - r)
 }
 
 // Run returns how many symbols in a row, up to n, are certain to be the more probable

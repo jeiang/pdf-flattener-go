@@ -2,6 +2,6 @@
 
 package mq
 
-func (m *Decoder) pixelsWide(_ *[1 << 16]uint8, u []uint16, _, before uint64) (after uint64, left int) {
-	return before, len(u)
+func (m *Decoder) pixelsWide(*[1 << 16]uint8, []uint16, uint64, uint64, []uint64, int) (uint64, bool) {
+	return 0, false
 }

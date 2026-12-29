@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
@@ -150,7 +151,7 @@ func TestWide(t *testing.T) {
 		t.Skip("no vector code here")
 	}
 	defer func() { cpu.AVX2 = true }()
-	region := guard.New(400)
+	region, contexts, output := guard.New(400), guard.New(2*300), guard.New(8*8)
 	for seed := range int64(3000) {
 		r := rand.New(rand.NewSource(seed))
 		src := make([]byte, r.Intn(400))
@@ -165,24 +166,28 @@ func TestWide(t *testing.T) {
 		src = region.Put(src)
 		bits := 2 + seed%3
 		mask := uint64(1)<<bits - 1
-		u := make([]uint16, 63)
 		spread := 1 + r.Intn(1<<(16-bits))
 		var states [2][1 << 16]uint8
 		var decoders [2]Decoder
 		decoders[0].Reset(src)
 		decoders[1].Reset(src)
-		symbols := [2]uint64{}
-		for round := range 60 {
-			n := r.Intn(57)
+		last := [2]uint64{}
+		for round := range 40 {
+			n, x := r.Intn(1<<r.Intn(9)), r.Intn(70)
+			u := make([]uint16, n+3)
 			for i := range u {
 				u[i] = uint16(r.Intn(spread) << bits)
 			}
+			u = guard.Put(contexts, u)[:n]
+			var rows [2][]uint64
 			for i, wide := range []bool{false, true} {
 				cpu.AVX2 = wide
-				symbols[i] = decoders[i].Pixels(&states[i], u[:n], mask, symbols[i]&mask)
+				row := guard.Put(output, make([]uint64, max(0, x+n-1)>>6+2))
+				last[i] = decoders[i].Pixels(&states[i], u, mask, last[i], row, x) & mask
+				rows[i] = slices.Clone(row)
 			}
-			if symbols[0] != symbols[1] {
-				t.Fatalf("seed %d, round %d: %d symbols are %b, want %b", seed, round, n, symbols[1], symbols[0])
+			if last[0] != last[1] || !slices.Equal(rows[0], rows[1]) {
+				t.Fatalf("seed %d, round %d: %d symbols from %d on are %x, want %x", seed, round, n, x, rows[1], rows[0])
 			}
 			if a, b := &decoders[0], &decoders[1]; a.D != b.D || a.s != b.s || a.t != b.t || a.ct != b.ct || a.pos != b.pos || a.over != b.over {
 				t.Fatalf("seed %d, round %d: decoder is %+v, want %+v", seed, round, *b, *a)

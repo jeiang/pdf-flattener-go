@@ -51,7 +51,6 @@ MOVWLZX 6(SI)(BP*2), DX
 MOVQ m+0(FP), AX                                \
 	MOVQ    cx+8(FP), DI                    \
 	MOVQ    u+16(FP), SI                    \
-	MOVQ    n+24(FP), BP                    \
 	MOVQ    before+32(FP), R12              \
 	MOVQ    Decoder_D(AX), R8               \
 	MOVQ    Decoder_t(AX), R9               \
@@ -59,10 +58,17 @@ MOVQ m+0(FP), AX                                \
 	MOVQ    Decoder_ct(AX), R11             \
 	MOVQ    R11, ct-8(SP)                   \
 	LEAQ    ·table(SB), CX                  \
+	SHLQ    $3, R12                         \
+part:                                           \
+	MOVQ    n+24(FP), DX                    \
+	MOVL    $56, BP                         \
+	CMPQ    DX, BP                          \
+	CMOVQLT DX, BP                          \
+	SUBQ    BP, DX                          \
+	MOVQ    DX, n+24(FP)                    \ // those after this part
+	MOVQ    BP, part-16(SP)                 \
 	LEAQ    (SI)(BP*2), SI                  \
 	NEGQ    BP                              \
-	SHLQ    $3, R12                         \
-words:                                          \
 	WORD(3, 0, R13)                         \
 	WORD(2, 2, R14)                         \
 	WORD(1, 4, R15)                         \
@@ -87,6 +93,32 @@ enter:                                          \
 	INCQ    BP                              \
 	JNZ     loop                            \
 done:                                           \
+	MOVQ    part-16(SP), BX                 \
+	ADDQ    BP, BX                          \ // how many symbols there are
+	MOVQ    x+48(FP), DX                    \
+	MOVQ    DX, R13                         \
+	SHRQ    $6, R13                         \
+	MOVQ    row+40(FP), R14                 \
+	LEAQ    (R14)(R13*8), R14               \
+	MOVQ    R12, R13                        \
+	SHRQ    $3, R13                         \
+	MOVQ    BX, R15                         \
+	NEGQ    R15                             \
+	SHLXQ   R15, R13, R13                   \ // at the top
+	SHRXQ   DX, R13, R15                    \
+	ORQ     R15, (R14)                      \
+	MOVQ    DX, R15                         \
+	NOTQ    R15                             \
+	ADDQ    R13, R13                        \
+	SHLXQ   R15, R13, R13                   \
+	ORQ     R13, 8(R14)                     \
+	ADDQ    BX, DX                          \
+	MOVQ    DX, x+48(FP)                    \
+	CMPQ    ct-8(SP), $0                    \
+	JLT     leave                           \
+	CMPQ    n+24(FP), $0                    \
+	JNE     part                            \
+leave:                                          \
 	MOVQ    m+0(FP), AX                     \
 	MOVQ    ct-8(SP), R11                   \
 	MOVQ    R8, Decoder_D(AX)               \
@@ -94,9 +126,10 @@ done:                                           \
 	MOVQ    R10, Decoder_s(AX)              \
 	MOVQ    R11, Decoder_ct(AX)             \
 	SHRQ    $3, R12                         \
-	NEGQ    BP                              \
-	MOVQ    R12, after+40(FP)               \
-	MOVQ    BP, left+48(FP)                 \
+	MOVQ    n+24(FP), DX                    \
+	SUBQ    BP, DX                          \
+	MOVQ    R12, after+56(FP)               \
+	MOVQ    DX, left+64(FP)                 \
 	RET                                     \
 	PCALIGN $64                             \
 slow:                                           \
@@ -131,11 +164,19 @@ slow:                                           \
 	ANDL    $HISTORY, DX                    \
 	ADDL    BX, DX                          \
 	MOVB    R15, (DI)(DX*1)                 \
-	MOVQ    (CX)(R14*8), R15                \
+	MOVQ    (CX)(R14*8), BX                 \
 	TESTL   R9, R9                          \
 	CMOVQNE R13, R12                        \
 	CMOVLNE R14, AX                         \
-	CMOVQNE R15, R11                        \
+	CMOVQNE BX, R11                         \
+	RORXQ   $3, R12, R13                    \
+	ANDL    $HISTORY, R13                   \
+	MOVWLZX 2(SI)(BP*2), R14                \
+	ADDL    R14, R13                        \
+	MOVQ    (CX)(R15*8), BX                 \
+	CMPL    R13, DX                         \ // the next pixel may have the state that just changed
+	CMOVLEQ R15, AX                         \
+	CMOVQEQ BX, R11                         \
 	MOVQ    $(1<<62), R9                    \
 	CMPQ    ct-8(SP), $0                    \
 	JLT     fill                            \
@@ -145,8 +186,6 @@ filled:                                         \
 	SUBQ    R9, R8                          \
 	INCQ    BP                              \
 	JZ      done                            \
-	CMPW    BX, (SI)(BP*2)                  \
-	JEQ     words                           \ // the next pixel may have the state that just changed
 	WORD(2, 2, R14)                         \
 	WORD(1, 4, R15)                         \
 	MOVL    R12, BX                         \
@@ -193,14 +232,14 @@ hard:                                           \
 	INCQ    BP                              \
 	JMP     done
 
-// func pixels4AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64) (after uint64, left int)
-TEXT ·pixels4AVX2(SB), NOSPLIT, $16-56
+// func pixels4AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64, left int)
+TEXT ·pixels4AVX2(SB), NOSPLIT, $32-72
 	PIXELS(SHRXQ, WORD4, NEXT4, MOVQ, 15)
 
-// func pixels3AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64) (after uint64, left int)
-TEXT ·pixels3AVX2(SB), NOSPLIT, $16-56
+// func pixels3AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64, left int)
+TEXT ·pixels3AVX2(SB), NOSPLIT, $32-72
 	PIXELS(SHRXQ, WORD3, NEXT3, MOVQ, 7)
 
-// func pixels2AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64) (after uint64, left int)
-TEXT ·pixels2AVX2(SB), NOSPLIT, $16-56
+// func pixels2AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64, left int)
+TEXT ·pixels2AVX2(SB), NOSPLIT, $32-72
 	PIXELS(SHRXL, WORD2, NEXT3, MOVL, 3)

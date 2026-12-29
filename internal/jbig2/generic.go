@@ -117,7 +117,7 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 		return
 	}
 	states, p := (*[1 << 16]uint8)(cx[:1<<16]), l.placement()
-	if b.W <= mq.MostPixels {
+	if b.W <= 64 {
 		narrow(b, m, states, g.typical, l, &p)
 		return
 	}
@@ -140,9 +140,9 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	}
 }
 
-// narrow decodes a region whose rows fit one call of the decoder.
+// narrow decodes a region whose rows are single words.
 func narrow(b *Bitmap, m *mq.Decoder, cx *[1 << 16]uint8, typical bool, l *layout, p *placement) {
-	var u [64]uint16
+	var u [64 + 3]uint16
 	var up1, up2 uint64
 	mask := uint64(1)<<l.n0 - 1
 	repeat := uint(0)
@@ -152,8 +152,10 @@ func narrow(b *Bitmap, m *mq.Decoder, cx *[1 << 16]uint8, typical bool, l *layou
 		}
 		v := up1
 		if repeat == 0 {
-			windows(&u, up1, up2, p)
-			v = m.Pixels(cx, u[:b.W], mask, 0) << (64 - uint(b.W))
+			windows((*[64]uint16)(u[:]), up1, up2, p)
+			var row [2]uint64
+			m.Pixels(cx, u[:b.W], mask, 0, row[:], 0)
+			v = row[0]
 		}
 		b.pix[y] = v
 		up2, up1 = up1, v
@@ -275,16 +277,6 @@ func find(set []uint64, x, w int) int {
 	return min(x+bits.LeadingZeros64(v)-lead, w)
 }
 
-// put sets n pixels from x on, which are the low bits of v, in a clear part of a row.
-func put(row []uint64, x, n int, v uint64) {
-	v <<= 64 - uint(n)
-	i, r := x>>6, uint(x&63)
-	row[i+1] |= v >> r
-	if int(r)+n > 64 {
-		row[i+2] |= v << (64 - r)
-	}
-}
-
 // blacken sets the pixels from x to end.
 func blacken(row []uint64, x, end int) {
 	i, last := x>>6+1, (end-1)>>6+1
@@ -314,11 +306,9 @@ func (s *lines) decode(w int, m *mq.Decoder, cx *[1 << 16]uint8, l *layout, p *p
 		if end > x {
 			end = min(end+2, w)
 		}
-		for x < end {
-			n := min(end-x, mq.MostPixels)
-			h = m.Pixels(cx, s.windows[x:x+n], mask, h)
-			put(row, x, n, h)
-			x += n
+		if x < end {
+			h = m.Pixels(cx, s.windows[x:end], mask, h, row[1:], x)
+			x = end
 		}
 		if x == w {
 			return
@@ -333,8 +323,7 @@ func (s *lines) decode(w int, m *mq.Decoder, cx *[1 << 16]uint8, l *layout, p *p
 			if off := (h ^ all) & mask; off != 0 {
 				// Something else in the run, which has to leave the contexts.
 				n = min(l.n0-bits.TrailingZeros64(off), n)
-				h = m.Pixels(cx, same[:n], mask, h)
-				put(row, x, n, h)
+				h = m.Pixels(cx, same[:n], mask, h, row[1:], x)
 				x += n
 				continue
 			}
@@ -349,7 +338,7 @@ func (s *lines) decode(w int, m *mq.Decoder, cx *[1 << 16]uint8, l *layout, p *p
 				}
 			}
 			h = h<<1 | uint64(m.Bit(c))
-			put(row, x, 1, h)
+			mq.Put(row[1:], x, 1, h)
 			x++
 		}
 	}
