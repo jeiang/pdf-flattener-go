@@ -19,10 +19,6 @@ DATA sizes<>+0(SB)/8, $0xffff000000000000
 GLOBL sizes<>(SB), RODATA|NOPTR, $8
 DATA known<>+0(SB)/8, $0x0000ffffffffffff
 GLOBL known<>(SB), RODATA|NOPTR, $8
-DATA ones<>+0(SB)/8, $0x0101010101010101
-GLOBL ones<>(SB), RODATA|NOPTR, $8
-DATA tops<>+0(SB)/8, $0x8080808080808080
-GLOBL tops<>(SB), RODATA|NOPTR, $8
 DATA row0<>+0(SB)/8, $0x1111111111111111
 GLOBL row0<>(SB), RODATA|NOPTR, $8
 DATA row3<>+0(SB)/8, $0x8888888888888888
@@ -217,75 +213,28 @@ MOVQ word-48(SP), SI                              \
 // fill reads more bytes into C once some of the compared bits are missing. It leaves DI
 // and R8 to R15 alone, but for C.
 TEXT fill<>(SB), NOSPLIT|NOFRAME, $0-0
-	TZCNTQ R9, CX // the mark
-	BLSRQ  R9, R9
-	MOVQ   (coder_arith+arith_pos)(R12), BX
-	MOVQ   (coder_arith+arith_src)(R12), SI
-	MOVQ   (coder_arith+arith_src+8)(R12), DX
-	SUBQ   BX, DX
-	CMPQ   DX, $7
-	JLT    bytes
-	TESTQ  BX, BX
-	JEQ    bytes
-	MOVQ   -1(SI)(BX*1), AX // the last byte read and seven more
-	MOVQ   AX, DX
-	NOTQ   DX
-	SUBQ   ones<>(SB), DX
-	ANDQ   AX, DX
-	TESTQ  tops<>(SB), DX
-	JNE    bytes // one of them may be 0xff
-	BSWAPQ AX
-	SHLQ   $8, AX
-	MOVL   CX, SI
-	ANDL   $-8, SI // bits to read
-	MOVL   SI, DX
-	SHRL   $3, DX
-	ADDQ   DX, BX
-	MOVQ   BX, (coder_arith+arith_pos)(R12)
-	NEGL   SI
-	SHRXQ  SI, AX, AX
-	LEAQ   1(AX)(AX*1), AX
-	ANDL   $7, CX
-	SHLXQ  CX, AX, AX
-	ADDQ   AX, R9
+	TZCNTQ  R9, CX // the mark
+	BLSRQ   R9, R9
+	MOVQ    (coder_arith+arith_pos)(R12), BX
+	MOVQ    (coder_arith+arith_src+8)(R12), DX
+	SUBQ    $8, DX // the last bytes are ones, like all that would follow
+	CMPQ    BX, DX
+	CMOVQGT DX, BX
+	MOVQ    (coder_arith+arith_src)(R12), SI
+	MOVBEQ  (SI)(BX*1), AX
+	MOVL    CX, SI
+	ANDL    $-8, SI // bits to read
+	MOVL    SI, DX
+	SHRL    $3, DX
+	ADDQ    DX, BX
+	MOVQ    BX, (coder_arith+arith_pos)(R12)
+	NEGL    SI
+	SHRXQ   SI, AX, AX
+	LEAQ    1(AX)(AX*1), AX // with a new mark
+	ANDL    $7, CX
+	SHLXQ   CX, AX, AX
+	ADDQ    AX, R9
 	RET
-
-bytes:
-	MOVL $0xff, AX // what follows the end
-	SUBL $8, CX
-	CMPQ BX, (coder_arith+arith_src+8)(R12)
-	JGE  put
-	MOVBLZX (SI)(BX*1), DX
-	TESTQ BX, BX
-	JEQ  whole
-	CMPB -1(SI)(BX*1), $0xff
-	JNE  whole
-	CMPL DX, $0x8f
-	JHI  put // a marker, which counts as the end
-	INCL CX // the highest bit adds to the byte before
-
-whole:
-	MOVL DX, AX
-	INCQ BX
-
-put:
-	ADDQ  AX, AX
-	SHLXQ CX, AX, AX
-	ADDQ  AX, R9
-	CMPL  CX, $7
-	JGT   bytes
-	MOVL  $1, AX
-	SHLXQ CX, AX, AX
-	ADDQ  AX, R9 // the new mark
-	MOVQ  BX, (coder_arith+arith_pos)(R12)
-
-	// C reaches A only in broken data. All bits below A are set then.
-	MOVQ    R8, DX
-	SUBQ    AX, DX
-	CMPQ    R9, R8
-	CMOVQCC DX, R9
-	RET
-
 
 // near sets coder.near from coder.sig.
 TEXT near<>(SB), NOSPLIT|NOFRAME, $0-0

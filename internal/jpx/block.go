@@ -353,24 +353,17 @@ func (t *coder) cleanup(one uint32) {
 
 // rawBits reads the segments that bypass the arithmetic decoder.
 type rawBits struct {
-	b    []byte
-	n    uint
-	last byte
-	cur  byte
+	b  []byte
+	at int
 }
 
 func (r *rawBits) bit() uint {
-	if r.n == 0 {
-		r.last, r.cur, r.n = r.cur, 0xff, 8
-		if len(r.b) > 0 {
-			r.cur, r.b = r.b[0], r.b[1:]
-		}
-		if r.last == 0xff {
-			r.n = 7
-		}
+	if r.at>>3 >= len(r.b) {
+		return 1
 	}
-	r.n--
-	return uint(r.cur>>r.n) & 1
+	v := uint(r.b[r.at>>3]>>(^r.at&7)) & 1
+	r.at++
+	return v
 }
 
 func (t *coder) rawSignificance(r *rawBits, one uint32) {
@@ -430,7 +423,7 @@ func segmentPasses(style uint8, at int) int {
 }
 
 // decode runs the coding passes of a block whose first coded bit plane is number
-// planes-1. next returns the bytes and the number of passes of each segment.
+// planes-1. next returns what tile.segment does for each segment, and its number of passes.
 func (t *coder) decode(style uint8, planes int, next func(limit int) ([]byte, int)) {
 	pass := 0
 	for {
@@ -446,7 +439,7 @@ func (t *coder) decode(style uint8, planes int, next func(limit int) ([]byte, in
 		case t.wide:
 			t.arith.start(data)
 		default:
-			t.m.Reset(data)
+			t.m.ResetBits(data)
 		}
 		for ; n > 0; n-- {
 			plane := planes - 1 - (pass+2)/3

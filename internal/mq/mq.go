@@ -37,11 +37,17 @@ type Decoder struct {
 	pos  int
 	ct   int // bits of C known below scale
 	over int // bytes made up after the end of the data
+	bare bool
 }
 
 // Reset starts decoding src.
-func (m *Decoder) Reset(src []byte) {
-	*m = Decoder{s: half, src: src, ct: -15}
+func (m *Decoder) Reset(src []byte) { m.reset(src, false) }
+
+// ResetBits starts decoding src, which has no bits that are stuffed in after bytes of ones.
+func (m *Decoder) ResetBits(src []byte) { m.reset(src, true) }
+
+func (m *Decoder) reset(src []byte, bare bool) {
+	*m = Decoder{s: half, src: src, ct: -15, bare: bare}
 	m.fill()
 	m.t = max(m.s, half)
 	m.D = half - m.t
@@ -59,7 +65,7 @@ func (m *Decoder) fill() {
 		b, width := int64(0xff), 8
 		if m.pos < len(m.src) {
 			b = int64(m.src[m.pos])
-			if m.pos > 0 && m.src[m.pos-1] == 0xff {
+			if !m.bare && m.pos > 0 && m.src[m.pos-1] == 0xff {
 				if b > 0x8f {
 					b = 0xff // a marker, which ends the data without being part of it
 					m.over++

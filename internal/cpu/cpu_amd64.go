@@ -23,6 +23,9 @@ func init() {
 	const aes, vaes = 1 << 25, 1 << 9
 	AES = AVX2 && c1&aes != 0
 	VAES = AES && c7&vaes != 0
-	const f, dq, bw, vl, vbmi, vbmi2 = 1 << 16, 1 << 17, 1 << 30, 1 << 31, 1 << 1, 1 << 6
-	AVX512 = AVX2 && xgetbv()&0xe6 == 0xe6 && b7&(f|dq|bw|vl) == f|dq|bw|vl && c7&(vbmi|vbmi2) == vbmi|vbmi2
+	const (
+		in7b = 1<<16 | 1<<17 | 1<<28 | 1<<30 | 1<<31 // F, DQ, CD, BW, VL
+		in7c = 1<<1 | 1<<6 | 1<<8 | 1<<12 | 1<<14    // VBMI, VBMI2, GFNI, BITALG, VPOPCNTDQ
+	)
+	AVX512 = AVX2 && xgetbv()&0xe6 == 0xe6 && b7&in7b == in7b && c7&in7c == in7c
 }

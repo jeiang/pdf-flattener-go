@@ -54,7 +54,8 @@ func (h *half) extend(row []int32) {
 	row[h.n], row[h.n+1] = row[h.from[0]], row[h.from[1]]
 }
 
-// bandRows yields the rows of one sub-band, which it decodes a row of code-blocks at a time.
+// bandRows yields the rows of one sub-band. It has them decoded a row of code-blocks at a time,
+// or more if that is faster.
 type bandRows struct {
 	r           *Reader
 	t           *tile
@@ -69,7 +70,6 @@ type bandRows struct {
 	top, end    int // the rows in cur
 	after       int // first row that is for the next slab, too
 	until       int // end of the rows for this slab
-	taken       int // no code-block with rows from end to this one is left to decode
 }
 
 func (b *bandRows) next() []int32 {
@@ -86,9 +86,7 @@ func (b *bandRows) load() {
 		b.r.dec.leave(b.r.slab, b.band, b.place(b.y))
 	}
 	b.open()
-	for b.step() {
-	}
-	for !b.cur.ready.Load() && b.r.ahead() {
+	for !b.cur.ready.Load() && b.r.work(b) {
 	}
 	await(&b.cur.ready)
 }
@@ -100,62 +98,28 @@ func (b *bandRows) place(y int) int { return y>>b.res.cbh - b.band.y0>>b.res.cbh
 func (b *bandRows) open() {
 	cbh := b.res.cbh
 	b.top, b.end = max(b.band.y0, b.y>>cbh<<cbh), min(b.band.y1, (b.y>>cbh+1)<<cbh)
-	b.cur = b.band.blockRow(b.place(b.y), b.stride*((b.end-b.top+3)&^3), b.blocks)
+	b.cur = b.band.blockRow(b.place(b.y), b)
 }
 
-// take returns the number of a code-block in cur that is left to decode, if there is one.
-// The caller has to do it.
-func (b *bandRows) take() (i int, ok bool) {
+// claim takes code-blocks of cur that are left to decode, about so many as have the given
+// number of samples. The caller has to do that. It returns the first one and how many.
+func (b *bandRows) claim(samples int) (first, n int) {
 	if int(b.cur.next.Load()) >= b.blocks {
-		return 0, false
+		return 0, 0
 	}
-	i = int(b.cur.next.Add(1)) - 1
-	return i, i < b.blocks
+	n = min(1+(samples-1)>>(b.res.cbw+b.res.cbh), b.blocks)
+	first = int(b.cur.next.Add(int32(n))) - n
+	return first, max(0, min(n, b.blocks-first))
 }
 
-// step decodes a code-block of cur, or returns false if none is left.
-func (b *bandRows) step() bool {
-	i, ok := b.take()
-	if ok {
-		b.block(i)
-	}
-	return ok
-}
-
-// ahead decodes a code-block that the slab will need later, or returns false if none is
-// left.
-func (r *Reader) ahead() bool {
-	for i := range r.bands {
-		b := r.bands[i]
-		for b.y = max(b.end, b.taken); b.y < b.until; b.y = b.end {
-			if b.open(); b.step() {
-				return true
-			}
-			r.bands[i].taken = b.end
-		}
-	}
-	return false
-}
-
-// decoded counts a block. After the last one, the rows are complete.
-func (b *bandRows) decoded() {
-	if b.cur.left.Add(-1) > 0 {
-		return
-	}
-	for y := range b.end - b.top {
-		b.half.extend(b.cur.buf[y*b.stride:])
-	}
-	b.cur.ready.Store(true)
-}
-
-// block decodes code-block i of cur.
-func (b *bandRows) block(i int) {
-	defer b.decoded()
+// block returns code-block i in the rows from top to end and its columns. It is nil if there
+// is no data for it.
+func (b *bandRows) block(i int) (q *block, x0, x1 int) {
 	res, bd := b.res, b.band
 	row, col := b.top>>res.cbh, bd.x0>>res.cbw+i
-	x0, x1 := max(bd.x0, col<<res.cbw), min(bd.x1, (col+1)<<res.cbw)
+	x0, x1 = max(bd.x0, col<<res.cbw), min(bd.x1, (col+1)<<res.cbw)
 	if x0 >= x1 {
-		return
+		return nil, x0, x0
 	}
 	shrink := uint(1)
 	if len(res.bands) == 1 {
@@ -165,15 +129,35 @@ func (b *bandRows) block(i int) {
 	px := col<<res.cbw>>(res.ppx-shrink) - res.px
 	p := &res.precincts[py*res.nx+px]
 	g := &p.grids[max(bd.orient, 1)-1]
-	dst, w, h := b.cur.buf[x0-bd.x0:], x1-x0, b.end-b.top
-	if p.open && g.nx > 0 {
-		q := &b.t.blocks[int(g.blocks)+(row-int(g.cy))*int(g.nx)+col-int(g.cx)]
-		if b.r.d.block(b.t, &b.t.comps[b.comp], bd, q, dst, b.stride, w, h, x1 == bd.x1) {
-			return
-		}
+	if !p.open || g.nx == 0 {
+		return nil, x0, x1
 	}
-	for y := range h {
-		clear(dst[y*b.stride:][:w])
+	q = &b.t.blocks[int(g.blocks)+(row-int(g.cy))*int(g.nx)+col-int(g.cx)]
+	if q.first < 0 {
+		return nil, x0, x1
+	}
+	return q, x0, x1
+}
+
+// describe sets what there is to know about code-block i of cur.
+func (b *bandRows) describe(i int, j *job) {
+	q, x0, x1 := b.block(i)
+	if x0 == x1 {
+		return
+	}
+	bd, c := b.band, &b.t.comps[b.comp]
+	j.t, j.dst = b.t, b.cur.buf[x0-bd.x0:]
+	j.w, j.h, j.wide = x1-x0, b.end-b.top, x1 == bd.x1
+	if q == nil {
+		return
+	}
+	j.first, j.planes = q.first, bd.planes+c.roi-int(q.missing)
+	if j.planes <= 0 || j.planes > maxPlanes {
+		return
+	}
+	j.reversible, j.orient, j.style, j.roi, j.step = c.reversible, bd.orient, c.style, uint(c.roi), bd.step
+	for at := q.first; at >= 0; at = b.t.pieces[at].next {
+		j.passes += int(b.t.pieces[at].passes)
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"hash"
-	"math/bits"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -325,82 +324,81 @@ func TestAcross(t *testing.T) {
 // TestBlocks compares the assembly code for code-blocks with the Go code, on data that
 // makes both take every branch.
 func TestBlocks(t *testing.T) {
-	if !useWide() {
+	levels := vectorLevels(t)
+	if len(levels) == 1 {
 		t.Skip("no assembly code for this machine")
 	}
-	defer func() { cpu.AVX2 = true }()
-	region := guard.New(400)
-	rows := [2]guard.Region{guard.New(1 << 19), guard.New(1 << 19)}
-	var two [2]coder
-	for seed := range uint64(6000) {
-		var orient, style uint8
-		var w, h, planes int
-		for i := range two {
-			cpu.AVX2 = i == 0
-			r := rand.New(rand.NewPCG(seed, 0))
-			w, h = 1+r.IntN(64), 1+r.IntN(64)
-			switch r.IntN(8) {
+	input, outputs := guard.New(1<<20), make([]guard.Region, len(levels))
+	for i := range outputs {
+		outputs[i] = guard.New(1 << 22)
+	}
+	decoders := make([]decoder, len(levels))
+	for seed := range uint64(400) {
+		r := rand.New(rand.NewPCG(seed, 0))
+		tl, jobs := new(tile), make([]job, 1+r.IntN(90))
+		strides, places, size := make([]int, len(jobs)), make([]int, len(jobs)), 0
+		for i := range jobs {
+			j := &jobs[i]
+			j.t, j.w, j.h, j.wide, j.reversible = tl, 1+r.IntN(64), 1+r.IntN(64), r.IntN(2) == 0, r.IntN(2) == 0
+			switch r.IntN(16) {
 			case 0:
-				w, h = 1+r.IntN(1024), 1+r.IntN(4)
+				j.w, j.h = 1+r.IntN(1024), 1+r.IntN(4)
 			case 1:
-				w, h = 1+r.IntN(4), 1+r.IntN(1024)
+				j.w, j.h = 1+r.IntN(4), 1+r.IntN(1024)
 			}
-			orient, style, planes = uint8(r.IntN(4)), uint8(r.IntN(64)), 1+r.IntN(maxPlanes)
+			if r.IntN(4) == 0 {
+				j.style = uint8(r.IntN(64))
+			}
+			j.orient, j.planes, j.step, j.first = uint8(r.IntN(4)), 1+r.IntN(maxPlanes), 0.7, int32(len(tl.pieces))
+			strides[i], places[i] = j.w+r.IntN(20), size
+			if j.wide {
+				strides[i] = (j.w + 15) &^ 15
+			}
+			size += strides[i] * ((j.h + 3) &^ 3)
 			likely := []byte{0, 0xff, 0x7f, 0x80}[r.IntN(4)]
 			odds := r.IntN(3)
-			left := r.IntN(3 * planes)
-			c := &two[i]
-			c.begin(w, h, orient, style)
-			c.decode(style, planes, func(limit int) ([]byte, int) {
-				if left == 0 {
-					return nil, 0
-				}
-				n := 1 + r.IntN(min(limit, left))
+			for left := r.IntN(3 * j.planes); left > 0; {
+				n := 1 + r.IntN(min(left, segmentPasses(j.style, j.passes)))
 				left -= n
-				b := region.Put(make([]byte, r.IntN(1+r.IntN(400))))
+				b := make([]byte, r.IntN(1+r.IntN(400)))
 				for i := range b {
 					if b[i] = byte(r.Uint32()); odds > 0 && r.IntN(4) < odds {
 						b[i] = likely
 					}
 				}
-				return b, n
-			})
-		}
-		for i, sig := range two[1].sig {
-			if two[0].sig[i] != sig {
-				t.Fatalf("seed %d, %d by %d, orientation %d, style %#x, %d planes: word %d is %#x, want %#x", seed, w, h, orient, style, planes, i, two[0].sig[i], sig)
+				if j.passes > 0 {
+					tl.pieces[len(tl.pieces)-1].next = int32(len(tl.pieces))
+				}
+				tl.pieces = append(tl.pieces, piece{pos: uint32(len(tl.data)), size: uint32(len(b)), next: -1, passes: uint8(n)})
+				tl.data = append(tl.data, b...)
+				j.passes += n
 			}
 		}
-		wide, stride := seed&1 != 0, w+int(seed>>1%20)
-		if wide {
-			stride = (w + 15) &^ 15
-		}
-		for _, floats := range []bool{false, true} {
-			var got [2][]int32
-			for i := range two {
-				got[i] = guard.Put(rows[i], slices.Repeat([]int32{-1}, stride*(h+3)&^3))
-				if floats {
-					two[i].putFloats(got[i], stride, wide, 0.7)
-				} else {
-					two[i].putInts(got[i], stride, wide)
-				}
+		tl.data = input.Put(tl.data)
+		got := make([][]int32, len(levels))
+		for i, level := range levels {
+			level()
+			got[i] = guard.Put(outputs[i], slices.Repeat([]int32{-1}, size))
+			list := slices.Clone(jobs)
+			for k := range list {
+				row := &blockRow{stride: strides[k]}
+				row.left.Store(2)
+				list[k].row, list[k].dst = row, got[i][places[k]:][:strides[k]*((list[k].h+3)&^3)]
 			}
-			for y := range h {
-				n := w
-				if !wide {
-					n = stride
+			decoders[i].decode(list)
+			for k, j := range list {
+				n := strides[k]
+				if j.wide {
+					n = j.w
 				}
-				if a, b := got[0][y*stride:][:n], got[1][y*stride:][:n]; !slices.Equal(a, b) {
-					t.Fatalf("seed %d, %d by %d, floats %v: row %d is\n%v\nwant\n%v", seed, w, h, floats, y, a, b)
+				if j.row != nil {
+					t.Fatalf("seed %d, AVX2 %v, AVX-512 %v: code-block %d is not done", seed, cpu.AVX2, cpu.AVX512, k)
 				}
-			}
-		}
-		for s := range two[1].stripes {
-			for j := range two[1].words {
-				for m := two[1].sig[(s+1)*two[1].pitch+j+1]; m != 0; m &= m - 1 {
-					i := (s*two[1].words+j)*64 + bits.TrailingZeros64(m)
-					if two[0].coef[i] != two[1].coef[i] {
-						t.Fatalf("seed %d, %d by %d, orientation %d, style %#x, %d planes: coefficient %d is %#x, want %#x", seed, w, h, orient, style, planes, i, two[0].coef[i], two[1].coef[i])
+				for y := range j.h {
+					at := places[k] + y*strides[k]
+					if a, b := got[i][at:][:n], got[0][at:][:n]; !slices.Equal(a, b) {
+						t.Fatalf("seed %d, AVX2 %v, AVX-512 %v, code-block %d of %d by %d, orientation %d, style %#x, %d planes, %d passes: row %d is\n%x\nwant\n%x",
+							seed, cpu.AVX2, cpu.AVX512, k, j.w, j.h, j.orient, j.style, j.planes, j.passes, y, a, b)
 					}
 				}
 			}
@@ -424,9 +422,16 @@ func FuzzDecode(f *testing.F) {
 		im, _ := Parse(b, limit)
 		im.Steps(Luma)
 		rnd := rand.New(rand.NewPCG(1, 2))
-		want, wantErr := decode(b, Luma, 1<<20, 1, limit, rnd)
-		if got, err := decode(b, Luma, 16, 3, limit, rnd); !slices.Equal(got, want) || err != wantErr {
-			t.Fatalf("readers of slabs differ: %v, want %v", err, wantErr)
+		var want []int32
+		var wantErr error
+		for i, level := range vectorLevels(t) {
+			level()
+			if i == 0 {
+				want, wantErr = decode(b, Luma, 1<<20, 1, limit, rnd)
+			}
+			if got, err := decode(b, Luma, 16, 3, limit, rnd); !slices.Equal(got, want) || err != wantErr {
+				t.Fatalf("readers of slabs differ, AVX2 %v, AVX-512 %v: %v, want %v", cpu.AVX2, cpu.AVX512, err, wantErr)
+			}
 		}
 	})
 }

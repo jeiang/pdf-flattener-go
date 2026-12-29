@@ -67,7 +67,8 @@ type Strip struct {
 // decoder holds the memory of one decoding.
 type decoder struct {
 	t1   coder
-	join []byte  // a segment that came in several pieces
+	many manyBlocks
+	data []byte  // a codeword segment
 	slab []int32 // what ints hands out
 	used int
 }
@@ -85,47 +86,41 @@ func (d *decoder) ints(n int) []int32 {
 	return b
 }
 
-// block decodes one code-block into dst, which has room for a multiple of four rows and
-// with wide also of 16 columns. It returns false and writes nothing if the block is empty.
-func (d *decoder) block(t *tile, c *tileComp, b *band, q *block, dst []int32, stride, w, h int, wide bool) bool {
-	planes := b.planes + c.roi - int(q.missing)
-	if q.first < 0 || planes <= 0 || planes > maxPlanes {
-		return false
+// decode does the jobs.
+func (d *decoder) decode(jobs []job) {
+	if useLanes() {
+		d.many.decode(jobs)
 	}
-	d.t1.begin(w, h, b.orient, c.style)
-	at := q.first
-	d.t1.decode(c.style, planes, func(limit int) ([]byte, int) {
-		var data []byte
-		n, joined := 0, false
-		for at >= 0 && n < limit {
-			p := &t.pieces[at]
-			at = p.next
-			part := t.data[p.pos : p.pos+p.size]
-			switch {
-			case n == 0:
-				data = part
-			case !joined:
-				d.join = append(append(d.join[:0], data...), part...)
-				joined = true
-			default:
-				d.join = append(d.join, part...)
-			}
-			if joined {
-				data = d.join
-			}
-			n += int(p.passes)
+	for i := range jobs {
+		j := &jobs[i]
+		switch {
+		case j.row == nil:
+			continue
+		case j.passes == 0:
+			j.clear()
+		default:
+			d.block(j)
 		}
-		return data, n
+		j.done()
+	}
+}
+
+// block decodes one code-block.
+func (d *decoder) block(j *job) {
+	d.t1.begin(j.w, j.h, j.orient, j.style)
+	at := j.first
+	d.t1.decode(j.style, j.planes, func(limit int) (data []byte, passes int) {
+		d.data, at, passes = j.t.segment(d.data[:0], at, limit)
+		return d.data, passes
 	})
-	if c.roi > 0 {
-		d.t1.unshift(uint(c.roi))
+	if j.roi > 0 {
+		d.t1.unshift(j.roi)
 	}
-	if c.reversible {
-		d.t1.putInts(dst, stride, wide)
+	if j.reversible {
+		d.t1.putInts(j.dst, j.row.stride, j.wide)
 	} else {
-		d.t1.putFloats(dst, stride, wide, b.step)
+		d.t1.putFloats(j.dst, j.row.stride, j.wide, j.step)
 	}
-	return true
 }
 
 // read parses tile number n up to its code-blocks.

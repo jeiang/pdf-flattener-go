@@ -115,6 +115,7 @@ func (t *coder) putFloatsWide(dst []int32, stride int, wide bool, step float32) 
 	return n
 }
 
+// start begins with what tile.segment made.
 func (r *arith) start(src []byte) {
 	r.a, r.c, r.src, r.pos = 1<<63, 1<<62, src, 0
 }
