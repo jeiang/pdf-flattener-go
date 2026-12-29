@@ -84,6 +84,37 @@ func (t *coder) resetWide() {
 	t.arith.states[ctxUniform] = packState(46, 0)
 }
 
+// whole returns how many words of every stripe go to dst in vectors.
+func (t *coder) whole(dst []int32, stride int, wide bool) int {
+	n := t.words
+	switch {
+	case !t.wide:
+		return 0
+	case !wide:
+		n = t.w >> 4
+	}
+	if n > 0 {
+		_ = dst[(4*t.stripes-1)*stride+16*n-1]
+	}
+	return n
+}
+
+func (t *coder) putIntsWide(dst []int32, stride int, wide bool) int {
+	n := t.whole(dst, stride, wide)
+	if n > 0 {
+		putIntsAVX2(t, &dst[0], stride, n)
+	}
+	return n
+}
+
+func (t *coder) putFloatsWide(dst []int32, stride int, wide bool, step float32) int {
+	n := t.whole(dst, stride, wide)
+	if n > 0 {
+		putFloatsAVX2(t, &dst[0], stride, n, step)
+	}
+	return n
+}
+
 func (r *arith) start(src []byte) {
 	r.a, r.c, r.src, r.pos = 1<<63, 1<<62, src, 0
 }
@@ -101,3 +132,11 @@ func cleanupAVX2(t *coder, one uint32)
 //
 //go:noescape
 func symbolAVX2(t *coder, context int) uint
+
+// putIntsAVX2 and putFloatsAVX2 write the first words of every stripe.
+//
+//go:noescape
+func putIntsAVX2(t *coder, dst *int32, stride, words int)
+
+//go:noescape
+func putFloatsAVX2(t *coder, dst *int32, stride, words int, step float32)

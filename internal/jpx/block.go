@@ -52,7 +52,8 @@ type coder struct {
 	m       mq.Decoder
 	cx      [32]uint8
 	zero    *[512]uint8 // context for significance by neighbors
-	words   int         // per stripe
+	w, h    int
+	words   int // per stripe
 	stripes int
 	pitch   int // between the words of neighboring stripes
 	cols    int // between the flags of neighboring stripes
@@ -71,7 +72,7 @@ type coder struct {
 
 // begin sets up for a block of w by h coefficients.
 func (t *coder) begin(w, h int, orient uint8, style uint8) {
-	t.words, t.stripes = (w+15)>>4, (h+3)>>2
+	t.w, t.h, t.words, t.stripes = w, h, (w+15)>>4, (h+3)>>2
 	t.pitch, t.cols = t.words+2, t.words*16+2
 	t.full = h >> 2
 	t.right, t.bottom = ^uint64(0), ^uint64(0)
@@ -487,12 +488,15 @@ func (t *coder) decode(style uint8, planes int, next func(limit int) ([]byte, in
 	}
 }
 
-// putInts writes the block to dst, whose rows are stride apart and hold zeros.
-func (t *coder) putInts(dst []int32, stride int) {
+// putInts writes the block to dst, whose rows are stride apart. There is room for whole
+// stripes, and with wide also for whole words.
+func (t *coder) putInts(dst []int32, stride int, wide bool) {
+	from := t.putIntsWide(dst, stride, wide)
 	for s := range t.stripes {
-		for j := range t.words {
+		for j := from; j < t.words; j++ {
 			co := (*[64]uint32)(t.coef[(s*t.words+j)*64:])
 			at := 4*s*stride + 16*j
+			t.clear(dst, stride, s, j)
 			for m := t.sig[(s+1)*t.pitch+j+1]; m != 0; m &= m - 1 {
 				i := bits.TrailingZeros64(m) & 63
 				v := co[i]
@@ -503,20 +507,29 @@ func (t *coder) putInts(dst []int32, stride int) {
 	}
 }
 
-// putFloats is like putInts with values scaled by step.
-func (t *coder) putFloats(dst []float32, stride int, step float32) {
+// putFloats is like putInts with float32 values, scaled by step.
+func (t *coder) putFloats(dst []int32, stride int, wide bool, step float32) {
 	step *= 0.5
-	signed := [2]float32{step, -step}
+	signed, f := [2]float32{step, -step}, floats(dst)
+	from := t.putFloatsWide(dst, stride, wide, step)
 	for s := range t.stripes {
-		for j := range t.words {
+		for j := from; j < t.words; j++ {
 			co := (*[64]uint32)(t.coef[(s*t.words+j)*64:])
 			at := 4*s*stride + 16*j
+			t.clear(dst, stride, s, j)
 			for m := t.sig[(s+1)*t.pitch+j+1]; m != 0; m &= m - 1 {
 				i := bits.TrailingZeros64(m) & 63
 				v := co[i]
-				dst[at+i&3*stride+i>>2] = float32(int32(v&0x7fffffff)) * signed[v>>31]
+				f[at+i&3*stride+i>>2] = float32(int32(v&0x7fffffff)) * signed[v>>31]
 			}
 		}
+	}
+}
+
+// clear writes zeros where word j of stripe s goes.
+func (t *coder) clear(dst []int32, stride, s, j int) {
+	for y := 4 * s; y < min(4*s+4, t.h); y++ {
+		clear(dst[y*stride+16*j:][:min(16, t.w-16*j)])
 	}
 }
 

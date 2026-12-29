@@ -144,12 +144,25 @@ func TestConformance(t *testing.T) {
 	}
 }
 
+// vectorLevels returns functions that choose the code for no vectors, AVX2, and AVX-512,
+// as far as this machine has them. The choice ends with the test.
+func vectorLevels(t *testing.T) (levels []func()) {
+	avx2, avx512 := cpu.AVX2, cpu.AVX512
+	set := func(a, b bool) func() { return func() { cpu.AVX2, cpu.AVX512 = a, b } }
+	t.Cleanup(set(avx2, avx512))
+	levels = append(levels, set(false, false))
+	if avx2 {
+		levels = append(levels, set(true, false))
+	}
+	if avx512 {
+		levels = append(levels, set(true, true))
+	}
+	return levels
+}
+
 // TestWide compares vector code with what it stands for.
 func TestWide(t *testing.T) {
-	if !cpu.AVX2 {
-		t.Skip("no vector code for this machine")
-	}
-	defer func() { cpu.AVX2 = true }()
+	levels := vectorLevels(t)
 	names, _ := filepath.Glob("testdata/*.j2*")
 	for _, name := range names {
 		b, err := os.ReadFile(name)
@@ -157,11 +170,14 @@ func TestWide(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, form := range []Form{Samples, Centered, Luma} {
-			cpu.AVX2 = false
-			want, _ := digest(b, form, 8, 1<<28)
-			cpu.AVX2 = true
-			if got, _ := digest(b, form, 8, 1<<28); got != want {
-				t.Errorf("%s in form %d differs", name, form)
+			var want string
+			for i, level := range levels {
+				level()
+				if got, _ := digest(b, form, 8, 1<<28); i == 0 {
+					want = got
+				} else if got != want {
+					t.Errorf("%s in form %d differs with AVX2 %v, AVX-512 %v", name, form, cpu.AVX2, cpu.AVX512)
+				}
 			}
 		}
 	}
@@ -170,12 +186,9 @@ func TestWide(t *testing.T) {
 // TestRowKernels compares the vector code for rows with the Go code, next to memory that
 // must not be touched.
 func TestRowKernels(t *testing.T) {
-	if !cpu.AVX2 {
-		t.Skip("no vector code for this machine")
-	}
-	defer func() { cpu.AVX2 = true }()
+	levels := vectorLevels(t)
 	const rows = 8
-	var regions [2][rows]guard.Region
+	regions := make([][rows]guard.Region, len(levels))
 	for i := range regions {
 		for k := range regions[i] {
 			regions[i][k] = guard.New(1 << 14)
@@ -187,16 +200,15 @@ func TestRowKernels(t *testing.T) {
 		"both 5-3": func(n int, p [][]int32) { lift53(p[0], p[1], p[2], p[3]) },
 		"step 9-7": func(n int, p [][]int32) { lift97Step(floats(p[0]), floats(p[1]), floats(p[2]), lifting97[n&3]) },
 		"all 9-7": func(n int, p [][]int32) {
-			ring := [8][]int32(p)
+			var ring [8][]int32
 			for i := range ring {
-				ring[i] = append(make([]int32, 1, n+1), ring[i]...)[: n+1 : n+1]
+				ring[i] = append(p[i][:n:n], make([]int32, tail)...)
 			}
 			lift97(&ring, 5, n)
 			for i := range ring {
-				copy(p[i], ring[i][1:])
+				copy(p[i], ring[i])
 			}
 		},
-		"interleave":  func(n int, p [][]int32) { interleave(p[0], p[1][:(n+1)/2], p[2][:(n+1)/2], n>>1&1&^n) },
 		"to centered": func(n int, p [][]int32) { center(p[0], 1+n%16, n&16 != 0) },
 		"to luma":     func(n int, p [][]int32) { mixFloats(floats(p[0]), floats(p[1]), floats(p[2])) },
 		"to colors":   func(n int, p [][]int32) { unmixFloats(floats(p[0]), floats(p[1]), floats(p[2])) },
@@ -207,7 +219,7 @@ func TestRowKernels(t *testing.T) {
 	r := rand.New(rand.NewPCG(9, 9))
 	for name, f := range kernels {
 		for n := 1; n < 300; n++ {
-			var got [2][rows][]int32
+			got := make([][rows][]int32, len(levels))
 			for k := range rows {
 				v := make([]int32, n)
 				for i := range v {
@@ -221,14 +233,87 @@ func TestRowKernels(t *testing.T) {
 					got[i][k] = guard.Put(regions[i][k], v)
 				}
 			}
-			for i := range got {
-				cpu.AVX2 = i == 0
+			for i, level := range levels {
+				level()
 				f(n, got[i][:])
-			}
-			for k := range rows {
-				if !slices.Equal(got[0][k], got[1][k]) {
-					t.Fatalf("%s, %d values: row %d is\n%v\nwant\n%v", name, n, k, got[0][k], got[1][k])
+				for k := range rows {
+					if !slices.Equal(got[i][k], got[0][k]) {
+						t.Fatalf("%s, %d values, AVX2 %v, AVX-512 %v: row %d is\n%v\nwant\n%v", name, n, cpu.AVX2, cpu.AVX512, k, got[i][k], got[0][k])
+					}
 				}
+			}
+		}
+	}
+}
+
+// TestAcross compares both versions of the horizontal transforms with Annex F, where every
+// step mirrors the row at its ends.
+func TestAcross(t *testing.T) {
+	levels := vectorLevels(t)
+	var regions [3]guard.Region
+	for i := range regions {
+		regions[i] = guard.New(1 << 13)
+	}
+	r := rand.New(rand.NewPCG(3, 4))
+	for i := range 1200 {
+		n, x0, irreversible := 2+i/4, r.IntN(100), i&1 != 0
+		odd := x0 & 1
+		row := make([]int32, n)
+		for i := range row {
+			if row[i] = int32(r.Uint32()) >> r.IntN(32); irreversible {
+				floats(row)[i] = float32(r.NormFloat64() * 300)
+			}
+		}
+		halves := [2][]int32{}
+		for high := range halves {
+			for x := range n {
+				if (x0+x)&1 == high {
+					halves[high] = append(halves[high], row[x])
+				}
+			}
+			h := newHalf(x0, x0+n, high)
+			if h.n != len(halves[high]) {
+				t.Fatalf("columns %d to %d have %d of kind %d, not %d", x0, x0+n, len(halves[high]), high, h.n)
+			}
+			for range tail {
+				halves[high] = append(halves[high], int32(r.Uint32()))
+			}
+			h.extend(halves[high])
+			halves[high] = guard.Put(regions[high], halves[high])
+		}
+		at := func(x int) int {
+			for x < 0 || x >= n {
+				if x = -x; x < 0 {
+					x += 2 * (n - 1)
+				}
+			}
+			return x
+		}
+		step := func(high int, f func(x, a, b int)) {
+			for x := (odd + high) & 1; x < n; x += 2 {
+				f(x, at(x-1), at(x+1))
+			}
+		}
+		if irreversible {
+			v := floats(row)
+			for i, k := range lifting97 {
+				step(i&1, func(x, a, b int) { v[x] += float32(k * (v[a] + v[b])) })
+			}
+		} else {
+			step(0, func(x, a, b int) { row[x] -= (row[a] + row[b] + 2) >> 2 })
+			step(1, func(x, a, b int) { row[x] += (row[a] + row[b]) >> 1 })
+		}
+		for _, level := range levels {
+			level()
+			all := guard.Put(regions[2], make([]int32, lead+n+tail))
+			dst := all[lead:][:n]
+			if irreversible {
+				across97(floats(all)[lead:][:n], floats(halves[0]), floats(halves[1]), odd)
+			} else {
+				across53(dst, halves[0], halves[1], odd)
+			}
+			if !slices.Equal(dst, row) {
+				t.Fatalf("%d samples from %d on, irreversible %v, AVX2 %v, AVX-512 %v:\n%v\nwant\n%v", n, x0, irreversible, cpu.AVX2, cpu.AVX512, dst, row)
 			}
 		}
 	}
@@ -242,6 +327,7 @@ func TestBlocks(t *testing.T) {
 	}
 	defer func() { cpu.AVX2 = true }()
 	region := guard.New(400)
+	rows := [2]guard.Region{guard.New(1 << 19), guard.New(1 << 19)}
 	var two [2]coder
 	for seed := range uint64(6000) {
 		var orient, style uint8
@@ -280,6 +366,30 @@ func TestBlocks(t *testing.T) {
 		for i, sig := range two[1].sig {
 			if two[0].sig[i] != sig {
 				t.Fatalf("seed %d, %d by %d, orientation %d, style %#x, %d planes: word %d is %#x, want %#x", seed, w, h, orient, style, planes, i, two[0].sig[i], sig)
+			}
+		}
+		wide, stride := seed&1 != 0, w+int(seed>>1%20)
+		if wide {
+			stride = (w + 15) &^ 15
+		}
+		for _, floats := range []bool{false, true} {
+			var got [2][]int32
+			for i := range two {
+				got[i] = guard.Put(rows[i], slices.Repeat([]int32{-1}, stride*(h+3)&^3))
+				if floats {
+					two[i].putFloats(got[i], stride, wide, 0.7)
+				} else {
+					two[i].putInts(got[i], stride, wide)
+				}
+			}
+			for y := range h {
+				n := w
+				if !wide {
+					n = stride
+				}
+				if a, b := got[0][y*stride:][:n], got[1][y*stride:][:n]; !slices.Equal(a, b) {
+					t.Fatalf("seed %d, %d by %d, floats %v: row %d is\n%v\nwant\n%v", seed, w, h, floats, y, a, b)
+				}
 			}
 		}
 		for s := range two[1].stripes {

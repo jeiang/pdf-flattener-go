@@ -85,11 +85,12 @@ func (d *decoder) ints(n int) []int32 {
 	return b
 }
 
-// block decodes one code-block into dst.
-func (d *decoder) block(t *tile, c *tileComp, b *band, q *block, dst []int32, stride, w, h int) {
+// block decodes one code-block into dst, which has room for a multiple of four rows and
+// with wide also of 16 columns. It returns false and writes nothing if the block is empty.
+func (d *decoder) block(t *tile, c *tileComp, b *band, q *block, dst []int32, stride, w, h int, wide bool) bool {
 	planes := b.planes + c.roi - int(q.missing)
-	if planes <= 0 || planes > maxPlanes {
-		return
+	if q.first < 0 || planes <= 0 || planes > maxPlanes {
+		return false
 	}
 	d.t1.begin(w, h, b.orient, c.style)
 	at := q.first
@@ -120,10 +121,11 @@ func (d *decoder) block(t *tile, c *tileComp, b *band, q *block, dst []int32, st
 		d.t1.unshift(uint(c.roi))
 	}
 	if c.reversible {
-		d.t1.putInts(dst, stride)
+		d.t1.putInts(dst, stride, wide)
 	} else {
-		d.t1.putFloats(floats(dst), stride, b.step)
+		d.t1.putFloats(dst, stride, wide, b.step)
 	}
+	return true
 }
 
 // read parses tile number n up to its code-blocks.
@@ -159,16 +161,15 @@ func (cs *codestream) read(n int) (*tile, error) {
 // row is one component of an open tile: a source of rows and the current one.
 type row struct {
 	src  source
-	data []int32 // without the border
-	y    int     // number of data, in the component's own coordinates
+	data []int32
+	y    int // number of data, in the component's own coordinates
 	c    *tileComp
 }
 
 // advance moves to row y.
 func (r *row) advance(y int) {
 	for ; r.y < y; r.y++ {
-		b := r.src.next()
-		r.data = b[1 : 1+r.c.x1-r.c.x0]
+		r.data = r.src.next()[:r.c.x1-r.c.x0]
 	}
 }
 

@@ -320,7 +320,7 @@ func (p *picture) toJPEG(s *scratch) bool {
 	}
 	dec := p.im.Open(form, 8, 0)
 	each(s, dec.Slabs(), func(s *scratch) (func(int) slab, func()) {
-		r, mask := dec.Reader(), soft.rows()
+		r, mask := dec.Reader(), soft.rows(dec.Rows())
 		return func(i int) slab {
 			run := jpeg.NewRun()
 			r.Slab(i, func(t *jpx.Strip) {
@@ -337,7 +337,7 @@ func (p *picture) toJPEG(s *scratch) bool {
 				}
 			})
 			return slab{run, mask.segment(s)}
-		}, r.Close
+		}, func() { r.Close(); mask.close() }
 	}, func(t slab) {
 		e.Add(t.run)
 		soft.join(t.soft)
@@ -365,7 +365,7 @@ func (p *picture) toFlate(s *scratch) {
 	type slab struct{ main, soft flate.Segment }
 	dec := p.im.Open(jpx.Samples, 16, segment/main.size)
 	each(s, dec.Slabs(), func(s *scratch) (func(int) slab, func()) {
-		r, colors, mask := dec.Reader(), main.rows(), soft.rows()
+		r, colors, mask := dec.Reader(), main.rows(dec.Rows()), soft.rows(dec.Rows())
 		return func(i int) slab {
 			r.Slab(i, func(t *jpx.Strip) {
 				if p.ycc {
@@ -376,7 +376,7 @@ func (p *picture) toFlate(s *scratch) {
 				mask.add(t)
 			})
 			return slab{colors.segment(s), mask.segment(s)}
-		}, r.Close
+		}, func() { r.Close(); colors.close(); mask.close() }
 	}, func(t slab) {
 		main.join(t.main)
 		soft.join(t.soft)
@@ -462,11 +462,18 @@ type rows struct {
 	raw       []byte
 }
 
-func (r *raster) rows() *rows {
+// rows returns what gathers slabs of n rows.
+func (r *raster) rows(n int) *rows {
 	if r == nil {
 		return nil
 	}
-	return &rows{raster: r, cur: make([]byte, r.size), prev: make([]byte, r.size)}
+	return &rows{raster: r, cur: make([]byte, r.size), prev: make([]byte, r.size), raw: getBuf(n * (r.size + 1))}
+}
+
+func (r *rows) close() {
+	if r != nil {
+		putBuf(r.raw)
+	}
 }
 
 // add appends the rows of a strip.

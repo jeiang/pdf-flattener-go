@@ -720,3 +720,137 @@ more:
 fill2:
 	CALL fill<>(SB)
 	JMP  filled2
+
+// columns has shift counts that bring the bits of eight coefficients to the top.
+DATA columns<>+0(SB)/8, $0x18191a1b1c1d1e1f
+DATA columns<>+8(SB)/8, $0x1011121314151617
+DATA columns<>+16(SB)/8, $0x08090a0b0c0d0e0f
+DATA columns<>+24(SB)/8, $0x0001020304050607
+GLOBL columns<>(SB), RODATA|NOPTR, $32
+
+// weave makes 0, 4, 1, 5, 2, 6, 3, 7 of the elements 0 to 7.
+DATA weave<>+0(SB)/8, $0x0703060205010400
+GLOBL weave<>(SB), RODATA|NOPTR, $8
+
+// PUT prepares to write words: AX counts those of a stripe, whose masks are at R8, up to
+// CX. BX is at their coefficients and DI at the first row they go to.
+#define PUT \
+	MOVQ      t+0(FP), R12               \
+	MOVQ      dst+8(FP), R11             \
+	MOVQ      stride+16(FP), R9          \
+	MOVQ      words+24(FP), CX           \
+	SHLQ      $2, R9                     \
+	LEAQ      (R9)(R9*2), R10            \
+	MOVQ      coder_words(R12), R13      \
+	SHLQ      $8, R13                    \
+	MOVQ      coder_pitch(R12), R14      \
+	SHLQ      $3, R14                    \
+	MOVQ      coder_stripes(R12), DX     \
+	LEAQ      (coder_sig+8)(R12)(R14*1), R8 \
+	LEAQ      coder_coef(R12), SI        \
+	VPMOVZXBD columns<>+0(SB), Y12       \
+	VPMOVZXBD columns<>+8(SB), Y13       \
+	VPMOVZXBD columns<>+16(SB), Y14      \
+	VPMOVZXBD columns<>+24(SB), Y15      \
+	VPMOVZXBD weave<>(SB), Y11
+
+// PICK leaves in V the eight coefficients at FROM, with zeros for those whose bit is not
+// set in the mask in Y8.
+#define PICK(FROM, COUNTS, V) \
+	VPSLLVD    COUNTS, Y8, V    \
+	VPMASKMOVD FROM, V, V
+
+// INTS makes integers of the coefficients in V.
+#define INTS(V, SPARE) \
+	VPADDD V, V, SPARE      \
+	VPSRLD $2, SPARE, SPARE \
+	VPSIGND V, SPARE, V
+
+// FLOATS makes them float32 values and scales them.
+#define FLOATS(V, SPARE) \
+	VPAND     Y10, V, SPARE \
+	VPSIGND   V, SPARE, V   \
+	VCVTDQ2PS V, V          \
+	VMULPS    Y9, V, V
+
+// HALF writes eight columns, whose masks and coefficients begin at M and C, to four rows
+// from X bytes on.
+#define HALF(M, C, X, MAKE) \
+	VPBROADCASTD M(R8)(AX*8), Y8        \
+	PICK(C(BX), Y12, Y0)                \
+	PICK((C+32)(BX), Y13, Y1)           \
+	PICK((C+64)(BX), Y14, Y2)           \
+	PICK((C+96)(BX), Y15, Y3)           \
+	MAKE(Y0, Y4)                        \
+	MAKE(Y1, Y4)                        \
+	MAKE(Y2, Y4)                        \
+	MAKE(Y3, Y4)                        \
+	VPUNPCKLDQ  Y1, Y0, Y4              \
+	VPUNPCKHDQ  Y1, Y0, Y5              \
+	VPUNPCKLDQ  Y3, Y2, Y6              \
+	VPUNPCKHDQ  Y3, Y2, Y7              \
+	VPUNPCKLQDQ Y6, Y4, Y0              \
+	VPUNPCKHQDQ Y6, Y4, Y1              \
+	VPUNPCKLQDQ Y7, Y5, Y2              \
+	VPUNPCKHQDQ Y7, Y5, Y3              \
+	VPERMD      Y0, Y11, Y0             \
+	VPERMD      Y1, Y11, Y1             \
+	VPERMD      Y2, Y11, Y2             \
+	VPERMD      Y3, Y11, Y3             \
+	VMOVDQU     Y0, X(DI)               \
+	VMOVDQU     Y1, X(DI)(R9*1)         \
+	VMOVDQU     Y2, X(DI)(R9*2)         \
+	VMOVDQU     Y3, X(DI)(R10*1)
+
+// func putIntsAVX2(t *coder, dst *int32, stride, words int)
+TEXT ·putIntsAVX2(SB), NOSPLIT, $0-32
+	PUT
+
+stripe:
+	MOVQ SI, BX
+	MOVQ R11, DI
+	XORQ AX, AX
+
+word:
+	HALF(0, 0, 0, INTS)
+	HALF(4, 128, 32, INTS)
+	ADDQ $256, BX
+	ADDQ $64, DI
+	INCQ AX
+	CMPQ AX, CX
+	JLT  word
+	ADDQ R13, SI
+	ADDQ R14, R8
+	LEAQ (R11)(R9*4), R11
+	DECQ DX
+	JNE  stripe
+	VZEROUPPER
+	RET
+
+// func putFloatsAVX2(t *coder, dst *int32, stride, words int, step float32)
+TEXT ·putFloatsAVX2(SB), NOSPLIT, $0-36
+	PUT
+	VBROADCASTSS step+32(FP), Y9
+	VPCMPEQD     Y10, Y10, Y10
+	VPSRLD       $1, Y10, Y10
+
+stripe:
+	MOVQ SI, BX
+	MOVQ R11, DI
+	XORQ AX, AX
+
+word:
+	HALF(0, 0, 0, FLOATS)
+	HALF(4, 128, 32, FLOATS)
+	ADDQ $256, BX
+	ADDQ $64, DI
+	INCQ AX
+	CMPQ AX, CX
+	JLT  word
+	ADDQ R13, SI
+	ADDQ R14, R8
+	LEAQ (R11)(R9*4), R11
+	DECQ DX
+	JNE  stripe
+	VZEROUPPER
+	RET

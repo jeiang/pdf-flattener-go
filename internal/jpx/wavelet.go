@@ -2,15 +2,56 @@ package jpx
 
 import "unsafe"
 
-// Rows of coefficients and samples are []int32 with one more element at each end.
-// Components that use the irreversible transform keep float32 values in them.
+// Around the elements of a row there is memory for whole vectors.
+const (
+	lead = 8  // elements before a row, for what makes it
+	tail = 32 // elements after it
+)
+
+// Rows of coefficients and samples are []int32. Components that use the irreversible
+// transform keep float32 values in them.
 func floats(b []int32) []float32 {
 	return unsafe.Slice((*float32)(unsafe.Pointer(unsafe.SliceData(b))), len(b))
 }
 
-// source yields rows from top to bottom. A row belongs to the caller until the next call.
+// source yields rows from top to bottom. A row is good until the next call, and nobody
+// changes it.
 type source interface {
 	next() []int32
+}
+
+// half is the part of a longer row that has every other sample of it. Mirrored at its
+// last sample, the longer row goes on, and the half with it, for two elements.
+type half struct {
+	n    int    // elements
+	from [2]int // where to find those two
+}
+
+// newHalf returns the half of columns x0 to x1 with those that are odd if high is 1,
+// and with the even ones if it is 0.
+func newHalf(x0, x1, high int) half {
+	first := (x0 + 1 - high) >> 1
+	h := half{n: (x1+1-high)>>1 - first}
+	if x1-x0 < 2 {
+		return h
+	}
+	for i := range h.from {
+		x := 2*(first+h.n+i) + high
+		for x < x0 || x >= x1 {
+			if x < x0 {
+				x = 2*x0 - x
+			} else {
+				x = 2*(x1-1) - x
+			}
+		}
+		h.from[i] = x>>1 - first
+	}
+	return h
+}
+
+// extend writes the two elements behind the others.
+func (h *half) extend(row []int32) {
+	row[h.n], row[h.n+1] = row[h.from[0]], row[h.from[1]]
 }
 
 // bandRows yields the rows of one sub-band, which it decodes a row of code-blocks at a time.
@@ -21,13 +62,11 @@ type bandRows struct {
 	n           int // the band's index there
 	cur         *blockRow
 	stride      int
+	half        half
 	y           int // next row
 	end         int // first row that is not in cur
 	top         int // row at the start of cur
-
-	// Rows before the first of these and from the second on are for other slabs, too.
-	before, after int
-	line          []int32 // a copy of such a row, as callers change what they get
+	after       int // first row that is for the next slab, too
 }
 
 func (b *bandRows) next() []int32 {
@@ -35,13 +74,8 @@ func (b *bandRows) next() []int32 {
 		b.load()
 	}
 	at := (b.y - b.top) * b.stride
-	row := b.cur.buf[at : at+b.stride : at+b.stride]
-	if b.y < b.before || b.y >= b.after {
-		copy(b.line, row)
-		row = b.line
-	}
 	b.y++
-	return row
+	return b.cur.buf[at : at+b.stride]
 }
 
 func (b *bandRows) load() {
@@ -53,7 +87,7 @@ func (b *bandRows) load() {
 	}
 	b.top, b.end = max(bd.y0, row<<res.cbh), min(bd.y1, (row+1)<<res.cbh)
 	left, right := bd.x0>>res.cbw, bd.x1>>res.cbw
-	b.cur = dec.blockRow(bd, row-first, b.stride*(b.end-b.top), right-left+1)
+	b.cur = dec.blockRow(bd, row-first, b.stride*((b.end-b.top+3)&^3), right-left+1)
 	for {
 		i := int(b.cur.next.Add(1)) - 1
 		if i > right-left {
@@ -61,22 +95,29 @@ func (b *bandRows) load() {
 		}
 		b.block(row, left+i)
 	}
-	b.cur.left.Wait()
+	b.cur.done.Wait()
+}
+
+// decoded counts a block. After the last one, the rows are complete.
+func (b *bandRows) decoded() {
+	if b.cur.left.Add(-1) > 0 {
+		return
+	}
+	for y := range b.end - b.top {
+		b.half.extend(b.cur.buf[y*b.stride:])
+	}
+	b.cur.done.Done()
 }
 
 // block decodes the code-block at the given place, in blocks.
 func (b *bandRows) block(row, col int) {
-	defer b.cur.left.Done()
+	defer b.decoded()
 	c := &b.t.comps[b.comp]
 	res := &c.res[b.level]
 	bd := &res.bands[b.n]
 	x0, x1 := max(bd.x0, col<<res.cbw), min(bd.x1, (col+1)<<res.cbw)
 	if x0 >= x1 {
 		return
-	}
-	dst := b.cur.buf[1+x0-bd.x0:]
-	for y := range b.end - b.top {
-		clear(dst[y*b.stride:][:x1-x0])
 	}
 	shrink := uint(1)
 	if len(res.bands) == 1 {
@@ -86,12 +127,15 @@ func (b *bandRows) block(row, col int) {
 	px := col<<res.cbw>>(res.ppx-shrink) - res.px
 	p := &res.precincts[py*res.nx+px]
 	g := &p.grids[b.n]
-	if !p.open || g.nx == 0 {
-		return
+	dst, w, h := b.cur.buf[x0-bd.x0:], x1-x0, b.end-b.top
+	if p.open && g.nx > 0 {
+		q := &b.t.blocks[int(g.blocks)+(row-int(g.cy))*int(g.nx)+col-int(g.cx)]
+		if b.r.d.block(b.t, c, bd, q, dst, b.stride, w, h, x1 == bd.x1) {
+			return
+		}
 	}
-	q := &b.t.blocks[int(g.blocks)+(row-int(g.cy))*int(g.nx)+col-int(g.cx)]
-	if q.first >= 0 {
-		b.r.d.block(b.t, c, bd, q, dst, b.stride, x1-x0, b.end-b.top)
+	for y := range h {
+		clear(dst[y*b.stride:][:w])
 	}
 }
 
@@ -102,6 +146,7 @@ func (b *bandRows) block(row, col int) {
 // can be done for row v-k, which has both neighbors ready for it.
 type synth struct {
 	low, high  [2]source // for even and odd rows: low-pass and high-pass columns
+	half       half
 	reversible bool
 	x0, x1     int
 	y0, y1     int
@@ -110,19 +155,15 @@ type synth struct {
 	ring       [8][]int32
 }
 
-// newSynth returns a synth that yields the rows from out on. Its sources start with those
-// for row in. If that is not the first row, it is treated like an edge, which spoils the
-// rows next to it but none from out on.
-func newSynth(res *resolution, reversible bool, in, out int, below, hl, lh, hh source, d *decoder) *synth {
-	s := &synth{
-		low: [2]source{below, lh}, high: [2]source{hl, hh}, reversible: reversible,
-		x0: res.x0, x1: res.x1, y0: in, y1: res.y1, in: in, out: out, ready: in,
-	}
-	n := s.x1 - s.x0 + 2
+// start prepares for rows from s.out on, for which the sources begin with those for row in.
+// If that is not the first row, it is treated like an edge, which spoils the rows next to
+// it but none from s.out on.
+func (s *synth) start(in int, d *decoder) {
+	s.y0, s.in, s.ready = in, in, in
+	n := (lead + s.x1 - s.x0 + tail + 7) &^ 7
 	for i := range s.ring {
-		s.ring[i] = d.ints(n)
+		s.ring[i] = d.ints(n)[lead:]
 	}
-	return s
 }
 
 func (s *synth) next() []int32 {
@@ -130,6 +171,7 @@ func (s *synth) next() []int32 {
 		s.advance()
 	}
 	r := s.ring[s.out&7]
+	s.half.extend(r)
 	s.out++
 	return r
 }
@@ -164,13 +206,13 @@ func (s *synth) advance() {
 	w := s.x1 - s.x0
 	if s.reversible {
 		if inside(v-3) && inside(v) {
-			lift53(s.ring[(v-3)&7][1:w+1], s.ring[(v-2)&7][1:w+1], s.ring[(v-1)&7][1:w+1], s.ring[v&7][1:w+1])
+			lift53(s.ring[(v-3)&7][:w], s.ring[(v-2)&7], s.ring[(v-1)&7], s.ring[v&7])
 		} else {
 			if inside(v - 1) {
-				lift53Even(s.row(v - 1)[1:w+1], s.row(v - 2)[1:], s.row(v)[1:])
+				lift53Even(s.row(v - 1)[:w], s.row(v-2), s.row(v))
 			}
 			if inside(v - 2) {
-				lift53Odd(s.row(v - 2)[1:w+1], s.row(v - 3)[1:], s.row(v - 1)[1:])
+				lift53Odd(s.row(v - 2)[:w], s.row(v-3), s.row(v-1))
 			}
 		}
 		s.ready = v - 1
@@ -180,7 +222,7 @@ func (s *synth) advance() {
 		} else {
 			for k, f := range lifting97 {
 				if y := v - 1 - k; inside(y) {
-					lift97Step(floats(s.row(y))[1:w+1], floats(s.row(y - 1))[1:], floats(s.row(y + 1))[1:], f)
+					lift97Step(floats(s.row(y))[:w], floats(s.row(y-1)), floats(s.row(y+1)), f)
 				}
 			}
 		}
@@ -191,39 +233,24 @@ func (s *synth) advance() {
 	}
 }
 
-// across fetches one row's halves and interleaves them into dst.
+// across fetches the halves of a row and makes dst from them.
 func (s *synth) across(dst []int32, lows, highs source) {
-	odd := s.x0 & 1 // whether the first sample is a high-pass one
-	w := s.x1 - s.x0
-	nl, nh := (w+1-odd)/2, (w+odd)/2
 	lo, hi := lows.next(), highs.next()
-	if w == 1 {
+	odd, w := s.x0&1, s.x1-s.x0
+	switch {
+	case w == 0:
+	case w == 1:
 		if odd == 0 {
-			dst[1] = lo[1]
+			dst[0] = lo[0]
 		} else {
-			dst[1] = hi[1]
+			dst[0] = hi[0]
 		}
-		s.single(dst, odd)
-		return
+		s.single(dst[:1], odd)
+	case s.reversible:
+		across53(dst[:w], lo, hi, odd)
+	default:
+		across97(floats(dst)[:w], floats(lo), floats(hi), odd)
 	}
-	edges := func(b []int32, n int) { b[0], b[n+1] = b[1], b[n] }
-	if s.reversible {
-		edges(hi, nh)
-		lift53Even(lo[1:nl+1], hi[odd:], hi[odd+1:])
-		edges(lo, nl)
-		lift53Odd(hi[1:nh+1], lo[1-odd:], lo[2-odd:])
-	} else {
-		l, h := floats(lo), floats(hi)
-		edges(hi, nh)
-		lift97Step(l[1:nl+1], h[odd:], h[odd+1:], lifting97[0])
-		edges(lo, nl)
-		lift97Step(h[1:nh+1], l[1-odd:], l[2-odd:], lifting97[1])
-		edges(hi, nh)
-		lift97Step(l[1:nl+1], h[odd:], h[odd+1:], lifting97[2])
-		edges(lo, nl)
-		lift97Step(h[1:nh+1], l[1-odd:], l[2-odd:], lifting97[3])
-	}
-	interleave(dst[1:w+1], lo[1:nl+1], hi[1:nh+1], odd)
 }
 
 // single finishes a row whose transform had only one sample in some direction.
@@ -275,11 +302,11 @@ func lift97Step(dst, a, b []float32, f float32) {
 	}
 }
 
-// lift97 does all four steps for the six rows up to v.
+// lift97 does all four steps for the six rows up to v, which have w elements and a tail.
 func lift97(ring *[8][]int32, v, w int) {
-	r0, r1 := floats(ring[(v-5)&7])[1:w+1], floats(ring[(v-4)&7])[1:w+1]
-	r2, r3 := floats(ring[(v-3)&7])[1:w+1], floats(ring[(v-2)&7])[1:w+1]
-	r4, r5 := floats(ring[(v-1)&7])[1:w+1], floats(ring[v&7])[1:w+1]
+	r0, r1 := floats(ring[(v-5)&7])[:w], floats(ring[(v-4)&7])[:w]
+	r2, r3 := floats(ring[(v-3)&7])[:w], floats(ring[(v-2)&7])[:w]
+	r4, r5 := floats(ring[(v-1)&7])[:w], floats(ring[v&7])[:w]
 	for i := lift97Wide(r0, r1, r2, r3, r4, r5); i < w; i++ {
 		e4 := r4[i] + float32(lifting97[0]*(r3[i]+r5[i]))
 		e3 := r3[i] + float32(lifting97[1]*(r2[i]+e4))
@@ -289,18 +316,58 @@ func lift97(ring *[8][]int32, v, w int) {
 	}
 }
 
-// interleave merges low-pass and high-pass samples. With odd, the first is a high one.
-func interleave(dst, lo, hi []int32, odd int) {
-	if odd == 1 {
-		lo, hi = hi, lo
+// across53 undoes the horizontal transform of a row of at least two samples and puts its
+// halves together, both extended. With odd, the first sample is a high-pass one.
+//
+// It goes over the row once: when the samples of pair i come in, the first step is
+// possible for pair i, and the second for the one before.
+func across53(dst, lo, hi []int32, odd int) {
+	if across53Wide(dst, lo, hi, odd) {
+		return
 	}
-	n := len(dst) / 2
-	a, b := lo[:n], hi[:n]
-	for i := interleaveWide(dst, a, b); i < n; i++ {
-		d := dst[2*i:][:2]
-		d[0], d[1] = a[i], b[i]
+	h0, h1 := hi[odd], hi[0] // the pair in front of the first is mirrored, too
+	l1 := lo[0] - (h0+h1+2)>>2
+	for i := 1; 2*i-1-odd < len(dst); i++ {
+		l0 := l1
+		h0, h1 = h1, hi[i]
+		l1 = lo[i-odd] - (h0+h1+2)>>2
+		if i > 1 || odd == 0 {
+			dst[2*i-2-odd] = l0
+		}
+		dst[2*i-1-odd] = h0 + (l0+l1)>>1
 	}
-	if len(dst)&1 != 0 {
-		dst[len(dst)-1] = lo[n]
+	if (len(dst)+odd)&1 != 0 {
+		dst[len(dst)-1] = l1
+	}
+}
+
+// across97 is like across53 for the 9-7 transform. Each of its four steps can be done
+// half a pair behind the one before it.
+func across97(dst, lo, hi []float32, odd int) {
+	if across97Wide(dst, lo, hi, odd) {
+		return
+	}
+	h := hi[1+odd]
+	var l1, h1, l2 float32
+	step := func(l, next float32) (float32, float32) {
+		a := l + float32(lifting97[0]*(h+next))
+		b := h + float32(lifting97[1]*(l1+a))
+		c := l1 + float32(lifting97[2]*(h1+b))
+		x, y := l2, h1+float32(lifting97[3]*(l2+c))
+		h, l1, h1, l2 = next, a, b, c
+		return x, y
+	}
+	step(lo[1], hi[odd])
+	step(lo[0], hi[0])
+	for i := 1; 2*i-3-odd < len(dst); i++ {
+		x, y := step(lo[i-odd], hi[i])
+		if at := 2*i - 4 - odd; at >= 0 {
+			dst[at], dst[at+1] = x, y
+		} else if at == -1 {
+			dst[0] = y
+		}
+	}
+	if (len(dst)+odd)&1 != 0 {
+		dst[len(dst)-1] = l2
 	}
 }

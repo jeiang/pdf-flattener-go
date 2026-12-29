@@ -20,7 +20,16 @@ func lift97StepAVX2(dst, a, b *float32, n int, f float32)
 func lift97AVX2(rows *[6]*float32, n int, f *[4]float32)
 
 //go:noescape
-func interleaveAVX2(dst, a, b *int32, n int)
+func across53AVX2(dst, lo, hi *int32, blocks, odd int)
+
+//go:noescape
+func across97AVX2(dst, lo, hi *float32, blocks, odd int, f *[4]float32)
+
+//go:noescape
+func across97AVX512(dst, lo, hi *float32, blocks, odd int, f *[4]float32)
+
+//go:noescape
+func lift97AVX512(rows *[6]*float32, n int, f *[4]float32)
 
 //go:noescape
 func scaleIntsAVX2(p *int32, n int, scale float32)
@@ -84,20 +93,51 @@ func lift97StepWide(dst, a, b []float32, f float32) int {
 	return n
 }
 
+// lift97Wide also changes what is behind the rows.
 func lift97Wide(r0, r1, r2, r3, r4, r5 []float32) int {
-	n := wide(len(r0))
-	if n > 0 {
-		lift97AVX2(&[6]*float32{&r0[0], &r1[0], &r2[0], &r3[0], &r4[0], &r5[0]}, n, &lifting97)
+	if !cpu.AVX2 {
+		return 0
+	}
+	n := len(r0)
+	all := (n + 15) &^ 15
+	_, _, _, _, _, _ = r0[:all], r1[:all], r2[:all], r3[:all], r4[:all], r5[:all]
+	rows := [6]*float32{&r0[0], &r1[0], &r2[0], &r3[0], &r4[0], &r5[0]}
+	if cpu.AVX512 {
+		lift97AVX512(&rows, n, &lifting97)
+	} else {
+		lift97AVX2(&rows, n, &lifting97)
 	}
 	return n
 }
 
-func interleaveWide(dst, a, b []int32) int {
-	n := wide(len(a))
-	if n > 0 {
-		interleaveAVX2(&dst[0], &a[0], &b[0], n)
+// across53Wide and across97Wide do a whole row, or nothing if it is too short for the
+// first vector to hold all that is mirrored at its start. They read behind the halves of
+// the row, and write in front of dst and behind it.
+func across53Wide(dst, lo, hi []int32, odd int) bool {
+	if !cpu.AVX2 || len(dst) < 16 {
+		return false
 	}
-	return n
+	blocks := ((len(dst)-1+odd)>>1 + 9) >> 3
+	_, _, _ = dst[:16*blocks-2-odd], lo[8*blocks-1-odd], hi[8*blocks-1]
+	across53AVX2(&dst[0], &lo[0], &hi[0], blocks, odd)
+	return true
+}
+
+func across97Wide(dst, lo, hi []float32, odd int) bool {
+	if !cpu.AVX2 || len(dst) < 16 {
+		return false
+	}
+	last := (len(dst) - 1 + odd) >> 1
+	if cpu.AVX512 {
+		blocks := (last + 18) >> 4
+		_, _, _ = dst[:32*blocks-4-odd], lo[16*blocks-1-odd], hi[16*blocks-1]
+		across97AVX512(&dst[0], &lo[0], &hi[0], blocks, odd, &lifting97)
+		return true
+	}
+	blocks := (last + 10) >> 3
+	_, _, _ = dst[:16*blocks], lo[8*blocks-1-odd], hi[8*blocks-1]
+	across97AVX2(&dst[0], &lo[0], &hi[0], blocks, odd, &lifting97)
+	return true
 }
 
 func scaleIntsWide(p []int32, scale float32) int {
