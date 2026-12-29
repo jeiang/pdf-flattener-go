@@ -54,9 +54,7 @@ func (d *doc) loadLayers() {
 		}
 	}
 	delete(off, 0)
-	if len(off) > 0 {
-		d.off = off
-	}
+	d.off = off
 }
 
 // visible tells whether content that belongs to v, a group or a membership

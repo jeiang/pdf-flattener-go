@@ -54,7 +54,7 @@ type doc struct {
 	crypt   *crypt
 	limit   int             // most bytes one stream may decode to
 	screen  bool            // show what viewers show, not what they print
-	off     map[uint32]bool // hidden optional content groups, nil if there are none
+	off     map[uint32]bool // hidden optional content groups, nil if the document has no groups
 
 	broken  atomic.Bool // an object was not where the table says
 	rebuilt bool
