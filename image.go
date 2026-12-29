@@ -75,6 +75,9 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		p.colors = p.colors[:n]
 	}
 	inData := d.intOr(v, "SMaskInData", 0)
+	if v.raw("ColorSpace").isNull() && len(im.Components) == 2 && im.Color.Channels == nil {
+		inData = 1 // no space with two colors can be meant
+	}
 	if inData != 1 && inData != 2 || p.mask || !v.raw("SMask").isNull() {
 		p.alpha = nil
 	}
