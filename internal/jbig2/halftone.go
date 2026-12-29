@@ -55,7 +55,7 @@ func (d *Decoder) halftone(b *Bitmap, f *fields, refs []uint32) error {
 	if f.short || patterns == nil || gw > maxSide || gh > maxSide || gw*gh > d.work {
 		return errCorrupt
 	}
-	b.fill(uint(flags >> 7))
+	d.fill(b, uint(flags>>7))
 	if gw == 0 || gh == 0 {
 		return nil
 	}

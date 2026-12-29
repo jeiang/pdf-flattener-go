@@ -86,11 +86,17 @@ func (l *layout) contextBit(x, y int) uint {
 	return uint(l.n0 + l.n1 + l.ahead2 - x)
 }
 
-// generic decodes a generic region into b, which must be clear.
+// generic decodes a generic region into b, whatever is in there before.
 func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	if b.W == 0 || b.H == 0 {
 		return
 	}
+	rows := d.genericRows(b, m, cx, g)
+	clear(b.pix[rows*b.stride:])
+}
+
+// genericRows returns how many rows there are before the data is exhausted.
+func (d *Decoder) genericRows(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) int {
 	l := &layouts[g.template]
 	var away []moved
 	home := g.places()
@@ -101,6 +107,7 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	}
 	repeat := uint(0)
 	if len(away) > 0 || g.skip != nil {
+		clear(b.pix)
 		for y := range b.H {
 			if g.typical {
 				repeat ^= m.Bit(&cx[l.typical])
@@ -111,15 +118,14 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 				copy(b.row(y), b.row(y-1))
 			}
 			if m.Exhausted() {
-				return
+				break
 			}
 		}
-		return
+		return b.H
 	}
 	states, p := (*[1 << 16]uint8)(cx[:1<<16]), l.placement()
 	if b.W <= 64 {
-		narrow(b, m, states, g.typical, l, &p)
-		return
+		return narrow(b, m, states, g.typical, l, &p)
 	}
 	s := &d.lines
 	s.begin(b.stride)
@@ -135,13 +141,14 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 		copy(b.row(y), s.row[1:])
 		s.row, s.up1, s.up2 = s.up2, s.row, s.up1
 		if m.Exhausted() {
-			return
+			return y + 1
 		}
 	}
+	return b.H
 }
 
 // narrow decodes a region whose rows are single words.
-func narrow(b *Bitmap, m *mq.Decoder, cx *[1 << 16]uint8, typical bool, l *layout, p *placement) {
+func narrow(b *Bitmap, m *mq.Decoder, cx *[1 << 16]uint8, typical bool, l *layout, p *placement) int {
 	var u [64 + 3]uint16
 	var up1, up2 uint64
 	mask := uint64(1)<<l.n0 - 1
@@ -160,9 +167,10 @@ func narrow(b *Bitmap, m *mq.Decoder, cx *[1 << 16]uint8, typical bool, l *layou
 		b.pix[y] = v
 		up2, up1 = up1, v
 		if m.Exhausted() {
-			return
+			return y + 1
 		}
 	}
+	return b.H
 }
 
 // placement tells how the pixels from above get into a context: a window with pixel

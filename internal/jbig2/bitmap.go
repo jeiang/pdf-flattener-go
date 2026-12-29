@@ -8,6 +8,7 @@ type Bitmap struct {
 	W, H   int
 	stride int
 	pix    []uint64
+	shared bool // pix is that of another bitmap
 }
 
 func (b *Bitmap) row(y int) []uint64 { return b.pix[y*b.stride : (y+1)*b.stride] }
@@ -39,6 +40,11 @@ func (b *Bitmap) fill(v uint) {
 
 // lastMask covers the pixels in the last word of a row of width w.
 func lastMask(w int) uint64 { return ^uint64(0) << (-w & 63) }
+
+// covers reports whether b has the same size as page and lies right on top of it.
+func (b *Bitmap) covers(page *Bitmap, x, y int) bool {
+	return x == 0 && y == 0 && b.W == page.W && b.H == page.H
+}
 
 // op is a combination operator.
 type op uint8

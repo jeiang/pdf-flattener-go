@@ -79,7 +79,11 @@ func TestGenericMatchesPixelByPixel(t *testing.T) {
 				w = 1 + r.Intn(70)
 			}
 			stride := (w + 63) / 64
-			got, want := &Bitmap{w, h, stride, make([]uint64, stride*h)}, &Bitmap{w, h, stride, make([]uint64, stride*h)}
+			got := &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
+			want := &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
+			for i := range got.pix {
+				got.pix[i] = 0x5555555555555555 // of an earlier use of the memory
+			}
 			g := &generic{template: int(seed & 3), typical: seed&16 != 0}
 			g.at = g.places()
 			var bits mq.Bits

@@ -126,15 +126,17 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 				widths = append(widths, width)
 				continue
 			}
-			b, err := d.bitmap(width, height)
+			b, err := d.outline(width, height)
 			if err != nil {
 				return nil, err
 			}
 			if !aggregate {
+				d.alloc(b)
 				d.generic(b, &m, d.gb, &g)
 				known = append(known, b)
 				continue
 			}
+			d.fill(b, 0)
 			parts, ok := value(&cai, countTable)
 			if !ok || parts < 1 {
 				return nil, errCorrupt
