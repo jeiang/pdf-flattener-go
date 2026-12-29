@@ -36,6 +36,7 @@ type Encoder struct {
 	waiting []*Run            // for that
 	count   int               // their tokens
 	codes   codebook
+	split   splitCodes
 }
 
 // codebook has for each table and symbol the code, with room below for the bits that follow,
@@ -154,7 +155,7 @@ func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 // does not depend on other runs.
 func (e *Encoder) Write(r *Run) {
 	if e.begun.Load() {
-		r.write(&e.codes)
+		r.write(e)
 	} else {
 		r.count()
 	}
@@ -177,10 +178,10 @@ func (r *Run) count() {
 	}
 }
 
-func (r *Run) write(codes *codebook) {
+func (r *Run) write(e *Encoder) {
 	r.written = true
 	for tokens := range slices.Chunk(r.tokens[r.alone:], writeSize) {
-		r.bits = append(r.bits, r.end.tokens(tokens, codes)...)
+		r.bits = append(r.bits, r.end.tokens(tokens, e)...)
 	}
 }
 
@@ -209,7 +210,7 @@ func (e *Encoder) Add(r *Run) {
 func (e *Encoder) Finish(all func(n int, do func(i int))) []byte {
 	if !e.begun.Load() {
 		e.begin(0)
-		all(len(e.waiting), func(i int) { e.waiting[i].write(&e.codes) })
+		all(len(e.waiting), func(i int) { e.waiting[i].write(e) })
 	}
 	e.flush()
 	if left := 8 - e.end.n; left < 8 {
@@ -284,6 +285,7 @@ func (e *Encoder) begin(spare uint32) {
 		}
 		e.define(byte(table>>1|table&1<<4), lens[1:], e.codes[at:at+256])
 	}
+	e.split.set(&e.codes)
 	e.out = append(e.out, 0xff, 0xda, 0, byte(6+2*e.Components), byte(e.Components))
 	for c := range e.Components {
 		e.out = append(e.out, byte(c+1), byte(e.kind(c)*0x11))
@@ -322,7 +324,7 @@ func (e *Encoder) flush() {
 			here = here[:r.alone]
 		}
 		for tokens := range slices.Chunk(here, writeSize) {
-			e.stuff(e.end.tokens(tokens, &e.codes))
+			e.stuff(e.end.tokens(tokens, e))
 		}
 		for b := range slices.Chunk(r.bits, packedSize) {
 			e.stuff(e.end.bytes(b))
@@ -336,8 +338,14 @@ func (e *Encoder) flush() {
 
 // tokens adds the codes for up to writeSize tokens. Like the others, it returns the bytes
 // that are full, which are good until the next call.
-func (p *packer) tokens(tokens []uint32, codes *codebook) []byte {
-	acc, n, at := p.acc, p.n, uint(0)
+func (p *packer) tokens(tokens []uint32, e *Encoder) []byte {
+	size, done := p.wide(tokens, e)
+	return p.rest(size, tokens[done:], &e.codes)
+}
+
+// rest adds those for the tokens that are left behind the first bytes in the buffer.
+func (p *packer) rest(size int, tokens []uint32, codes *codebook) []byte {
+	acc, n, at := p.acc, p.n, uint(size)
 	for ; len(tokens) >= 2; tokens = tokens[2:] {
 		a, b := tokens[0], tokens[1]
 		x, y := codes[a&(1<<tokenBits-1)], codes[b&(1<<tokenBits-1)]

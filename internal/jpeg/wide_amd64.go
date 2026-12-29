@@ -114,3 +114,46 @@ func (e *Encoder) stripWide(r *Run, planes [][]float32, stride int) bool {
 	}
 	return true
 }
+
+// splitCodes has most of the codebook in the form that writeAVX512 needs. The place of a symbol
+// is its lower half times 16 plus its upper half. Where there are none, behind 0, are those for
+// first coefficients. There is no place for others of more than 7 bits.
+type splitCodes struct {
+	low, high [2][128]uint8 // halves of the codes
+	size      [2][128]uint8 // or more than 127 if it does not fit into 16 bits
+}
+
+func (s *splitCodes) set(codes *codebook) {
+	if !cpu.AVX512 {
+		return
+	}
+	for kind := range 2 {
+		for i := range 128 {
+			symbol := acTable + i%16<<4 + i>>4
+			if i > 0 && i < 15 {
+				symbol = i - 1
+			}
+			c := codes[kind*chroma+symbol]
+			size := c >> 27
+			if size > 16 {
+				size = 0xff
+			}
+			s.low[kind][i], s.high[kind][i], s.size[kind][i] = uint8(c), uint8(c>>8), uint8(size)
+		}
+	}
+}
+
+// writeAVX512 writes the codes for blocks of 64 tokens to the start of p.buf, and up to 64
+// bytes more.
+//
+//go:noescape
+func writeAVX512(p *packer, e *Encoder, tokens *uint32, blocks int) (size int)
+
+// wide does so for most tokens. It returns how many bytes they take and how many there are.
+func (p *packer) wide(tokens []uint32, e *Encoder) (size, done int) {
+	blocks := len(tokens) / 64
+	if blocks == 0 || !cpu.AVX512 {
+		return 0, 0
+	}
+	return writeAVX512(p, e, &tokens[0], blocks), 64 * blocks
+}

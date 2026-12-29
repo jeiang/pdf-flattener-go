@@ -194,13 +194,29 @@ func TestStrips(t *testing.T) {
 
 // TestWrite compares the scan with one made bit by bit.
 func TestWrite(t *testing.T) {
+	defer func(v bool) { cpu.AVX512 = v }(cpu.AVX512)
+	vectors := cpu.AVX512
 	r := rand.New(rand.NewPCG(7, 8))
-	for range 500 {
+	for n := range 1000 {
+		cpu.AVX512 = vectors && n%2 == 0
 		tokens := make([]uint32, 1+r.IntN(3*writeSize/2))
 		few := 1 + r.IntN(200)
+		rare := 1 + r.IntN(300) // how seldom a coefficient has many bits
+		empty := r.IntN(100)    // how many percent are nothing
 		for i := range tokens {
-			s := uint32(r.IntN(few))
-			tokens[i] = r.Uint32()&(1<<(s&15)-1)<<16 | uint32(r.IntN(4))<<symbolBits | s
+			s, table := uint32(r.IntN(few)), uint32(r.IntN(4))<<symbolBits
+			if r.IntN(100) < empty {
+				s = 0
+			}
+			if table&acTable == 0 {
+				s = s & 15 % 12
+			} else if s&8 != 0 && r.IntN(rare) > 0 {
+				s &^= 8
+			}
+			if s&15 == 0 && s != zeros16 {
+				s = endOfBlock
+			}
+			tokens[i] = r.Uint32()&(1<<(s&15)-1)<<16 | table | s
 		}
 		e := Encoder{Width: 8, Height: 8, Components: 3}
 		e.Start(nil)
@@ -216,7 +232,7 @@ func TestWrite(t *testing.T) {
 		start := len(e.out)
 		for _, run := range e.waiting {
 			if r.IntN(4) > 0 {
-				run.write(&e.codes)
+				run.write(&e)
 			}
 		}
 		var want []byte
@@ -242,7 +258,7 @@ func TestWrite(t *testing.T) {
 			bit(1)
 		}
 		if got := e.Finish(all)[start:]; !bytes.Equal(got, append(want, 0xff, 0xd9)) {
-			t.Fatalf("%d tokens: got %x, want %x", len(tokens), got, want)
+			t.Fatalf("image %d, vectors %v: %d tokens give something else", n, cpu.AVX512, len(tokens))
 		}
 	}
 }
