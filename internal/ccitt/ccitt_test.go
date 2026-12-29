@@ -166,9 +166,9 @@ func firstDiff(a, b []byte) int {
 	return min(len(a), len(b))
 }
 
-// encode returns the Group 4 codes of rows whose black pixels are 1. It writes runs for
-// some changes that have a shorter code.
-func encode(rows []byte, columns int, rng *rand.Rand) (out []byte) {
+// encode returns the Group 4 codes of rows whose black pixels are 1, which start at byte
+// boundaries if align is set. It writes runs for some changes that have a shorter code.
+func encode(rows []byte, columns int, align bool, rng *rand.Rand) (out []byte) {
 	n := 0
 	put := func(code string) {
 		for _, c := range code {
@@ -227,6 +227,9 @@ func encode(rows []byte, columns int, rng *rand.Rand) (out []byte) {
 			}
 		}
 		above = row
+		if align {
+			n = len(out) * 8
+		}
 	}
 	put("000000000001000000000001")
 	return out
@@ -341,6 +344,13 @@ func checkNext(t *testing.T, d *Decoder, src []byte, p Params, limit int) {
 		at := firstDiff(got, want)
 		t.Fatalf("%+v: %d bytes, want %d, first difference in row %d at %d", p, len(got), len(want), at/stride, at%stride)
 	}
+	var pixels []byte
+	for _, part := range parts {
+		pixels = part.Append(pixels, stride)
+	}
+	if !bytes.Equal(pixels, want) {
+		t.Fatalf("%+v: Append gives other pixels, the first at %d", p, firstDiff(pixels, want))
+	}
 }
 
 func TestNext(t *testing.T) {
@@ -367,8 +377,8 @@ func TestNext(t *testing.T) {
 			columns, count = 2000+rng.IntN(2000), 1500 // several parts
 		}
 		want := picture(rng, columns, count)
-		p := Params{K: -1, Columns: columns, Rows: count, BlackIs1: true}
-		src := region.Put(encode(want, columns, rng))
+		p := Params{K: -1, Columns: columns, Rows: count, BlackIs1: true, ByteAlign: seed%5 == 0}
+		src := region.Put(encode(want, columns, p.ByteAlign, rng))
 		if got := raster(t, all(&d, src, p, 1<<30), (columns+7)/8); !bytes.Equal(got, want) {
 			t.Fatalf("seed %d: %d rows of %d pixels differ", seed, count, columns)
 		}

@@ -187,14 +187,35 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 	size := (p.Columns + 7) / 8
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
-	if size*p.Rows >= leastRows && c.Start(data, p, d.limit) {
+	if !c.Start(data, p, d.limit) {
+		out, _, _ = c.Decode(getBuf(p.Rows*size+size+64), data, p, d.limit)
+		return out, 0
+	}
+	var part ccitt.Part
+	parts := 0
+	next := func() flate.Sparse {
+		part = c.Next()
+		parts++
+		return flate.Sparse(part)
+	}
+	if size*p.Rows >= leastRows {
 		buf := getBuf(2*len(data) + 4096)
-		if out, ok := s.enc.Sparse(buf, size+1, func() flate.Sparse { return flate.Sparse(c.Next()) }); ok {
+		if out, ok := s.enc.Sparse(buf, size+1, next); ok {
 			return out, p.Columns
 		}
 		putBuf(buf)
 	}
-	out, _, _ = c.Decode(getBuf(p.Rows*size+size+64), data, p, d.limit)
+	if parts > 1 {
+		c.Start(data, p, d.limit)
+	}
+	if parts != 1 {
+		next()
+	}
+	out = part.Append(getBuf(p.Rows*size+size+64), size)
+	for !part.Last {
+		next()
+		out = part.Append(out, size)
+	}
 	return out, 0
 }
 

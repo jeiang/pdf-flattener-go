@@ -25,6 +25,32 @@ type Part struct {
 	Last bool
 }
 
+// Append appends the pixels of the rows, of stride bytes each, to those of the parts before.
+func (p Part) Append(dst []byte, stride int) []byte {
+	pos, val := p.Pos, p.Val[:len(p.Pos)]
+	for i := 0; i < len(pos); {
+		tag, from, start := val[i], int(pos[i])+1, len(dst)
+		i++
+		if tag == tagSub {
+			last := uint8(0)
+			for x := range stride {
+				if i < len(pos) && int(pos[i]) == from+x {
+					last += val[i]
+					i++
+				}
+				dst = append(dst, last)
+			}
+			continue
+		}
+		dst = append(dst, dst[start-stride:]...)
+		row := dst[start:]
+		for ; i < len(pos) && int(pos[i])-from < len(row); i++ {
+			row[int(pos[i])-from] += val[i]
+		}
+	}
+	return dst
+}
+
 // list holds the bytes of a part, and what is to become some of them: spans of pixels that
 // differ from those above, in order. A span lies between a change above and one in its row.
 // The pixels are black in the row if its change comes first and is one to black, or if
@@ -44,10 +70,10 @@ const (
 )
 
 // Start prepares Next for Group 4 data. It reports whether Next can deal with it, which
-// it can unless rows are aligned, their number is unknown, or they are very wide.
+// it can unless the number of rows is unknown or they are very wide.
 func (d *Decoder) Start(src []byte, p Params, limit int) bool {
 	stride := (p.Columns + 7) / 8
-	if p.K >= 0 || p.ByteAlign || p.Columns <= 0 || p.Columns > widest || p.Rows <= 0 || p.Rows > limit/stride {
+	if p.K >= 0 || p.Columns <= 0 || p.Columns > widest || p.Rows <= 0 || p.Rows > limit/stride {
 		return false
 	}
 	d.reset(src, p.Columns)
@@ -59,7 +85,7 @@ func (d *Decoder) Start(src []byte, p Params, limit int) bool {
 	if !p.BlackIs1 {
 		d.tables = &rowTables[1]
 	}
-	d.width, d.left, d.first, d.over = stride+1, p.Rows, true, false
+	d.width, d.left, d.first, d.over, d.align = stride+1, p.Rows, true, false, p.ByteAlign
 	d.at, d.size, d.spans, d.listed = 1, 0, 0, 0
 	d.tagAbove, d.tagHere = -1, -2
 	if !p.BlackIs1 {
@@ -119,6 +145,8 @@ func (d *Decoder) nextRow() {
 			d.over = true
 		} else if ok, _ := d.row2D(); !ok {
 			d.over = true
+		} else if d.align {
+			d.nextByte()
 		}
 	}
 	if d.first {
@@ -182,23 +210,17 @@ func (d *Decoder) pixels(base, lo, hi int, black bool) {
 
 // listFirst lists the bytes of the first row, filtered with itself moved by a byte.
 func (d *Decoder) listFirst() {
-	row := make([]uint8, d.width-1)
-	black := d.tables.piece[7<<4] // of all pixels
-	for i := lead; i < d.ncur; i += 2 {
-		for x := d.cur[i]; x < d.cur[i+1]; x++ {
-			row[x>>3] |= 0x80 >> (x & 7)
-		}
+	white := uint64(0)
+	if d.tables == &rowTables[1] {
+		white = ^white
 	}
 	d.put(d.at-1, tagSub)
 	last := uint8(0)
-	for i, v := range row {
-		if black != 0xff {
-			v = ^v
-		}
+	for i, v := range d.emit(nil, d.width-1, white) {
 		if v != last {
 			d.put(d.at+i, v-last)
+			last = v
 		}
-		last = v
 	}
 }
 

@@ -50,6 +50,7 @@ type Decoder struct {
 	left   int  // rows to go
 	first  bool // the first row is to come
 	over   bool // no row is left in the data
+	align  bool // rows start at byte boundaries
 
 	spans, listed     int   // how many there are, and how many of them became bytes
 	base              int   // position in the part that spans count from
@@ -68,6 +69,12 @@ func (d *Decoder) reset(src []byte, columns int) {
 	d.ref[0], d.ref[1], d.cur[0], d.cur[1] = -1, -1, -1, -1
 	d.close(d.ref, lead)
 	d.nref = lead
+	words := columns/64 + 1
+	if cap(d.row) < words {
+		d.row = make([]uint64, words)
+	}
+	d.row = d.row[:words]
+	clear(d.row)
 }
 
 func (d *Decoder) refill() {
@@ -97,7 +104,8 @@ func (d *Decoder) skip(n uint) {
 	d.n -= n
 }
 
-func (d *Decoder) align() { d.skip(d.n & 7) }
+// nextByte skips the rest of the current one.
+func (d *Decoder) nextByte() { d.skip(d.n & 7) }
 
 // Decode appends the rows in src to dst, each padded to whole bytes, up to limit bytes.
 // It returns the position in src after the last row. When the data ends before
@@ -107,20 +115,13 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 		return dst, 0, ErrCorrupt
 	}
 	d.reset(src, p.Columns)
-	words := p.Columns/64 + 1
-	if cap(d.row) < words {
-		d.row = make([]uint64, words)
-	}
-	d.row = d.row[:words]
-	clear(d.row)
-
 	stride := (p.Columns + 7) / 8
 	white := ^uint64(0)
 	if p.BlackIs1 {
 		white = 0
 	}
 	start := len(dst)
-	if n := p.Rows*stride + 8*words + 8; cap(dst)-len(dst) < n {
+	if n := p.Rows*stride + 8*len(d.row) + 8; cap(dst)-len(dst) < n {
 		dst = append(make([]byte, 0, len(dst)+n), dst...)
 	}
 	most := p.Rows
@@ -170,7 +171,7 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 				break
 			}
 		} else if p.ByteAlign {
-			d.align()
+			d.nextByte()
 		}
 		if p.K >= 0 {
 			if d.eol() && d.returnToControl(p.K) {
@@ -403,7 +404,7 @@ func (d *Decoder) row1D() bool {
 	return true
 }
 
-// run reads the length of a white (0) or black (1) run.
+// run reads the length of a white (0) or black (1) run, which ends with the row at the latest.
 func (d *Decoder) run(color int) (int32, bool) {
 	total := int32(0)
 	for {
@@ -426,12 +427,9 @@ func (d *Decoder) run(color int) (int32, bool) {
 		}
 		d.skip(n)
 		r := int32(e >> 4)
-		total += r
+		total = min(total+r, d.columns)
 		if r < 64 {
 			return total, true
-		}
-		if total > 1<<25 {
-			return 0, false
 		}
 	}
 }

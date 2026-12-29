@@ -111,14 +111,14 @@
 	SHLL  $6, AX \
 	ADDL  AX, LEN \
 	CMPL  LEN, columns-80(SP) \
-	JGE   leave \
+	CMOVLGT columns-80(SP), LEN \
 	REFILL \
 	CMPQ  SI, limit-8(SP) \
 	JHI   leave \
 	JMP   NEXT
 
 // func rowsAVX2(d *Decoder) (swapped bool)
-TEXT ·rowsAVX2(SB), NOSPLIT, $112-9
+TEXT ·rowsAVX2(SB), NOSPLIT, $120-9
 	MOVQ         d+0(FP), AX
 	MOVB         $0, swapped+8(FP)
 	MOVQ         Decoder_src(AX), SI
@@ -148,6 +148,8 @@ TEXT ·rowsAVX2(SB), NOSPLIT, $112-9
 	MOVL         R10, tagAbove-88(SP)
 	MOVL         Decoder_tagHere(AX), R10
 	MOVL         R10, tagHere-96(SP)
+	MOVBLZX      Decoder_align(AX), R10
+	MOVL         R10, align-112(SP)
 	MOVL         Decoder_columns(AX), R10
 	MOVL         R10, columns-80(SP)
 	VMOVD        R10, X1
@@ -215,12 +217,12 @@ run1:
 run2:
 	RUN(more2)
 	ADDL AX, R14
-	CMPL R14, BP
-	JLE  leave
 	CMPL BP, -4(R9)
 	JLE  leave
 	CMPL R14, columns-80(SP)
 	JGE  end
+	CMPL R14, BP
+	JLE  leave
 	MOVL BP, (R9)
 	MOVL R14, 4(R9)
 	CMPL BP, -4(R8)
@@ -396,6 +398,10 @@ close:
 	MOVQ    R9, row-32(SP)
 
 closed:
+	CMPL align-112(SP), $0
+	JNE  nextByte
+
+ready:
 	ADDL width-72(SP), R11
 	DECQ left-64(SP)
 	JEQ  out
@@ -415,6 +421,13 @@ closed:
 	DECL  CX
 	TAG
 	JMP   closed
+
+nextByte:
+	MOVL  CX, AX
+	ANDL  $7, AX
+	SHLXQ AX, BX, BX
+	SUBL  AX, CX
+	JMP   ready
 
 leave:
 	// Go does this row.
