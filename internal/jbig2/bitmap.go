@@ -102,6 +102,12 @@ func (b *Bitmap) combine(src *Bitmap, x, y int, o op) {
 	firstMask, endMask := ^uint64(0)>>(x0&63), lastMask(x1)
 	for yy := y0; yy < y1; yy++ {
 		s, d := src.row(yy-y), b.row(yy)
+		if o == opOr && last > first {
+			d[first] |= fetch(s, first<<6-x) & firstMask
+			d[last] |= fetch(s, last<<6-x) & endMask
+			orShifted(d[first+1:last], s, (first+1)<<6-x)
+			continue
+		}
 		for i := first; i <= last; i++ {
 			mask := ^uint64(0)
 			if i == first {
@@ -124,6 +130,28 @@ func (b *Bitmap) combine(src *Bitmap, x, y int, o op) {
 				d[i] = d[i]&^mask | v
 			}
 		}
+	}
+}
+
+// orShifted draws the pixels of src from bit offset off on over dst. src has all of them.
+func orShifted(dst, src []uint64, off int) {
+	if len(dst) == 0 {
+		return
+	}
+	src = src[off>>6:]
+	r := uint(off & 63)
+	if r == 0 {
+		src = src[:len(dst)]
+		for i, v := range src {
+			dst[i] |= v
+		}
+		return
+	}
+	v := src[0]
+	src = src[1:][:len(dst)]
+	for i, next := range src {
+		dst[i] |= v<<r | next>>(64-r)
+		v = next
 	}
 }
 
