@@ -218,7 +218,7 @@ func TestRowKernels(t *testing.T) {
 	}
 	r := rand.New(rand.NewPCG(9, 9))
 	for name, f := range kernels {
-		for n := 1; n < 300; n++ {
+		for n := range 300 {
 			got := make([][rows][]int32, len(levels))
 			for k := range rows {
 				v := make([]int32, n)

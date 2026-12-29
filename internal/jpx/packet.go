@@ -9,6 +9,7 @@ import (
 const (
 	maxBlocks    = 1 << 24 // code-blocks in one tile
 	maxPrecincts = 1 << 22 // precincts in all tiles beyond one for each byte of data
+	maxIdle      = 1 << 24 // packets to go over again, shared by the tiles
 )
 
 // block is the state of a code-block between packets.
@@ -446,11 +447,20 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 		h.b = t.data
 	}
 	pos := 0
+	// Going over packets takes time also where an earlier progression had them.
+	share := float64(t.x1-t.x0) / float64(cs.x1-cs.x0) * float64(t.y1-t.y0) / float64(cs.y1-cs.y0)
+	idle := 64*(len(t.data)+len(headers)) + 1024 + int(share*maxIdle)
+	pass := func(n int) error {
+		if idle -= n; idle < 0 {
+			return ErrTruncated
+		}
+		return nil
+	}
 	take := func(c *tileComp, res *resolution, k, layer int) error {
 		if int(res.precincts[k].layer) != layer {
-			return nil // read under an earlier progression
+			return pass(1)
 		}
-		if pos >= len(t.data) && len(headers) == 0 {
+		if pos >= len(t.data) && len(headers) == 0 || h.pos >= len(h.b) {
 			return ErrTruncated
 		}
 		var err error
@@ -469,7 +479,7 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 			levels = max(levels, t.comps[i].levels+1)
 		}
 		v.res1 = min(v.res1, levels)
-		if err := t.progress(cs, v, take); err != nil {
+		if err := t.progress(cs, v, pass, take); err != nil {
 			if err == ErrTruncated {
 				t.truncated = true
 				return nil
@@ -480,9 +490,12 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 	return nil
 }
 
-func (t *tile) progress(cs *codestream, v volume, take func(c *tileComp, res *resolution, k, layer int) error) error {
+func (t *tile) progress(cs *codestream, v volume, pass func(n int) error, take func(c *tileComp, res *resolution, k, layer int) error) error {
 	// all takes a layer of every precinct of a resolution level.
 	all := func(r, layer int) error {
+		if err := pass(1 + max(0, v.comp1-v.comp0)); err != nil {
+			return err
+		}
 		for i := v.comp0; i < v.comp1; i++ {
 			c := &t.comps[i]
 			if r >= len(c.res) {
@@ -531,6 +544,9 @@ func (t *tile) progress(cs *codestream, v volume, take func(c *tileComp, res *re
 				steps = append(steps, s)
 			}
 		}
+	}
+	if err := pass(1 + len(steps)); err != nil {
+		return err
 	}
 	slices.SortStableFunc(steps, func(a, b step) int {
 		byRes, byComp := cmp.Compare(a.r, b.r), cmp.Compare(a.comp, b.comp)

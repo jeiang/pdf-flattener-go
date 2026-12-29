@@ -95,10 +95,10 @@ func lift97StepWide(dst, a, b []float32, f float32) int {
 
 // lift97Wide also changes what is behind the rows.
 func lift97Wide(r0, r1, r2, r3, r4, r5 []float32) int {
-	if !cpu.AVX2 {
+	n := len(r0)
+	if !cpu.AVX2 || n == 0 {
 		return 0
 	}
-	n := len(r0)
 	all := (n + 15) &^ 15
 	_, _, _, _, _, _ = r0[:all], r1[:all], r2[:all], r3[:all], r4[:all], r5[:all]
 	rows := [6]*float32{&r0[0], &r1[0], &r2[0], &r3[0], &r4[0], &r5[0]}
