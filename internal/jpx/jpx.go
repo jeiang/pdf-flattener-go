@@ -3,6 +3,7 @@ package jpx
 
 import (
 	"math"
+	"slices"
 	"sync"
 )
 
@@ -71,6 +72,9 @@ type decoder struct {
 	data []byte  // a codeword segment
 	slab []int32 // what ints hands out
 	used int
+
+	strip []int32 // for a reader
+	jobs  []job
 }
 
 var decoders = sync.Pool{New: func() any { return new(decoder) }}
@@ -143,9 +147,7 @@ func (cs *codestream) read(n int) (*tile, error) {
 	case 1:
 		t.data = parts.bodies[0]
 	default:
-		for _, b := range parts.bodies {
-			t.data = append(t.data, b...)
-		}
+		t.data = slices.Concat(parts.bodies...)
 	}
 	if uint64(len(t.data)) > math.MaxUint32 {
 		return nil, ErrTooLarge

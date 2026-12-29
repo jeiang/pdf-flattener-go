@@ -332,9 +332,12 @@ func (d *Decoding) Reader() *Reader {
 	im, cs := d.im, d.im.cs
 	r := &Reader{dec: d, d: decoders.Get().(*decoder), open: make([]*tile, cs.across), comps: make([][]row, cs.across), n: -1}
 	d.readers.Add(1)
+	r.jobs = r.d.jobs
 	r.strip.Stride = (im.Width + 7) &^ 7
-	for range cs.comps {
-		p := make([]int32, d.height*r.strip.Stride)
+	n := d.height * r.strip.Stride
+	r.d.strip = slices.Grow(r.d.strip[:0], n*len(cs.comps))
+	for i := range cs.comps {
+		p := r.d.strip[i*n : (i+1)*n]
 		r.strip.Planes, r.strip.Floats = append(r.strip.Planes, p), append(r.strip.Floats, floats(p))
 	}
 	for col := range cs.across + 1 {
@@ -343,9 +346,11 @@ func (d *Decoding) Reader() *Reader {
 	return r
 }
 
-// Close ends the use of the reader.
+// Close ends the use of the reader and of its strips.
 func (r *Reader) Close() {
 	r.dec.readers.Add(-1)
+	clear(r.jobs[:cap(r.jobs)]) // for the pool not to hold tiles
+	r.d.jobs = r.jobs[:0]
 	decoders.Put(r.d)
 	r.d = nil
 }
