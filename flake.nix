@@ -25,6 +25,7 @@
             mupdf
             poppler-utils
             ghostscript
+            pdfcpu
             jbig2enc
             jbig2dec
             openjpeg
