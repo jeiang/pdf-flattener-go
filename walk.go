@@ -162,6 +162,10 @@ func (h *held) val(i int) val {
 func (w *walker) object(v val, k kind, r *rec) {
 	h := held{v: v}
 	end := w.dict(v.b, v.i+2, k, 0, &h)
+	if k == kRes { // whatever else the object is: some are streams or nodes of the page tree
+		w.out = append(w.out, ">>"...)
+		return
+	}
 	var raw []byte
 	if v.num != 0 {
 		raw, r.stream = w.d.rawStream(v.b, end, h.val(h.length))
@@ -234,10 +238,8 @@ func (w *walker) rule(k kind, key []byte) (kind, hold) {
 			return kMap, keepKey
 		case "Properties":
 			return kProps, keepKey
-		case "ProcSet":
-			return kAny, dropKey
 		}
-		return kAny, keepKey
+		return kAny, dropKey
 	}
 	switch string(key) {
 	case "Metadata", "PieceInfo", "LastModified", "StructParent", "StructParents", "Parent",
