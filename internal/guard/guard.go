@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || darwin
 
 // Package guard places test data where reading past its end faults.
 package guard

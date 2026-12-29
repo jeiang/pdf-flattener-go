@@ -1,3 +1,5 @@
+//go:build unix
+
 // Command speed measures flattening of documents that are already in memory, or with -out
 // from file to file.
 //
