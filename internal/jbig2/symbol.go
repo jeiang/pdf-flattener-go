@@ -73,7 +73,7 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 	var m mq.Decoder
 	r := &bitReader{src: f.b}
 	if !huff {
-		m.Reset(f.b)
+		d.start(&m, f.b)
 	}
 	var cdh, cdw, cex, cai intContext
 	idBits := log2(inputs + count)

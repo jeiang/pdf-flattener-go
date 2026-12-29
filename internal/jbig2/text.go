@@ -201,7 +201,7 @@ func (d *Decoder) refineHuffman(b, ref *Bitmap, dx, dy int, r *bitReader, length
 		return errCorrupt
 	}
 	var m mq.Decoder
-	m.Reset(data[:size])
+	d.start(&m, data[:size])
 	d.refine(b, ref, dx, dy, &m, pixels, f)
 	r.skip(size)
 	return nil

@@ -11,12 +11,19 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/guard"
 )
 
+func unstuffed(src []byte) []byte {
+	var b Bits
+	b.Start(nil)
+	b.Add(src)
+	return b.End()
+}
+
 // The test sequence of T.88, H.2.
 func TestStandardSequence(t *testing.T) {
 	want, _ := hex.DecodeString("00020051000000C00352872AAAAAAAAA82C02000FCD79EF6BF7FED904F46A3BF")
 	data, _ := hex.DecodeString("84C73BFCE1A1430402200000410DBB86F4317FFF88FF37471ADB6ADFFFAC")
 	var m Decoder
-	m.Reset(data)
+	m.Reset(unstuffed(data))
 	var cx uint8
 	got := make([]byte, 32)
 	for i := range 256 {
@@ -119,7 +126,7 @@ func FuzzAgainstReference(f *testing.F) {
 		}
 		var m Decoder
 		var r reference
-		m.Reset(src)
+		m.Reset(unstuffed(src))
 		r.reset(src)
 		var c1 [256]uint8
 		var c2 [256]referenceState
@@ -140,6 +147,7 @@ func FuzzAgainstReference(f *testing.F) {
 						t.Fatalf("run of %d after symbol %d is wrong", k, i)
 					}
 				}
+				m.Load(m.Save())
 			}
 		}
 	})
@@ -151,7 +159,7 @@ func TestWide(t *testing.T) {
 		t.Skip("no vector code here")
 	}
 	defer func() { cpu.AVX2 = true }()
-	region, contexts, output := guard.New(400), guard.New(2*300), guard.New(8*8)
+	region, contexts, output := guard.New(500), guard.New(2*300), guard.New(8*8)
 	for seed := range int64(3000) {
 		r := rand.New(rand.NewSource(seed))
 		src := make([]byte, r.Intn(400))
@@ -163,7 +171,7 @@ func TestWide(t *testing.T) {
 				src[i] = 0xff >> (i & 1)
 			}
 		}
-		src = region.Put(src)
+		src = region.Put(unstuffed(src))
 		bits := 2 + seed%3
 		mask := uint64(1)<<bits - 1
 		spread := 1 + r.Intn(1<<(16-bits))
@@ -189,7 +197,7 @@ func TestWide(t *testing.T) {
 			if last[0] != last[1] || !slices.Equal(rows[0], rows[1]) {
 				t.Fatalf("seed %d, round %d: %d symbols from %d on are %x, want %x", seed, round, n, x, rows[1], rows[0])
 			}
-			if a, b := &decoders[0], &decoders[1]; a.D != b.D || a.s != b.s || a.t != b.t || a.ct != b.ct || a.pos != b.pos || a.over != b.over {
+			if a, b := &decoders[0], &decoders[1]; a.D != b.D || a.s != b.s || a.t != b.t || a.ct != b.ct || a.pos != b.pos {
 				t.Fatalf("seed %d, round %d: decoder is %+v, want %+v", seed, round, *b, *a)
 			}
 			if states[0] != states[1] {

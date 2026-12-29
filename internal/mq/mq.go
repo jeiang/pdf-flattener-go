@@ -15,6 +15,7 @@
 package mq
 
 import (
+	"encoding/binary"
 	"math/bits"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
@@ -24,9 +25,9 @@ const (
 	scale = 47 // position of the lowest bit of A
 	half  = int64(0x8000) << scale
 
-	// Bytes made up past the end before the data counts as exhausted. Encoders may
-	// drop trailing bytes that these stand for, so there can be many.
-	maxOver = 1 << 16
+	// Bits past the end before the data counts as exhausted. Encoders may drop trailing
+	// bytes that these stand for, so there can be many.
+	maxOver = 1 << 19
 )
 
 // Decoder is the state between symbols. D belongs to the caller while it decodes.
@@ -34,58 +35,50 @@ type Decoder struct {
 	D    int64
 	t, s int64
 	src  []byte
-	pos  int
+	pos  int // of the next byte to read, which may be past the end
 	ct   int // bits of C known below scale
-	over int // bytes made up after the end of the data
-	bare bool
 }
 
-// Reset starts decoding src.
-func (m *Decoder) Reset(src []byte) { m.reset(src, false) }
-
-// ResetBits starts decoding src, which has no bits that are stuffed in after bytes of ones.
-func (m *Decoder) ResetBits(src []byte) { m.reset(src, true) }
-
-func (m *Decoder) reset(src []byte, bare bool) {
-	*m = Decoder{s: half, src: src, ct: -15, bare: bare}
+// Reset starts decoding src, which comes from a Bits.
+func (m *Decoder) Reset(src []byte) {
+	*m = Decoder{s: half, src: src, ct: -15}
 	m.fill()
 	m.t = max(m.s, half)
 	m.D = half - m.t
 }
 
-// Exhausted reports whether decoding has gone well past the end of the data.
-func (m *Decoder) Exhausted() bool { return m.over > maxOver }
+// Save returns the registers as the standard has them, A and the 16 bits of C that are
+// compared with it, and the position in the data of the bit after these.
+func (m *Decoder) Save() (a, c uint16, at int) {
+	x := m.D + m.t
+	return uint16(x >> scale), uint16((x - m.s) >> scale), m.at()
+}
 
-// Pos returns how many bytes of the data have been read.
-func (m *Decoder) Pos() int { return m.pos }
+// Load makes the decoder go on from there.
+func (m *Decoder) Load(a, c uint16, at int) {
+	r := uint(at & 7)
+	last := m.src[min(at>>3, len(m.src)-1)] & (0xff >> r)
+	m.s = (int64(a)-int64(c))<<scale - int64(last)<<(scale-8+r)
+	m.pos, m.ct = at>>3+1, 8-int(r)
+	m.fill()
+	m.t = max(m.s, half)
+	m.D = int64(a)<<scale - m.t
+}
+
+// Exhausted reports whether decoding has gone well past the end of the data.
+func (m *Decoder) Exhausted() bool { return m.at() > 8*len(m.src)+maxOver }
+
+// at returns the position of the first bit that is not in the upper 16 bits of C.
+func (m *Decoder) at() int { return 8*m.pos - m.ct }
 
 // fill moves bytes into C, whose bits count negatively in s.
 func (m *Decoder) fill() {
-	for m.ct <= scale-8 {
-		b, width := int64(0xff), 8
-		if m.pos < len(m.src) {
-			b = int64(m.src[m.pos])
-			if !m.bare && m.pos > 0 && m.src[m.pos-1] == 0xff {
-				if b > 0x8f {
-					b = 0xff // a marker, which ends the data without being part of it
-					m.over++
-				} else {
-					width = 7
-					m.pos++
-				}
-			} else {
-				m.pos++
-			}
-		} else {
-			m.over++
-		}
-		m.s -= b << (scale - width - m.ct)
-		m.ct += width
-	}
-	if m.s <= 0 {
-		// C has reached A, which only broken data does. Set all bits below A instead.
-		m.s = 1 << (scale - m.ct)
-	}
+	v := binary.BigEndian.Uint64(m.src[min(m.pos, len(m.src)-8):])
+	room := uint(scale - m.ct)
+	n := room >> 3
+	m.s -= int64(v >> (64 - 8*n) << (room & 7))
+	m.pos += int(n)
+	m.ct += int(8 * n)
 }
 
 // Slow finishes a symbol for which D became negative.

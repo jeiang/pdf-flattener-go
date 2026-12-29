@@ -439,7 +439,7 @@ func (t *coder) decode(style uint8, planes int, next func(limit int) ([]byte, in
 		case t.wide:
 			t.arith.start(data)
 		default:
-			t.m.ResetBits(data)
+			t.m.Reset(data)
 		}
 		for ; n > 0; n-- {
 			plane := planes - 1 - (pass+2)/3

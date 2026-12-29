@@ -3,11 +3,6 @@
 #include "go_asm.h"
 #include "textflag.h"
 
-DATA ones<>+0(SB)/8, $0x0101010101010101
-GLOBL ones<>(SB), RODATA|NOPTR, $8
-DATA tops<>+0(SB)/8, $0x8080808080808080
-GLOBL tops<>(SB), RODATA|NOPTR, $8
-
 // Registers of the kernels:
 //
 //	R8 D, or A while a symbol is finished; R9 T, R10 S
@@ -93,8 +88,7 @@ enter:                                          \
 	INCQ    BP                              \
 	JNZ     loop                            \
 done:                                           \
-	MOVQ    part-16(SP), BX                 \
-	ADDQ    BP, BX                          \ // how many symbols there are
+	MOVQ    part-16(SP), BX                 \ // how many symbols there are
 	MOVQ    x+48(FP), DX                    \
 	MOVQ    DX, R13                         \
 	SHRQ    $6, R13                         \
@@ -114,11 +108,8 @@ done:                                           \
 	ORQ     R13, 8(R14)                     \
 	ADDQ    BX, DX                          \
 	MOVQ    DX, x+48(FP)                    \
-	CMPQ    ct-8(SP), $0                    \
-	JLT     leave                           \
 	CMPQ    n+24(FP), $0                    \
 	JNE     part                            \
-leave:                                          \
 	MOVQ    m+0(FP), AX                     \
 	MOVQ    ct-8(SP), R11                   \
 	MOVQ    R8, Decoder_D(AX)               \
@@ -126,10 +117,7 @@ leave:                                          \
 	MOVQ    R10, Decoder_s(AX)              \
 	MOVQ    R11, Decoder_ct(AX)             \
 	SHRQ    $3, R12                         \
-	MOVQ    n+24(FP), DX                    \
-	SUBQ    BP, DX                          \
 	MOVQ    R12, after+56(FP)               \
-	MOVQ    DX, left+64(FP)                 \
 	RET                                     \
 	PCALIGN $64                             \
 slow:                                           \
@@ -198,48 +186,36 @@ fill:                                           \
 	MOVQ    m+0(FP), R9                     \
 	MOVQ    Decoder_pos(R9), DX             \
 	MOVQ    Decoder_src+8(R9), R13          \
-	SUBQ    DX, R13                         \
-	CMPQ    R13, $7                         \
-	JLT     hard                            \
-	MOVQ    Decoder_src(R9), R13            \
-	MOVQ    -1(R13)(DX*1), R13              \ // the last byte read and seven more
-	MOVQ    R13, R14                        \
-	NOTQ    R14                             \
-	SUBQ    ones<>(SB), R14                 \
-	ANDQ    R13, R14                        \
-	TESTQ   tops<>(SB), R14                 \
-	JNZ     hard                            \ // one of them may be 0xff
-	BSWAPQ  R13                             \
-	SHLQ    $8, R13                         \
+	SUBQ    $8, R13                         \
+	CMPQ    DX, R13                         \
+	CMOVQLT DX, R13                         \ // past the end is what is at the end
+	ADDQ    Decoder_src(R9), R13            \
+	MOVBEQ  (R13), R13                      \
 	MOVL    $47, R14                        \
 	SUBL    ct-8(SP), R14                   \
 	MOVL    R14, R15                        \
 	ANDL    $7, R14                         \ // how far the lowest byte lies above scale
 	ANDL    $-8, R15                        \ // bits to read
 	ADDQ    R15, ct-8(SP)                   \
-	MOVL    R15, R9                         \
-	SHRL    $3, R9                          \
-	ADDQ    R9, DX                          \
+	SHRL    $3, R15                         \
+	ADDQ    R15, DX                         \
+	MOVQ    DX, Decoder_pos(R9)             \
+	SHLL    $3, R15                         \
 	NEGL    R15                             \
 	SHRXQ   R15, R13, R13                   \
 	SHLXQ   R14, R13, R13                   \
 	SUBQ    R13, R10                        \
-	MOVQ    m+0(FP), R9                     \
-	MOVQ    DX, Decoder_pos(R9)             \
 	MOVQ    $(1<<62), R9                    \
-	JMP     filled                          \
-hard:                                           \
-	INCQ    BP                              \
-	JMP     done
+	JMP     filled
 
-// func pixels4AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64, left int)
-TEXT ·pixels4AVX2(SB), NOSPLIT, $32-72
+// func pixels4AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64)
+TEXT ·pixels4AVX2(SB), NOSPLIT, $32-64
 	PIXELS(SHRXQ, WORD4, NEXT4, MOVQ, 15)
 
-// func pixels3AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64, left int)
-TEXT ·pixels3AVX2(SB), NOSPLIT, $32-72
+// func pixels3AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64)
+TEXT ·pixels3AVX2(SB), NOSPLIT, $32-64
 	PIXELS(SHRXQ, WORD3, NEXT3, MOVQ, 7)
 
-// func pixels2AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64, left int)
-TEXT ·pixels2AVX2(SB), NOSPLIT, $32-72
+// func pixels2AVX2(m *Decoder, cx *[1 << 16]uint8, u *uint16, n int, before uint64, row *uint64, x int) (after uint64)
+TEXT ·pixels2AVX2(SB), NOSPLIT, $32-64
 	PIXELS(SHRXL, WORD2, NEXT3, MOVL, 3)

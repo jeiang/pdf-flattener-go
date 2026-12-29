@@ -82,7 +82,10 @@ func TestGenericMatchesPixelByPixel(t *testing.T) {
 			got, want := &Bitmap{w, h, stride, make([]uint64, stride*h)}, &Bitmap{w, h, stride, make([]uint64, stride*h)}
 			g := &generic{template: int(seed & 3), typical: seed&16 != 0}
 			g.at = g.places()
-			data = region.Put(data[:r.Intn(len(data))])
+			var bits mq.Bits
+			bits.Start(nil)
+			bits.Add(data[:r.Intn(len(data))])
+			data = region.Put(bits.End())
 			var m1, m2 mq.Decoder
 			m1.Reset(data)
 			m2.Reset(data)
@@ -103,7 +106,9 @@ func TestGenericMatchesPixelByPixel(t *testing.T) {
 					t.Fatalf("seed %d, vectors %v: row %d of template %d, %d wide, is\n%064b\nwant\n%064b", seed, wide, y, g.template, w, got.row(y), want.row(y))
 				}
 			}
-			if m1.D != m2.D || m1.Pos() != m2.Pos() || !slices.Equal(cx1, cx2) {
+			a1, c1, at1 := m1.Save()
+			a2, c2, at2 := m2.Save()
+			if a1 != a2 || c1 != c2 || at1 != at2 || !slices.Equal(cx1, cx2) {
 				t.Fatalf("seed %d, vectors %v: the decoder is in another state", seed, wide)
 			}
 		}

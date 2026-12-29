@@ -24,7 +24,7 @@ func (d *Decoder) patterns(s *segment) (*result, error) {
 		g.at = g.places()
 		g.at[0] = offset{int16(-w), 0}
 		var m mq.Decoder
-		m.Reset(f.b)
+		d.start(&m, f.b)
 		d.gb = d.contexts(d.gb, 1<<16)
 		d.generic(all, &m, d.gb, &g)
 	}
@@ -85,7 +85,7 @@ func (d *Decoder) halftone(b *Bitmap, f *fields, refs []uint32) error {
 	var m mq.Decoder
 	data := f.b
 	if flags&1 == 0 {
-		m.Reset(data)
+		d.start(&m, data)
 		d.gb = d.contexts(d.gb, 1<<16)
 	}
 	for i := depth - 1; i >= 0; i-- {

@@ -171,6 +171,7 @@ type buffers struct {
 	lines   lines
 	fax     []byte
 	ccitt   ccitt.Decoder
+	bits    []byte // what the arithmetic decoder reads
 	gb      []uint8
 	gr      []uint8
 	tc      textContexts
@@ -229,6 +230,15 @@ func grow[T any](s []T, n int) []T {
 		return make([]T, n)
 	}
 	return s[:n]
+}
+
+// start has m decode the data in src.
+func (d *Decoder) start(m *mq.Decoder, src []byte) {
+	var b mq.Bits
+	b.Start(d.bits[:0])
+	b.Add(src)
+	d.bits = b.End()
+	m.Reset(d.bits)
 }
 
 // contexts returns n adaptive states in their initial condition.
@@ -472,7 +482,7 @@ func (d *Decoder) genericRegion(b *Bitmap, f *fields) error {
 		return errCorrupt
 	}
 	var m mq.Decoder
-	m.Reset(f.b)
+	d.start(&m, f.b)
 	d.gb = d.contexts(d.gb, 1<<16)
 	d.generic(b, &m, d.gb, &g)
 	if m.Exhausted() {
@@ -504,7 +514,7 @@ func (d *Decoder) refinementRegion(b *Bitmap, f *fields, refs []uint32, x, y int
 		ref.combine(d.canvas(), -x, -y, opOr)
 	}
 	var m mq.Decoder
-	m.Reset(f.b)
+	d.start(&m, f.b)
 	d.gr = d.contexts(d.gr, 1<<13)
 	d.refine(b, ref, 0, 0, &m, d.gr, &r)
 	if m.Exhausted() {
@@ -550,7 +560,7 @@ func (d *Decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
 		t.idBits = log2(len(t.symbols))
 		d.tc.reset(t.idBits)
 		var m mq.Decoder
-		m.Reset(f.b)
+		d.start(&m, f.b)
 		return d.text(b, &t, &m, nil, &d.tc, d.gr)
 	}
 	for _, c := range []struct {

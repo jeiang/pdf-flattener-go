@@ -394,7 +394,7 @@ func (b *laneBlock) begin(orient uint8, data []byte) {
 	b.refine = [4]uint8{0: laneIdle}
 	b.a = 1 << 31
 	b.c = uint32(peek(data, 0) >> 33)
-	b.pos, b.end = 31, uint32(8*(len(data)-segmentOnes))
+	b.pos, b.end = 31, uint32(8*(len(data)-mq.Ones))
 	b.data = uintptr(unsafe.Pointer(&data[0]))
 }
 

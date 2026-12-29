@@ -1,6 +1,6 @@
 package jpx
 
-import "encoding/binary"
+import "github.com/jeiang/pdf-flattener-go/internal/mq"
 
 // job is a code-block to decode.
 type job struct {
@@ -143,64 +143,19 @@ func (r *Reader) settle() {
 // of these.
 const maxSegment = 1 << 20
 
-// segment appends the bits of a codeword segment to dst. Its data is in the pieces from
-// number at on, up to the one that makes its passes as many as limit.
-//
-// After a byte of ones, the highest bit of the next one is not data but adds to the bit
-// before it. All of that is done here. After the end of the data the bits are ones, and dst
-// gets many of these. The next piece is returned, too, and the number of passes.
+// segment appends the bits of a codeword segment to dst, as mq.Bits does. Its data is in the
+// pieces from number at on, up to the one that makes its passes as many as limit. The next
+// piece is returned, too, and the number of passes.
 func (t *tile) segment(dst []byte, at int32, limit int) (data []byte, next int32, passes int) {
-	var acc uint64 // its last n bits are not in dst yet
-	n, last, ended := uint(0), byte(0), false
+	var b mq.Bits
+	b.Start(dst)
+	size := 0
 	for ; at >= 0 && passes < limit; at = t.pieces[at].next {
 		p := &t.pieces[at]
 		passes += int(p.passes)
-		src := t.data[p.pos : p.pos+p.size]
-		src = src[:min(len(src), max(0, maxSegment-len(dst)))]
-		for len(src) > 0 && !ended {
-			for len(src) >= 8 && last != 0xff {
-				v := binary.BigEndian.Uint64(src)
-				if x := ^v; (x-0x0101010101010101)&v&0x8080808080808080 != 0 {
-					break // one of the bytes may be 0xff
-				}
-				dst = binary.BigEndian.AppendUint64(dst, acc<<(64-n)|v>>n)
-				acc, last, src = v&(1<<n-1), byte(v), src[8:]
-			}
-			if len(src) == 0 {
-				break
-			}
-			width, b := uint(8), src[0]
-			if last == 0xff {
-				if width = 7; b > 0x8f {
-					ended = true // by a marker
-					break
-				}
-			}
-			src, last = src[1:], b
-			acc = acc<<width + uint64(b)
-			if n += width; acc>>n != 0 {
-				acc &= 1<<n - 1
-				for i := len(dst) - 1; i >= 0; i-- {
-					if dst[i]++; dst[i] != 0 {
-						break
-					}
-				}
-			}
-			if n >= 8 {
-				n -= 8
-				dst = append(dst, byte(acc>>n))
-				acc &= 1<<n - 1
-			}
-		}
+		n := min(int(p.size), maxSegment-size)
+		b.Add(t.data[p.pos:][:n])
+		size += n
 	}
-	dst = append(dst, byte(acc<<(8-n)|(1<<(8-n)-1)))
-	return append(dst, manyOnes[:]...), at, passes
-}
-
-// segmentOnes is how many bytes of ones there are at least at the end of a segment.
-const segmentOnes = 24
-
-var manyOnes = [segmentOnes]byte{
-	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	return b.End(), at, passes
 }
