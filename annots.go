@@ -1,6 +1,7 @@
 package flatten
 
 import (
+	"bytes"
 	"math"
 	"strconv"
 	"strings"
@@ -100,14 +101,19 @@ func (w *walker) annotations(list val, rotate int) (all []drawing) {
 
 // stale reports whether the appearance of the field v is not to be used. A document
 // can say that they all need to be made again. Then those are that show something
-// else than the value of the field.
+// else than the value of the field, and buttons that show nothing.
 func (d *doc) stale(v, form val) bool {
 	if !d.get(d.get(d.root, "AcroForm"), "NeedAppearances").boolean() {
 		return false
 	}
 	flags, _ := d.inherited(v, "Ff").integer()
 	kind := string(d.inherited(v, "FT").name())
-	if kind != "Tx" && kind != "Ch" {
+	switch kind {
+	case "Btn":
+		data, _ := d.streamBytes(d.deref(form))
+		return len(bytes.TrimSpace(data)) == 0
+	case "Tx", "Ch":
+	default:
 		return false
 	}
 	if m := d.matrixOf(d.deref(form).raw("Matrix")); d.intOr(d.get(v, "MK"), "R", 0)/90&1 != 0 && m[1] == 0 {

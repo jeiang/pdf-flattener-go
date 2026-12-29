@@ -954,6 +954,9 @@ func (s *sketch) checked() bool {
 	state := s.d.get(s.v, "AS").name()
 	if state == nil {
 		state = s.d.inherited(s.v, "V").name()
+		if n := s.d.get(s.d.get(s.v, "AP"), "N"); n.isDict() && n.raw(string(state)).isNull() {
+			return false // another button of the group has this state
+		}
 	}
 	return state != nil && string(state) != "Off"
 }
