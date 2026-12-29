@@ -18,7 +18,7 @@ const MaxSize = 65500
 
 // settled is how many tokens are gathered before the Huffman tables are made. They
 // fit images with fewer exactly, and the rest of larger ones about as well.
-const settled = 1 << 20
+const settled = 1 << 18
 
 // Encoder writes one image at a time. Set the exported fields, then call Start, Add for
 // all runs from top to bottom, and Finish.
