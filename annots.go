@@ -110,6 +110,9 @@ func (d *doc) stale(v, form val) bool {
 	kind := string(d.inherited(v, "FT").name())
 	switch kind {
 	case "Btn":
+		if _, ok := d.rect(d.deref(form).raw("BBox")); !ok {
+			return true
+		}
 		data, _ := d.streamBytes(d.deref(form))
 		return len(bytes.TrimSpace(data)) == 0
 	case "Tx", "Ch":
