@@ -2,6 +2,91 @@
 
 #include "textflag.h"
 
+// EACH applies OP with the key in K to eight vectors.
+#define EACH(OP, K, A, B, C, D, E, F, G, H) \
+	OP K, A, A \
+	OP K, B, B \
+	OP K, C, C \
+	OP K, D, D \
+	OP K, E, E \
+	OP K, F, F \
+	OP K, G, G \
+	OP K, H, H
+
+// DECRYPT is a whole function that decrypts eight vectors of SIZE bytes at a time, and what
+// is left block by block. LOAD fills the vector K with a key. R9 is where the last one is.
+#define DECRYPT(LOAD, SIZE, K, A, B, C, D, E, F, G, H) \
+	MOVQ dst+0(FP), DI \
+	MOVQ src+8(FP), SI \
+	MOVQ blocks+16(FP), CX \
+	MOVQ keys+24(FP), DX \
+	MOVQ rounds+32(FP), R9 \
+	SHLQ $4, R9 \
+	ADDQ DX, R9 \
+	SUBQ $(SIZE/2), CX \
+	JLT  rest \
+wide: \
+	LOAD (DX), K \
+	VPXOR (0*SIZE)(SI), K, A \
+	VPXOR (1*SIZE)(SI), K, B \
+	VPXOR (2*SIZE)(SI), K, C \
+	VPXOR (3*SIZE)(SI), K, D \
+	VPXOR (4*SIZE)(SI), K, E \
+	VPXOR (5*SIZE)(SI), K, F \
+	VPXOR (6*SIZE)(SI), K, G \
+	VPXOR (7*SIZE)(SI), K, H \
+	LEAQ 16(DX), R8 \
+round: \
+	LOAD (R8), K \
+	ADDQ $16, R8 \
+	EACH(VAESDEC, K, A, B, C, D, E, F, G, H) \
+	CMPQ R8, R9 \
+	JB   round \
+	LOAD (R9), K \
+	EACH(VAESDECLAST, K, A, B, C, D, E, F, G, H) \
+	VPXOR (0*SIZE-16)(SI), A, A \
+	VPXOR (1*SIZE-16)(SI), B, B \
+	VPXOR (2*SIZE-16)(SI), C, C \
+	VPXOR (3*SIZE-16)(SI), D, D \
+	VPXOR (4*SIZE-16)(SI), E, E \
+	VPXOR (5*SIZE-16)(SI), F, F \
+	VPXOR (6*SIZE-16)(SI), G, G \
+	VPXOR (7*SIZE-16)(SI), H, H \
+	VMOVDQU A, (0*SIZE)(DI) \
+	VMOVDQU B, (1*SIZE)(DI) \
+	VMOVDQU C, (2*SIZE)(DI) \
+	VMOVDQU D, (3*SIZE)(DI) \
+	VMOVDQU E, (4*SIZE)(DI) \
+	VMOVDQU F, (5*SIZE)(DI) \
+	VMOVDQU G, (6*SIZE)(DI) \
+	VMOVDQU H, (7*SIZE)(DI) \
+	ADDQ $(8*SIZE), SI \
+	ADDQ $(8*SIZE), DI \
+	SUBQ $(SIZE/2), CX \
+	JGE  wide \
+rest: \
+	ADDQ $(SIZE/2), CX \
+	JZ   done \
+one: \
+	VMOVDQU (DX), X8 \
+	VPXOR (SI), X8, X0 \
+	LEAQ 16(DX), R8 \
+oneRound: \
+	VAESDEC (R8), X0, X0 \
+	ADDQ $16, R8 \
+	CMPQ R8, R9 \
+	JB   oneRound \
+	VAESDECLAST (R9), X0, X0 \
+	VPXOR -16(SI), X0, X0 \
+	VMOVDQU X0, (DI) \
+	ADDQ $16, SI \
+	ADDQ $16, DI \
+	DECQ CX \
+	JNZ  one \
+done: \
+	VZEROUPPER \
+	RET
+
 // func substitute(x uint32) (plain, rotated uint32)
 TEXT ·substitute(SB), NOSPLIT, $0-16
 	MOVL x+0(FP), AX
@@ -38,186 +123,8 @@ inner:
 
 // func decryptAESNI(dst, src *byte, blocks int, keys *schedule, rounds int)
 TEXT ·decryptAESNI(SB), NOSPLIT, $0-40
-	MOVQ dst+0(FP), DI
-	MOVQ src+8(FP), SI
-	MOVQ blocks+16(FP), CX
-	MOVQ keys+24(FP), DX
-	MOVQ rounds+32(FP), R9
-	SHLQ $4, R9
-	ADDQ DX, R9 // the last key
-	SUBQ $8, CX
-	JLT  rest
-
-wide:
-	VMOVDQU (DX), X8
-	VPXOR 0(SI), X8, X0
-	VPXOR 16(SI), X8, X1
-	VPXOR 32(SI), X8, X2
-	VPXOR 48(SI), X8, X3
-	VPXOR 64(SI), X8, X4
-	VPXOR 80(SI), X8, X5
-	VPXOR 96(SI), X8, X6
-	VPXOR 112(SI), X8, X7
-	LEAQ 16(DX), R8
-
-round:
-	VMOVDQU (R8), X8
-	ADDQ $16, R8
-	VAESDEC X8, X0, X0
-	VAESDEC X8, X1, X1
-	VAESDEC X8, X2, X2
-	VAESDEC X8, X3, X3
-	VAESDEC X8, X4, X4
-	VAESDEC X8, X5, X5
-	VAESDEC X8, X6, X6
-	VAESDEC X8, X7, X7
-	CMPQ R8, R9
-	JB   round
-	VMOVDQU (R9), X8
-	VAESDECLAST X8, X0, X0
-	VAESDECLAST X8, X1, X1
-	VAESDECLAST X8, X2, X2
-	VAESDECLAST X8, X3, X3
-	VAESDECLAST X8, X4, X4
-	VAESDECLAST X8, X5, X5
-	VAESDECLAST X8, X6, X6
-	VAESDECLAST X8, X7, X7
-	VPXOR -16(SI), X0, X0
-	VPXOR 0(SI), X1, X1
-	VPXOR 16(SI), X2, X2
-	VPXOR 32(SI), X3, X3
-	VPXOR 48(SI), X4, X4
-	VPXOR 64(SI), X5, X5
-	VPXOR 80(SI), X6, X6
-	VPXOR 96(SI), X7, X7
-	VMOVDQU X0, 0(DI)
-	VMOVDQU X1, 16(DI)
-	VMOVDQU X2, 32(DI)
-	VMOVDQU X3, 48(DI)
-	VMOVDQU X4, 64(DI)
-	VMOVDQU X5, 80(DI)
-	VMOVDQU X6, 96(DI)
-	VMOVDQU X7, 112(DI)
-	ADDQ $128, SI
-	ADDQ $128, DI
-	SUBQ $8, CX
-	JGE  wide
-
-rest:
-	ADDQ $8, CX
-	JZ   done
-
-one:
-	VMOVDQU (DX), X8
-	VPXOR (SI), X8, X0
-	LEAQ 16(DX), R8
-
-oneRound:
-	VAESDEC (R8), X0, X0
-	ADDQ $16, R8
-	CMPQ R8, R9
-	JB   oneRound
-	VAESDECLAST (R9), X0, X0
-	VPXOR -16(SI), X0, X0
-	VMOVDQU X0, (DI)
-	ADDQ $16, SI
-	ADDQ $16, DI
-	DECQ CX
-	JNZ  one
-
-done:
-	VZEROUPPER
-	RET
+	DECRYPT(VMOVDQU, 16, X8, X0, X1, X2, X3, X4, X5, X6, X7)
 
 // func decryptVAES(dst, src *byte, blocks int, keys *schedule, rounds int)
 TEXT ·decryptVAES(SB), NOSPLIT, $0-40
-	MOVQ dst+0(FP), DI
-	MOVQ src+8(FP), SI
-	MOVQ blocks+16(FP), CX
-	MOVQ keys+24(FP), DX
-	MOVQ rounds+32(FP), R9
-	SHLQ $4, R9
-	ADDQ DX, R9 // the last key
-	SUBQ $16, CX
-	JLT  rest
-
-wide:
-	VBROADCASTI128 (DX), Y8
-	VPXOR 0(SI), Y8, Y0
-	VPXOR 32(SI), Y8, Y1
-	VPXOR 64(SI), Y8, Y2
-	VPXOR 96(SI), Y8, Y3
-	VPXOR 128(SI), Y8, Y4
-	VPXOR 160(SI), Y8, Y5
-	VPXOR 192(SI), Y8, Y6
-	VPXOR 224(SI), Y8, Y7
-	LEAQ 16(DX), R8
-
-round:
-	VBROADCASTI128 (R8), Y8
-	ADDQ $16, R8
-	VAESDEC Y8, Y0, Y0
-	VAESDEC Y8, Y1, Y1
-	VAESDEC Y8, Y2, Y2
-	VAESDEC Y8, Y3, Y3
-	VAESDEC Y8, Y4, Y4
-	VAESDEC Y8, Y5, Y5
-	VAESDEC Y8, Y6, Y6
-	VAESDEC Y8, Y7, Y7
-	CMPQ R8, R9
-	JB   round
-	VBROADCASTI128 (R9), Y8
-	VAESDECLAST Y8, Y0, Y0
-	VAESDECLAST Y8, Y1, Y1
-	VAESDECLAST Y8, Y2, Y2
-	VAESDECLAST Y8, Y3, Y3
-	VAESDECLAST Y8, Y4, Y4
-	VAESDECLAST Y8, Y5, Y5
-	VAESDECLAST Y8, Y6, Y6
-	VAESDECLAST Y8, Y7, Y7
-	VPXOR -16(SI), Y0, Y0
-	VPXOR 16(SI), Y1, Y1
-	VPXOR 48(SI), Y2, Y2
-	VPXOR 80(SI), Y3, Y3
-	VPXOR 112(SI), Y4, Y4
-	VPXOR 144(SI), Y5, Y5
-	VPXOR 176(SI), Y6, Y6
-	VPXOR 208(SI), Y7, Y7
-	VMOVDQU Y0, 0(DI)
-	VMOVDQU Y1, 32(DI)
-	VMOVDQU Y2, 64(DI)
-	VMOVDQU Y3, 96(DI)
-	VMOVDQU Y4, 128(DI)
-	VMOVDQU Y5, 160(DI)
-	VMOVDQU Y6, 192(DI)
-	VMOVDQU Y7, 224(DI)
-	ADDQ $256, SI
-	ADDQ $256, DI
-	SUBQ $16, CX
-	JGE  wide
-
-rest:
-	ADDQ $16, CX
-	JZ   done
-
-one:
-	VMOVDQU (DX), X8
-	VPXOR (SI), X8, X0
-	LEAQ 16(DX), R8
-
-oneRound:
-	VAESDEC (R8), X0, X0
-	ADDQ $16, R8
-	CMPQ R8, R9
-	JB   oneRound
-	VAESDECLAST (R9), X0, X0
-	VPXOR -16(SI), X0, X0
-	VMOVDQU X0, (DI)
-	ADDQ $16, SI
-	ADDQ $16, DI
-	DECQ CX
-	JNZ  one
-
-done:
-	VZEROUPPER
-	RET
+	DECRYPT(VBROADCASTI128, 32, Y8, Y0, Y1, Y2, Y3, Y4, Y5, Y6, Y7)

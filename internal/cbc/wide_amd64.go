@@ -19,7 +19,7 @@ func substitute(x uint32) (plain, rotated uint32)
 //go:noescape
 func invert(keys *schedule, rounds int)
 
-// decrypt decrypts blocks from src on, in front of which there is the block before.
+// decryptAESNI decrypts blocks from src on. The one before them is in front of it.
 //
 //go:noescape
 func decryptAESNI(dst, src *byte, blocks int, keys *schedule, rounds int)
