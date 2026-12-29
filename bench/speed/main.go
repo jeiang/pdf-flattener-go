@@ -150,6 +150,7 @@ func main() {
 	syscall.Getrusage(syscall.RUSAGE_SELF, &after)
 	runtime.ReadMemStats(&memAfter)
 	if *memory != "" {
+		runtime.GC() // the profile ends with the last one
 		f, err := os.Create(*memory)
 		if err == nil {
 			err = pprof.Lookup("allocs").WriteTo(f, 0)
@@ -172,6 +173,13 @@ func main() {
 	fmt.Printf("%.4f s, %.0f MB/s in, %.0f documents/s, %.0f pages/s\n", seconds, float64(in)/1e6/seconds, float64(len(docs))/seconds, float64(pages.Load())/seconds)
 	fmt.Printf("per round: user %.4f s, kernel %.4f s, %.0f allocations, %.1f MB allocated, %d collections in all\n", user, kernel,
 		float64(memAfter.Mallocs-memBefore.Mallocs)/n, float64(memAfter.TotalAlloc-memBefore.TotalAlloc)/n/1e6, memAfter.NumGC-memBefore.NumGC)
+	if *jobs == 1 {
+		sum := time.Duration(0)
+		for _, d := range docs {
+			sum += d.best
+		}
+		fmt.Printf("best times of the documents: %.4f s in all\n", sum.Seconds())
+	}
 	if *top > 0 {
 		slices.SortFunc(docs, func(a, b *document) int { return int(b.best - a.best) })
 		for _, d := range docs[:min(*top, len(docs))] {

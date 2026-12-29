@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"flag"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/jeiang/pdf-flattener-go/bench/internal/scan"
 )
 
 func main() {
@@ -35,7 +36,7 @@ func main() {
 					continue
 				}
 				taken := 0
-				streams(b, []byte("/"+*filter), func(s []byte) bool {
+				scan.Streams(b, *filter, func(_, s []byte) bool {
 					sum := sha256.Sum256(s)
 					dst := filepath.Join(*out, fmt.Sprintf("%x%s", sum[:8], *ext))
 					if _, err := os.Stat(dst); err != nil && os.WriteFile(dst, s, 0o644) == nil {
@@ -59,38 +60,4 @@ func main() {
 	close(names)
 	wg.Wait()
 	fmt.Printf("%d streams, %d bytes\n", count.Load(), bytes_.Load())
-}
-
-// streams calls f with the data of every stream whose dictionary names only filter.
-func streams(b, filter []byte, f func([]byte) bool) {
-	at := 0
-	for {
-		i := bytes.Index(b[at:], filter)
-		if i < 0 {
-			return
-		}
-		at += i + len(filter)
-		start := bytes.Index(b[at:], []byte("stream"))
-		if start < 0 {
-			return
-		}
-		start += at
-		open := bytes.LastIndex(b[:at], []byte("obj"))
-		if open < 0 || start-open > 1<<14 || bytes.Contains(b[open:start], []byte("endobj")) {
-			continue
-		}
-		dict := b[open:start]
-		if bytes.Count(dict, []byte("Decode"))-bytes.Count(dict, []byte("/Decode "))-bytes.Count(dict, []byte("/Decode["))-bytes.Count(dict, []byte("DecodeParms")) != 1 {
-			continue
-		}
-		body := bytes.TrimPrefix(bytes.TrimPrefix(b[start+6:], []byte("\r")), []byte("\n"))
-		end := bytes.Index(body, []byte("endstream"))
-		if end < 0 {
-			return
-		}
-		at = start + 6 + end
-		if !f(bytes.TrimSuffix(bytes.TrimSuffix(body[:end], []byte("\n")), []byte("\r"))) {
-			return
-		}
-	}
 }
