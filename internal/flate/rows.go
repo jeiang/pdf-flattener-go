@@ -1,6 +1,7 @@
 package flate
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math/bits"
 	"unsafe"
@@ -39,13 +40,12 @@ type Sparse struct {
 // zeros, so each other byte is written as the code for the way to it from the one before,
 // and its own.
 type sparseEncoder struct {
-	skip     [maxSkip + 1]uint64 // by the distance between two such bytes
-	skipBits [maxSkip + 1]uint8
-	byte     [256]uint16
-	byteBits [256]uint8
-	least    uint8               // of these but the one of 0
+	codes    codebook
+	single   bool                // whether a byte but 0 takes only one bit
+	skip     [2 * maxSkip]uint64 // by the distance between two such bytes
+	skipBits [2 * maxSkip]uint8
 	most     int64               // the longest distance with a code
-	packed   [maxSkip + 2]uint32 // by distance: its code, or tooLong
+	packed   [2 * maxSkip]uint32 // by distance: its code, or tooLong
 	over     uint32              // the first distance without one
 
 	buf      uint64 // bits that do not fill a byte yet
@@ -54,9 +54,11 @@ type sparseEncoder struct {
 	sum      uint64 // of the bytes written since these two were cleared
 	weighted uint64 // of each of them times its position
 
-	freq [maxSkip + 1]uint32 // of these distances
+	freq [maxSkip + 64]uint32 // of these distances
 
-	tables [13 * 64]uint8 // for the vector code
+	// For the vector code.
+	tables [13 * 64]uint8
+	tally  [4*(maxSkip+64) + 4*256]uint16 // zeros
 }
 
 // Sparse appends the parts that next returns up to the last one to dst as a zlib stream.
@@ -73,8 +75,15 @@ func (e *Encoder) Sparse(dst []byte, width int, next func() Sparse) (out []byte,
 			return nil, false
 		}
 		s.count(e, p, width)
-		e.header(&w, p.Last)
-		s.pack(e, width)
+		h := &e.header
+		h.plan(&e.freq, &s.codes)
+		last := uint64(0)
+		if p.Last {
+			last = 1
+		}
+		h.write(&w, last)
+		s.codes.assign(&extraBits)
+		s.pack(width)
 		s.buf, s.n = w.buf, uint64(w.n)
 		s.sum, s.weighted = 0, 0
 		for i := 0; i < len(p.Pos); {
@@ -99,8 +108,7 @@ func (e *Encoder) Sparse(dst []byte, width int, next func() Sparse) (out []byte,
 				left -= k - 1
 			}
 		}
-		end := e.lit[256]
-		w.put(uint64(end.bits), uint(end.n))
+		w.put(uint64(s.codes.bits[256]), uint(s.codes.lens[256]))
 		if p.Last {
 			return binary.BigEndian.AppendUint32(w.close(), uint32(b<<16|a)), true
 		}
@@ -117,7 +125,7 @@ func (s *sparseEncoder) write(out []byte, pos []uint32, val []uint8) []byte {
 	p := unsafe.Pointer(unsafe.SliceData(out))
 	sum, weighted := s.sum, s.weighted
 	flush := func() {
-		*(*uint64)(unsafe.Add(p, op)) = buf
+		store64(unsafe.Add(p, op), buf)
 		op += int(bits >> 3)
 		buf >>= bits &^ 7 & 63
 		bits &= 7
@@ -136,8 +144,8 @@ func (s *sparseEncoder) write(out []byte, pos []uint32, val []uint8) []byte {
 		}
 		buf |= s.skip[way] << (bits & 63)
 		bits += uint(s.skipBits[way])
-		buf |= uint64(s.byte[v]) << (bits & 63)
-		bits += uint(s.byteBits[v])
+		buf |= uint64(s.codes.bits[v]) << (bits & 63)
+		bits += uint(s.codes.lens[v])
 		flush()
 	}
 	s.buf, s.n, s.last, s.sum, s.weighted = buf, uint64(bits), int64(last), sum, weighted
@@ -146,8 +154,9 @@ func (s *sparseEncoder) write(out []byte, pos []uint32, val []uint8) []byte {
 
 // count sets the frequencies of the symbols, from some of the bytes if there are many.
 func (s *sparseEncoder) count(e *Encoder, p Sparse, width int) {
-	clear(s.freq[:])
-	clear(e.litFreq[:])
+	width = min(width, maxSkip)
+	clear(s.freq[:max(width, leastMatch)+2])
+	clear(e.freq[:])
 	step, weight, least := sampleRun, uint32(1), uint32(0)
 	if len(p.Pos) > exactLimit {
 		step, weight, least = sampleRun*sampleRate, sampleRate, 1
@@ -155,13 +164,17 @@ func (s *sparseEncoder) count(e *Encoder, p Sparse, width int) {
 	last := uint32(s.last)
 	for i := 0; i < len(p.Pos); i += step {
 		if i > 0 {
+			i += step * s.tallyWide(&e.freq, p.Pos[i-1:], p.Val[i:], step, width)
+			if i >= len(p.Pos) {
+				break
+			}
 			last = p.Pos[i-1]
 		}
 		pos := p.Pos[i:min(i+sampleRun, len(p.Pos))]
 		val := p.Val[i:][:len(pos)]
 		for k, at := range pos {
-			s.freq[min(at-last, maxSkip)]++
-			e.litFreq[val[k]]++
+			s.freq[min(at-last, uint32(width)+1)%uint32(len(s.freq))]++
+			e.freq[val[k]]++
 			last = at
 		}
 	}
@@ -170,19 +183,26 @@ func (s *sparseEncoder) count(e *Encoder, p Sparse, width int) {
 		if n := len(p.Pos); n > 0 {
 			end = p.Size - int(p.Pos[n-1])
 		}
-		s.freq[min(max(end, 1), maxSkip)]++
+		s.freq[min(max(end, 1), width+1)]++
 	}
-	for i := range e.litFreq[:256] {
-		e.litFreq[i] = e.litFreq[i]*weight + least
+	if weight > 1 {
+		for i := range e.freq[:256] {
+			e.freq[i] = e.freq[i]*weight + least
+		}
 	}
 	for i := range 29 {
-		e.litFreq[257+i] = 1 // pack needs them all
+		e.freq[257+i] = 1 // pack needs them all
 	}
 	zeros := uint32(0)
 	for n := 1; n < leastMatch; n++ {
 		zeros += s.freq[n+1] * uint32(n)
 	}
-	for way := leastMatch + 1; way <= min(width, maxSkip); way++ {
+	for way := leastMatch + 1; way <= min(width, maxMatch+2); way++ {
+		f := s.freq[way]
+		zeros += f
+		e.freq[lengthTokens[way-2]%allNine] += f * weight
+	}
+	for way := maxMatch + 3; way <= width; way++ {
 		f := s.freq[way]
 		if f == 0 {
 			continue
@@ -190,14 +210,13 @@ func (s *sparseEncoder) count(e *Encoder, p Sparse, width int) {
 		zeros += f
 		for n := way - 2; n > 0; {
 			size := matchSize(n)
-			e.litFreq[257+int(lengthSym[size])] += f * weight
+			e.freq[lengthTokens[size]%allNine] += f * weight
 			n -= size
 		}
 	}
-	e.litFreq[0] += zeros*weight + 1
-	e.litFreq[256] = 1
-	clear(e.distFreq[:])
-	e.distFreq[0] = 1
+	e.freq[0] += zeros*weight + 1
+	e.freq[256] = 1
+	e.freq[distances] = 1
 }
 
 // matchSize returns the size of the first match that repeats a byte n times, at least 3.
@@ -209,93 +228,59 @@ func matchSize(n int) int {
 }
 
 // pack fills the tables of codes from those of the symbols.
-func (s *sparseEncoder) pack(e *Encoder, width int) {
-	s.least = maxLitLen
-	for i, c := range e.lit[:256] {
-		s.byte[i], s.byteBits[i] = uint16(c.bits), uint8(c.n)
-		if i > 0 && c.n > 0 {
-			s.least = min(s.least, uint8(c.n))
-		}
-	}
+func (s *sparseEncoder) pack(width int) {
+	c := &s.codes
+	s.single = bytes.IndexByte(c.lens[1:256], 1) >= 0
 
 	// Write a zero and repeat it.
-	zero, dist := e.lit[0], e.dist[0]
+	zero, zeroBits, dist := uint64(c.bits[0]), c.lens[0], c.lens[distances]
 	width = min(width, maxSkip)
 	for i := range 29 {
 		base, extra := lengthCode(i)
-		c := e.lit[257+i]
-		first := zero.n + c.n
-		n := first + uint32(extra) + dist.n
-		code := uint64(zero.bits) | uint64(c.bits)<<zero.n | uint64(dist.bits)<<(n-dist.n)
-		for way := base + 2; way < base+2+1<<extra && way <= min(width, maxMatch+2); way++ {
-			s.skip[way], s.skipBits[way] = code, uint8(n)
+		first := zeroBits + c.lens[257+i]
+		n := first + uint8(extra) + dist
+		code := zero | uint64(c.bits[257+i])<<zeroBits | uint64(c.bits[distances])<<(n-dist)
+		for way := base + 2; way < min(base+2+1<<extra, maxMatch+3, width+1); way++ {
+			s.setSkip(way, code, n)
 			code += 1 << first
 		}
 	}
 	for way := maxMatch + 3; way <= width; way++ {
 		k := matchSize(way-2) + 2
 		rest, n := way-k+2, s.skipBits[k]
-		s.skip[way] = s.skip[k] | s.skip[rest]>>zero.n<<n
-		if n += s.skipBits[rest] - uint8(zero.n); n > skipLimit {
+		code := s.skip[k] | s.skip[rest]>>zeroBits<<n
+		if n += s.skipBits[rest] - zeroBits; n > skipLimit {
 			width = way - 1
 			break
 		}
-		s.skipBits[way] = n
+		s.setSkip(way, code, n)
 	}
 
 	// If there are few, write them all.
-	code, n := uint64(zero.bits), zero.n
+	code, n := zero, zeroBits
 	for way := 2; way <= width && n <= skipLimit; way++ {
-		if way < 5 || n <= uint32(s.skipBits[way]) {
-			s.skip[way], s.skipBits[way] = code, uint8(n)
+		if way < 5 || n <= s.skipBits[way] {
+			s.setSkip(way, code, n)
 		}
-		code |= uint64(zero.bits) << n
-		n += zero.n
+		code |= zero << n
+		n += zeroBits
 	}
+	s.setSkip(1, 0, 0)
 	s.most = int64(width)
-
-	// In one word, for the vector code.
-	for way, code := range s.skip[:width+1] {
-		n := uint32(s.skipBits[way])
-		v := uint32(code) | n<<packedBits
-		if n > packedBits {
-			v = tooLong
-		}
-		s.packed[way] = v
-	}
 	for way := width + 1; way < max(width+2, 64); way++ {
 		s.packed[way] = tooLong
 	}
 	s.over = uint32(width + 1)
 }
 
-// header writes that of a block with codes for the current frequencies.
-func (e *Encoder) header(w *bitWriter, last bool) {
-	var lens [286 + 30]uint8
-	litLens, distLens := lens[:286], lens[286:]
-	Lengths(e.litFreq[:286], litLens, maxLitLen)
-	Lengths(e.distFreq[:30], distLens, 15)
-	nlit, ndist := 286, 30
-	for nlit > 257 && litLens[nlit-1] == 0 {
-		nlit--
+// setSkip sets the code for a way, also in one word for the vector code.
+func (s *sparseEncoder) setSkip(way int, code uint64, n uint8) {
+	s.skip[way%len(s.skip)], s.skipBits[way%len(s.skipBits)] = code, n
+	v := uint32(code) | uint32(n)<<packedBits
+	if n > packedBits {
+		v = tooLong
 	}
-	for ndist > 1 && distLens[ndist-1] == 0 {
-		ndist--
-	}
-	var all [286 + 30]uint8
-	copy(all[:], litLens[:nlit])
-	copy(all[nlit:], distLens[:ndist])
-	var h headerCode
-	h.build(all[:nlit+ndist])
-	kind := uint64(2 << 1)
-	if last {
-		kind |= 1
-	}
-	w.put(kind, 3)
-	w.put(uint64(nlit-257)|uint64(ndist-1)<<5|uint64(h.n-4)<<10, 14)
-	h.write(w)
-	assignCodes(litLens, e.lit[:])
-	assignCodes(distLens, e.dist[:])
+	s.packed[way%len(s.packed)] = v
 }
 
 // rowScanner lists the bytes in which rows of an image differ from the row above.

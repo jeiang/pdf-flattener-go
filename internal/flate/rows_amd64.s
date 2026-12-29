@@ -215,8 +215,8 @@ near:
 	ADDQ    AX, R15
 	MOVQ    sparseEncoder_skip(R12)(DX*8), SI
 	MOVBLZX sparseEncoder_skipBits(R12)(DX*1), DX
-	MOVWLZX sparseEncoder_byte(R12)(BX*2), AX
-	MOVBLZX sparseEncoder_byteBits(R12)(BX*1), BX
+	MOVWLZX (sparseEncoder_codes+codebook_bits)(R12)(BX*2), AX
+	MOVBLZX (sparseEncoder_codes+codebook_lens)(R12)(BX*1), BX
 	SHLXQ   DX, AX, AX
 	ORQ     AX, SI
 	ADDL    BX, DX

@@ -52,16 +52,28 @@ DATA limits<>+8(SB)/8, $56
 DATA limits<>+16(SB)/8, $(1<<const_packedBits-1)
 GLOBL limits<>(SB), RODATA|NOPTR, $24
 
+// lowWords takes the lower halves of 32 double words where unpacking gives the first 16 of
+// them and then the others, both in order.
+DATA lowWords<>+0(SB)/8, $0x0006000400020000
+DATA lowWords<>+8(SB)/8, $0x0026002400220020
+DATA lowWords<>+16(SB)/8, $0x000e000c000a0008
+DATA lowWords<>+24(SB)/8, $0x002e002c002a0028
+DATA lowWords<>+32(SB)/8, $0x0016001400120010
+DATA lowWords<>+40(SB)/8, $0x0036003400320030
+DATA lowWords<>+48(SB)/8, $0x001e001c001a0018
+DATA lowWords<>+56(SB)/8, $0x003e003c003a0038
+GLOBL lowWords<>(SB), RODATA|NOPTR, $64
+
 // TABLES splits the codes for 64 values from I on into tables of bytes.
 #define TABLES(I) \
-	VMOVDQU64 (sparseEncoder_byte+2*I)(R12), Z2          \
+	VMOVDQU64 (sparseEncoder_codes+codebook_bits+2*I)(R12), Z2          \
 	VMOVDQA64 Z0, Z3                                     \
-	VPERMI2B  (sparseEncoder_byte+2*I+64)(R12), Z2, Z3   \
+	VPERMI2B  (sparseEncoder_codes+codebook_bits+2*I+64)(R12), Z2, Z3   \
 	VMOVDQA64 Z3, I(BX)                                  \
 	VMOVDQA64 Z1, Z3                                     \
-	VPERMI2B  (sparseEncoder_byte+2*I+64)(R12), Z2, Z3   \
+	VPERMI2B  (sparseEncoder_codes+codebook_bits+2*I+64)(R12), Z2, Z3   \
 	VMOVDQA64 Z3, (256+I)(BX)                            \
-	VMOVDQU64 (sparseEncoder_byteBits+I)(R12), Z3        \
+	VMOVDQU64 (sparseEncoder_codes+codebook_lens+I)(R12), Z3        \
 	VMOVDQA64 Z3, (512+I)(BX)
 
 // LOOKUP sets OUT to what the table at TAB has for the bytes in Z0. K4 tells which of them
@@ -124,13 +136,11 @@ FEW:                                                          \
 	VPEXPANDD     Z1, K1, E                               \
 NONE:
 
-// PACK writes the 8 pairs in C, whose sizes are in N and the sums of those before each in P,
-// unless K has a bit. It moves each pair to its place in a byte, fills that up with the end
-// of the one before, and leaves out the bytes behind the last full one. As a pair has 4 bits
-// at least, a byte has bits of no more than two before.
-#define PACK(C, N, P, K, SPECIAL) \
-	KORTESTW    K, K           \
-	JNE         SPECIAL        \
+// PACK writes the 8 pairs in C, whose sizes are in N and the sums of those before each in P.
+// It moves each pair to its place in a byte, fills that up with the end of the one before,
+// and leaves out the bytes behind the last full one. As a pair has 4 bits at least, a byte
+// has bits of no more than two before.
+#define PACK(C, N, P) \
 	VPADDQ      Z14, P, P      \
 	VPANDQ      Z15, P, P      \
 	VPSLLVQ     P, C, C        \
@@ -309,16 +319,24 @@ block:
 	VPSADBW      Z31, Z17, Z17
 	VPSADBW      Z31, Z18, Z18
 	VPSADBW      Z31, Z19, Z19
-	PACK(Z20, Z24, Z16, K1, long0)
+	KORTESTW K1, K1
+	JNE      long0
+	PACK(Z20, Z24, Z16)
 
 after16:
-	PACK(Z21, Z25, Z17, K2, long16)
+	KORTESTW K2, K2
+	JNE      long16
+	PACK(Z21, Z25, Z17)
 
 after32:
-	PACK(Z22, Z26, Z18, K3, long32)
+	KORTESTW K3, K3
+	JNE      long32
+	PACK(Z22, Z26, Z18)
 
 after48:
-	PACK(Z23, Z27, Z19, K4, long48)
+	KORTESTW K4, K4
+	JNE      long48
+	PACK(Z23, Z27, Z19)
 
 after64:
 	ADDQ $256, R13
@@ -391,8 +409,8 @@ near:
 	MOVBLZX      (R14)(R10*1), AX
 	MOVQ         sparseEncoder_skip(R12)(DX*8), SI
 	MOVBLZX      sparseEncoder_skipBits(R12)(DX*1), DX
-	MOVWLZX      sparseEncoder_byte(R12)(AX*2), R11
-	MOVBLZX      sparseEncoder_byteBits(R12)(AX*1), AX
+	MOVWLZX      (sparseEncoder_codes+codebook_bits)(R12)(AX*2), R11
+	MOVBLZX      (sparseEncoder_codes+codebook_lens)(R12)(AX*1), AX
 	SHLXQ        DX, R11, R11
 	ORQ          R11, SI
 	ADDL         AX, DX
@@ -426,3 +444,262 @@ far:
 	CMPQ    DX, sparseEncoder_most(R12)
 	JGT     far
 	JMP     near
+
+// MARKED sets W to the codes of the 32 symbols from I on, each with a bit on top. K1 gets a
+// bit for those with a single one, which PACK cannot do with.
+#define MARKED(I, W) \
+	VPMOVZXBW (codebook_lens+I)(BX), W       \
+	VPCMPEQW  Z9, W, K2                      \
+	KORD      K2, K1, K1                     \
+	VPSLLVW   W, Z9, W                       \
+	VPORQ     (codebook_bits+2*I)(BX), W, W
+
+// EXTRA sets W to the numbers of bits behind these codes.
+#define EXTRA(I, W) \
+	VPMOVZXBW (codebook_all+I)(BX), W   \
+	VPMOVZXBW (codebook_lens+I)(BX), Z0 \
+	VPSUBW    Z0, W, W
+
+// CODES sets W to the words of a table for the 64 symbols that Z1 names with its lowest bits.
+#define CODES(A, B, W) \
+	VMOVDQA64 Z1, W    \
+	VPERMI2W  B, A, W
+
+// PAIRS makes the codes for 16 tokens out of halves of their words: Z3 has codes with a bit
+// on top, Z2 the extra bits, and Z4 how many. It joins pairs of codes to C with sizes in N.
+#define PAIRS(HALF, C, N) \
+	HALF       Z31, Z3, C      \
+	HALF       Z31, Z2, Z5     \
+	HALF       Z31, Z4, N      \
+	VPLZCNTD   C, Z6           \
+	VPSUBD     Z6, Z9, Z6      \
+	VPADDD     Z12, Z5, Z5     \
+	VPSLLVD    Z6, Z5, Z5      \
+	VPADDD     Z5, C, C        \
+	VPADDD     Z6, N, N        \
+	VPSUBD.Z   N, Z10, K7, Z5  \
+	VPSLLVD    Z5, C, C        \
+	VPSRLVQ    Z5, C, C        \
+	VPSADBW    Z31, N, N       \
+	VPERMB     N, Z13, Z5      \
+	VPSADBW    Z31, Z5, Z5
+
+// func tokensAVX512(w *bitWriter, codes *codebook, tokens *token, groups int, out unsafe.Pointer) int
+TEXT ·tokensAVX512(SB), NOSPLIT, $0-48
+	MOVQ         w+0(FP), DX
+	MOVQ         codes+8(FP), BX
+	MOVQ         tokens+16(FP), SI
+	MOVQ         groups+24(FP), CX
+	MOVQ         out+32(FP), DI
+	VPBROADCASTQ bitWriter_n(DX), Z14
+	VPBROADCASTQ bitWriter_buf(DX), Z8
+	VPXORD       Z31, Z31, Z31
+	VPTERNLOGD   $0xff, Z12, Z12, Z12
+	VPSRLW       $15, Z12, Z9
+	KXORD        K1, K1, K1
+	MARKED(0, Z16)
+	MARKED(32, Z17)
+	MARKED(64, Z18)
+	MARKED(96, Z19)
+	MARKED(128, Z20)
+	MARKED(160, Z21)
+	MARKED(192, Z22)
+	MARKED(224, Z23)
+	MARKED(256, Z24)
+	MARKED(288, Z25)
+	KORTESTD     K1, K1
+	JNE          none
+	EXTRA(256, Z26)
+	EXTRA(288, Z27)
+	VPSRLQ       $61, Z12, Z15
+	VPSRLD       $27, Z12, Z9
+	VPSUBD       Z12, Z9, Z10
+	VMOVDQU64    before<>(SB), Z13
+	VMOVDQU64    lowWords<>(SB), Z28
+	VPSUBW       Z12, Z28, Z29
+	MOVL         $0x55555555, AX
+	KMOVD        AX, K7
+	PCALIGN      $64
+
+group:
+	// Z1 are the symbols and Z2 the extra bits behind them. The highest three bits of a
+	// symbol choose among the tables.
+	VMOVDQU64  (SI), Z0
+	VMOVDQA64  Z28, Z1
+	VMOVDQA64  Z29, Z2
+	VPERMI2W   64(SI), Z0, Z1
+	VPERMI2W   64(SI), Z0, Z2
+	VPSLLW     $9, Z1, Z3
+	VPSLLW     $8, Z1, Z4
+	VPSLLW     $7, Z1, Z5
+	VPMOVW2M   Z3, K1
+	VPMOVW2M   Z4, K2
+	VPMOVW2M   Z5, K3
+	CODES(Z16, Z17, Z3)
+	CODES(Z18, Z19, Z4)
+	CODES(Z20, Z21, Z5)
+	CODES(Z22, Z23, Z6)
+	VMOVDQU16  Z4, K1, Z3
+	VMOVDQU16  Z6, K1, Z5
+	VMOVDQU16  Z5, K2, Z3
+	CODES(Z24, Z25, Z6)
+	VMOVDQU16  Z6, K3, Z3
+	VPERMI2W.Z Z27, Z26, K3, Z1
+	VMOVDQA64  Z1, Z4
+
+	PAIRS(VPUNPCKLWD, Z7, Z11)
+	PACK(Z7, Z11, Z5)
+	PAIRS(VPUNPCKHWD, Z7, Z11)
+	PACK(Z7, Z11, Z5)
+	ADDQ $128, SI
+	DECQ CX
+	JNE  group
+
+	VMOVQ         X14, R9
+	ANDL          $7, R9
+	VEXTRACTI64X2 $3, Z8, X0
+	VPEXTRQ       $1, X0, R8
+	MOVQ          R8, bitWriter_buf(DX)
+	MOVQ          R9, bitWriter_n(DX)
+	SUBQ          out+32(FP), DI
+	MOVQ          DI, ret+40(FP)
+	VZEROUPPER
+	RET
+
+none:
+	MOVQ $0, ret+40(FP)
+	VZEROUPPER
+	RET
+
+// There are four counters for everything, which take turns, as adding to one that was just
+// written has to wait. Those for ways come first, then those for bytes.
+#define WAYCOUNT ((const_maxSkip+64)*2)
+
+// WAYS4 counts the four words in R.
+#define WAYS4(R) \
+	MOVWLZX R, BX                     \
+	SHRQ    $16, R                    \
+	INCW    (R8)(BX*2)                \
+	MOVWLZX R, BX                     \
+	SHRQ    $16, R                    \
+	INCW    WAYCOUNT(R8)(BX*2)        \
+	MOVWLZX R, BX                     \
+	SHRQ    $16, R                    \
+	INCW    (2*WAYCOUNT)(R8)(BX*2)    \
+	INCW    (3*WAYCOUNT)(R8)(R*2)
+
+// BYTES8 counts the eight bytes in AX.
+#define BYTES8 \
+	MOVBLZX AL, BX          \
+	MOVBLZX AH, DX          \
+	SHRQ    $16, AX         \
+	INCW    (R9)(BX*2)      \
+	INCW    512(R9)(DX*2)   \
+	MOVBLZX AL, BX          \
+	MOVBLZX AH, DX          \
+	SHRQ    $16, AX         \
+	INCW    1024(R9)(BX*2)  \
+	INCW    1536(R9)(DX*2)  \
+	MOVBLZX AL, BX          \
+	MOVBLZX AH, DX          \
+	SHRQ    $16, AX         \
+	INCW    (R9)(BX*2)      \
+	INCW    512(R9)(DX*2)   \
+	MOVBLZX AL, BX          \
+	SHRQ    $8, AX          \
+	INCW    1024(R9)(BX*2)  \
+	INCW    1536(R9)(AX*2)
+
+// GATHER adds 32 counters of each kind at R, which are SIZE apart, to those at DI, and
+// clears them.
+#define GATHER(R, SIZE) \
+	VMOVDQU64     (R), Z0            \
+	VPADDW        SIZE(R), Z0, Z0     \
+	VPADDW        (2*SIZE)(R), Z0, Z0 \
+	VPADDW        (3*SIZE)(R), Z0, Z0 \
+	VMOVDQU64     Z31, (R)            \
+	VMOVDQU64     Z31, SIZE(R)        \
+	VMOVDQU64     Z31, (2*SIZE)(R)    \
+	VMOVDQU64     Z31, (3*SIZE)(R)    \
+	VPMOVZXWD     Y0, Z1              \
+	VEXTRACTI64X4 $1, Z0, Y0          \
+	VPMOVZXWD     Y0, Z0              \
+	VPADDD        (DI), Z1, Z1        \
+	VPADDD        64(DI), Z0, Z0      \
+	VMOVDQU64     Z1, (DI)            \
+	VMOVDQU64     Z0, 64(DI)          \
+	ADDQ          $64, R              \
+	ADDQ          $128, DI
+
+// func tallyAVX512(s *sparseEncoder, freq *[allNine]uint32, pos *uint32, val *uint8, step, runs, width int)
+TEXT ·tallyAVX512(SB), NOSPLIT, $0-56
+	MOVQ         s+0(FP), R8
+	MOVQ         pos+16(FP), SI
+	MOVQ         val+24(FP), DI
+	MOVQ         step+32(FP), R10
+	MOVQ         runs+40(FP), CX
+	MOVQ         width+48(FP), AX
+	ADDQ         $sparseEncoder_tally, R8
+	LEAQ         (4*WAYCOUNT)(R8), R9
+	INCL         AX
+	VPBROADCASTD AX, Z3
+	VPXORD       Z31, Z31, Z31
+
+run:
+	VMOVDQU32     4(SI), Z0
+	VMOVDQU32     68(SI), Z1
+	VPSUBD        (SI), Z0, Z0
+	VPSUBD        64(SI), Z1, Z1
+	VPMINUD       Z3, Z0, Z0
+	VPMINUD       Z3, Z1, Z1
+	VPACKUSDW     Z1, Z0, Z0
+	VMOVQ         X0, AX
+	VPEXTRQ       $1, X0, DX
+	WAYS4(AX)
+	WAYS4(DX)
+	VEXTRACTI128  $1, Y0, X1
+	VMOVQ         X1, AX
+	VPEXTRQ       $1, X1, DX
+	WAYS4(AX)
+	WAYS4(DX)
+	VEXTRACTI64X4 $1, Z0, Y0
+	VMOVQ         X0, AX
+	VPEXTRQ       $1, X0, DX
+	WAYS4(AX)
+	WAYS4(DX)
+	VEXTRACTI128  $1, Y0, X1
+	VMOVQ         X1, AX
+	VPEXTRQ       $1, X1, DX
+	WAYS4(AX)
+	WAYS4(DX)
+	MOVQ          (DI), AX
+	BYTES8
+	MOVQ          8(DI), AX
+	BYTES8
+	MOVQ          16(DI), AX
+	BYTES8
+	MOVQ          24(DI), AX
+	BYTES8
+	LEAQ          (SI)(R10*4), SI
+	ADDQ          R10, DI
+	DECQ          CX
+	JNE           run
+
+	MOVQ freq+8(FP), DI
+	LEAQ 512(R9), AX
+
+bytes:
+	GATHER(R9, 512)
+	CMPQ R9, AX
+	JNE  bytes
+	MOVQ s+0(FP), DI
+	ADDQ $sparseEncoder_freq, DI
+	MOVQ width+48(FP), CX
+	INCQ CX
+
+ways:
+	GATHER(R8, WAYCOUNT)
+	SUBQ $32, CX
+	JGE  ways
+	VZEROUPPER
+	RET

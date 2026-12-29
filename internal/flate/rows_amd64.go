@@ -26,6 +26,17 @@ func (r *rowScanner) scanWide(start, count, n, at int) (listed, done int) {
 	return scanAVX2(unsafe.Pointer(&r.rows[start]), step, r.stride, count, pos, val, n, at)
 }
 
+// tallyWide counts runs of sampleRun bytes, step apart, whose positions start behind the first
+// one in pos, and returns how many runs it did. It leaves out ways of more than width.
+func (s *sparseEncoder) tallyWide(freq *[allNine]uint32, pos []uint32, val []uint8, step, width int) int {
+	if !cpu.AVX512 || len(val) < sampleRun {
+		return 0
+	}
+	runs := (len(val)-sampleRun)/step + 1
+	tallyAVX512(s, freq, &pos[0], &val[0], step, runs, width)
+	return runs
+}
+
 func (s *sparseEncoder) writeWide(out []byte, pos []uint32, val []uint8) (int, bool) {
 	if !cpu.AVX2 {
 		return 0, false
@@ -35,7 +46,7 @@ func (s *sparseEncoder) writeWide(out []byte, pos []uint32, val []uint8) (int, b
 		size += writeBMI2(s, unsafe.Add(start, size), &pos[0], &val[0], n)
 		pos, val = pos[n:], val[n:]
 	}
-	if cpu.AVX512 && s.least > 1 && len(pos) > writeBlock {
+	if cpu.AVX512 && !s.single && len(pos) > writeBlock {
 		some(1)
 		for len(pos) >= writeBlock {
 			n, done := writeAVX512(s, unsafe.Add(start, size), &pos[0], &val[0], len(pos)/writeBlock)
@@ -73,3 +84,6 @@ func writeBMI2(s *sparseEncoder, out unsafe.Pointer, pos *uint32, val *uint8, n 
 //
 //go:noescape
 func writeAVX512(s *sparseEncoder, out unsafe.Pointer, pos *uint32, val *uint8, blocks int) (size, done int)
+
+//go:noescape
+func tallyAVX512(s *sparseEncoder, freq *[allNine]uint32, pos *uint32, val *uint8, step, runs, width int)

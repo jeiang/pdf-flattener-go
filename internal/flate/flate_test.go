@@ -158,13 +158,124 @@ func TestStaysInside(t *testing.T) {
 	}
 }
 
+// repeating returns bytes of which many repeat others, at all kinds of distances.
+func repeating(r *rand.Rand) []byte {
+	size, values := r.IntN(1<<r.IntN(18)), 1+r.IntN(1<<r.IntN(9))
+	near, far, long := 1+r.IntN(17), 1+r.IntN(8), 1+r.IntN(300)
+	var out []byte
+	for len(out) < size {
+		if len(out) == 0 || r.IntN(8) < far {
+			for range 1 + r.IntN(40) {
+				out = append(out, byte(r.IntN(values)))
+			}
+			continue
+		}
+		way, n := 1+r.IntN(min(len(out), 1<<near)), 1+r.IntN(40)
+		if r.IntN(long) == 0 {
+			n = r.IntN(1 << r.IntN(18))
+		}
+		for range n {
+			out = append(out, out[len(out)-way])
+		}
+	}
+	return out[:size]
+}
+
+// TestLengths makes codes for all kinds of frequencies.
+func TestLengths(t *testing.T) {
+	avx512 := cpu.AVX512
+	defer func() { cpu.AVX512 = avx512 }()
+	for seed := range uint64(20000) {
+		r := rand.New(rand.NewPCG(seed, 3))
+		from, to, limit := 0, distances, maxLitLen
+		switch seed % 3 {
+		case 1:
+			from, to, limit = distances, distances+32, 15
+		case 2:
+			from, to, limit = repeats, repeats+32, 7
+		}
+		var freq [allNine]uint32
+		most, used := 1+r.IntN(32), 1+r.IntN(100)
+		for i := from; i < to; i++ {
+			if r.IntN(100) < used {
+				freq[i] = r.Uint32() >> (32 - 1 - r.IntN(most))
+			}
+		}
+		var all [2]codebook
+		for level := range all {
+			cpu.AVX512 = avx512 && level > 0
+			c := &all[level]
+			lengths(freq[from:to], c.lens[from:to], limit)
+			c.assignSome(from, to, &extraBits)
+		}
+		if all[0] != all[1] {
+			t.Fatalf("seed %d: the levels differ", seed)
+		}
+		space, count := 0, 0
+		for i, n := range all[0].lens {
+			if n > 0 {
+				space += 1 << (15 - n)
+				count++
+			}
+			if int(n) > limit || n == 0 && freq[i] > 0 {
+				t.Fatalf("seed %d: code of %d bits for frequency %d", seed, n, freq[i])
+			}
+		}
+		if space != 1<<15 || count < 2 {
+			t.Fatalf("seed %d: %d codes fill %d of 32768", seed, count, space)
+		}
+	}
+}
+
+func TestDeflate(t *testing.T) {
+	avx2, avx512 := cpu.AVX2, cpu.AVX512
+	defer func() { cpu.AVX2, cpu.AVX512 = avx2, avx512 }()
+	in := guard.New(1 << 18)
+	var e Encoder
+	for seed := range uint64(3000) {
+		r := rand.New(rand.NewPCG(seed, 2))
+		data := repeating(r)
+		if seed%100 == 0 {
+			data = make([]byte, 1<<17)
+			for i := range data {
+				data[i] = byte(r.Uint32()) // nothing to repeat, which fills a block to the last token
+			}
+		}
+		data = in.Put(data)
+		cpu.AVX2, cpu.AVX512 = false, false
+		out := e.Zlib(nil, data)
+		for level := 1; level < 3; level++ {
+			cpu.AVX2, cpu.AVX512 = avx2, avx512 && level > 1
+			if !bytes.Equal(e.Zlib(nil, data), out) {
+				t.Fatalf("seed %d, level %d: %d bytes become something else", seed, level, len(data))
+			}
+		}
+		z, err := zlib.NewReader(bytes.NewReader(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := io.ReadAll(z); err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("seed %d: %d bytes come back as %d others: %v", seed, len(data), len(got), err)
+		}
+	}
+}
+
 func FuzzDeflate(f *testing.F) {
 	for _, s := range samples() {
 		f.Add(s[:min(len(s), 5000)])
 	}
 	var e Encoder
+	avx2, avx512 := cpu.AVX2, cpu.AVX512
 	f.Fuzz(func(t *testing.T, src []byte) {
-		r, err := zlib.NewReader(bytes.NewReader(e.Zlib(nil, src)))
+		cpu.AVX2, cpu.AVX512 = false, false
+		out := e.Zlib(nil, src)
+		for level := 1; level < 3; level++ {
+			cpu.AVX2, cpu.AVX512 = avx2, avx512 && level > 1
+			if !bytes.Equal(e.Zlib(nil, src), out) {
+				t.Fatalf("level %d differs", level)
+			}
+		}
+		r, err := zlib.NewReader(bytes.NewReader(out))
 		if err != nil {
 			t.Fatal(err)
 		}

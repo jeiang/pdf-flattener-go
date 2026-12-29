@@ -277,6 +277,11 @@ func (e *Encoder) begin(spare uint32) {
 			freq[1+s] = n
 		}
 		flate.Lengths(freq[:], lens[:], 16)
+		for i, n := range lens {
+			if n > lens[0] {
+				lens[0], lens[i] = n, lens[0] // that code is one of the longest
+			}
+		}
 		e.define(byte(table>>1|table&1<<4), lens[1:], e.codes[at:at+256])
 	}
 	e.out = append(e.out, 0xff, 0xda, 0, byte(6+2*e.Components), byte(e.Components))
