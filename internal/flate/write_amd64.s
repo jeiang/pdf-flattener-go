@@ -49,9 +49,8 @@ GLOBL before<>(SB), RODATA|NOPTR, $64
 
 DATA limits<>+0(SB)/8, $63
 DATA limits<>+8(SB)/8, $56
-DATA limits<>+16(SB)/8, $(const_maxSkip+1)
-DATA limits<>+24(SB)/8, $(1<<const_packedBits-1)
-GLOBL limits<>(SB), RODATA|NOPTR, $32
+DATA limits<>+16(SB)/8, $(1<<const_packedBits-1)
+GLOBL limits<>(SB), RODATA|NOPTR, $24
 
 // TABLES splits the codes for 64 values from I on into tables of bytes.
 #define TABLES(I) \
@@ -109,7 +108,7 @@ GLOBL limits<>(SB), RODATA|NOPTR, $32
 	VPCMPUD.BCST  $6, limits<>+0(SB), G, K1               \
 	KORTESTW      K1, K1                                  \
 	JEQ           NONE                                    \
-	VPMINUD.BCST  limits<>+16(SB), G, G                   \
+	VPMINUD.BCST  sparseEncoder_over(R12), G, G           \
 	VPCOMPRESSD.Z G, K1, Z0                               \
 	KXNORW        K2, K2, K2                              \
 	VPGATHERDD    sparseEncoder_packed(R12)(Y0*4), K2, Y1 \
@@ -267,10 +266,10 @@ block:
 	VPSRLD       $16, Z7, Z7
 	VPADDD       Z6, Z25, Z25
 	VPADDD       Z7, Z27, Z27
-	VPTERNLOGD.BCST $0xec, limits<>+24(SB), Z0, Z20
-	VPTERNLOGD.BCST $0xec, limits<>+24(SB), Z1, Z21
-	VPTERNLOGD.BCST $0xec, limits<>+24(SB), Z2, Z22
-	VPTERNLOGD.BCST $0xec, limits<>+24(SB), Z3, Z23
+	VPTERNLOGD.BCST $0xec, limits<>+16(SB), Z0, Z20
+	VPTERNLOGD.BCST $0xec, limits<>+16(SB), Z1, Z21
+	VPTERNLOGD.BCST $0xec, limits<>+16(SB), Z2, Z22
+	VPTERNLOGD.BCST $0xec, limits<>+16(SB), Z3, Z23
 
 	// Join pairs. A size above 32, or 56 for a pair, sets a bit in K1 to K4.
 	VPSUBD.Z     Z24, Z10, K7, Z0

@@ -1,6 +1,8 @@
 package flate
 
 import (
+	"encoding/binary"
+	"math"
 	"math/bits"
 	"unsafe"
 )
@@ -435,15 +437,17 @@ func assignCodes(lens []uint8, out []code) {
 	c := uint32(0)
 	for l := 1; l < 16; l++ {
 		c = (c + count[l-1]) << 1
-		next[l] = c
+		next[l] = c << (16 - l)
 	}
+	out = out[:len(lens)]
 	for i, l := range lens {
 		if l == 0 {
 			out[i] = code{}
 			continue
 		}
-		out[i] = code{bits.Reverse32(next[l&15]) >> (32 - uint32(l)), uint32(l)}
-		next[l&15]++
+		c := next[l&15]
+		next[l&15] = c + 1<<(16-l&31)
+		out[i] = code{uint32(bits.Reverse8(uint8(c>>8))) | uint32(bits.Reverse8(uint8(c)))<<8, uint32(l)}
 	}
 }
 
@@ -452,11 +456,11 @@ func assignCodes(lens []uint8, out []code) {
 // decoders reject incomplete codes.
 func Lengths(freq []uint32, lens []uint8, limit int) {
 	clear(lens)
-	var a [288]uint64 // frequency above, symbol below, then the tree in place
+	var a [289]uint64 // frequency above, symbol below
 	n := 0
 	for i, f := range freq {
+		a[n] = uint64(f)<<16 | uint64(i)
 		if f != 0 {
-			a[n] = uint64(f)<<16 | uint64(i)
 			n++
 		}
 	}
@@ -473,24 +477,25 @@ func Lengths(freq []uint32, lens []uint8, limit int) {
 	}
 
 	// Merge the two lightest of leaves and inner nodes until one is left. Both
-	// queues are already in order of weight.
-	var weight [288]uint64
+	// queues are already in order of weight, with an end that is never lighter.
+	var weight [289]uint64
 	var parent [576]uint16
+	a[n], weight[0] = math.MaxUint64, math.MaxUint64
 	leaf, inner, made := 0, 0, 0
-	take := func() (uint64, int) {
-		if leaf < n && (inner == made || a[leaf]>>16 <= weight[inner]) {
-			leaf++
-			return a[leaf-1] >> 16, leaf - 1
+	for ; made < n-1; made++ {
+		sum := uint64(0)
+		for range 2 {
+			if w := a[leaf] >> 16; w <= weight[inner] {
+				sum += w
+				parent[leaf] = uint16(made)
+				leaf++
+			} else {
+				sum += weight[inner]
+				parent[288+inner] = uint16(made)
+				inner++
+			}
 		}
-		inner++
-		return weight[inner-1], 288 + inner - 1
-	}
-	for made < n-1 {
-		w1, x := take()
-		w2, y := take()
-		weight[made] = w1 + w2
-		parent[x], parent[y] = uint16(made), uint16(made)
-		made++
+		weight[made], weight[made+1] = sum, math.MaxUint64
 	}
 	var depth [288]uint8
 	var count [64]int
@@ -533,27 +538,36 @@ func Lengths(freq []uint32, lens []uint8, limit int) {
 	}
 }
 
-// sortSymbols sorts by insertion after a pass over the low frequency byte, which
-// leaves the typically few frequent symbols to move.
+// sortSymbols sorts by frequency, and by symbol where that is the same.
 func sortSymbols(a []uint64) {
+	// Each pass counts those below 256, or 16 times as many as the last one did, and leaves the
+	// others behind them. What a pass takes for the same is put right at the end.
 	var tmp [288]uint64
-	for shift := uint(16); shift < 48; shift += 8 {
-		var count [257]int
-		for _, v := range a {
-			count[v>>shift&0xff+1]++
+	for shift, rest := uint(16), a; len(rest) > 32; shift += 4 {
+		var at [257]uint16
+		for _, v := range rest {
+			at[min(v>>shift, 256)]++
 		}
-		if count[1] == len(a) && shift > 16 {
-			return
+		sum := uint16(0)
+		for i, n := range at {
+			at[i] = sum
+			sum += n
 		}
-		for i := 1; i < 257; i++ {
-			count[i] += count[i-1]
+		last := at[256]
+		for _, v := range rest {
+			k := min(v>>shift, 256)
+			tmp[at[k]] = v
+			at[k]++
 		}
-		for _, v := range a {
-			k := v >> shift & 0xff
-			tmp[count[k]] = v
-			count[k]++
+		copy(rest, tmp[:len(rest)])
+		rest = rest[last:]
+	}
+	for i := 1; i < len(a); i++ {
+		v, k := a[i], i
+		for ; k > 0 && a[k-1] > v; k-- {
+			a[k] = a[k-1]
 		}
-		copy(a, tmp[:len(a)])
+		a[k] = v
 	}
 }
 
@@ -616,22 +630,28 @@ func (h *headerCode) build(lens []uint8) {
 	}
 }
 
+// repeatBits is what follows each symbol of a code's lengths, in bits.
+var repeatBits = [32]uint8{16: 2, 17: 3, 18: 7}
+
 func (h *headerCode) write(w *bitWriter) {
 	for _, sym := range preOrder[:h.n] {
 		w.put(uint64(h.lens[sym]), 3)
 	}
 	assignCodes(h.lens[:], h.codes[:])
+	w.reserve(2 * h.count)
+	buf, n, op := w.buf, w.n, len(w.out)
+	out := w.out[:cap(w.out)]
 	for _, s := range h.syms[:h.count] {
-		sym, extra := s&31, uint64(s>>5)
+		sym := s & 31
 		c := h.codes[sym]
-		w.put(uint64(c.bits), uint(c.n))
-		switch sym {
-		case 16:
-			w.put(extra, 2)
-		case 17:
-			w.put(extra, 3)
-		case 18:
-			w.put(extra, 7)
-		}
+		buf |= uint64(c.bits) << (n & 63)
+		n += uint(c.n)
+		buf |= uint64(s>>5) << (n & 63)
+		n += uint(repeatBits[sym])
+		binary.LittleEndian.PutUint64(out[op:], buf)
+		op += int(n >> 3)
+		buf >>= n &^ 7 & 63
+		n &= 7
 	}
+	w.out, w.buf, w.n = out[:op], buf, n
 }
