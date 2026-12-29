@@ -58,6 +58,7 @@ type doc struct {
 
 	broken  atomic.Bool // an object was not where the table says
 	rebuilt bool
+	lacking bool // the page tree names objects that do not exist
 
 	mu     sync.Mutex
 	stms   map[int]*objStm // nil hides members of object streams, see flat
@@ -581,6 +582,10 @@ func (d *doc) rebuild(password string) error {
 			continue
 		}
 		end := skipValue(b, v.i)
+		if n := bytes.Index(b[v.i:end], []byte("endobj")); n >= 0 {
+			end = v.i + n // a damaged string can hide the end
+		}
+		v.b = b[:end]
 		kind := v.raw("Type").name()
 		switch string(kind) {
 		case "Catalog":

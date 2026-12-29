@@ -204,6 +204,40 @@ func TestSyntax(t *testing.T) {
 		"/A<4142>/B -5/C 1.2/E(un\\(bal)/F<41\n4>/G[1 2 3<40>]/H 5./I<</Bad<</K 7>>>>>>>>>>/Contents[]>>\n")
 }
 
+// TestPageTrees looks for the pages of trees that are not sound. Each page has its own width.
+func TestPageTrees(t *testing.T) {
+	const catalog, noTable = "<</Type/Catalog/Pages 2 0 R>>", "\nstartxref\n0\n%%EOF\n"
+	page := func(width int) string { return fmt.Sprintf("<</Type/Page/MediaBox[0 0 %d 9]>>", width) }
+	for _, c := range []struct {
+		want, tail string // widths, and what follows the document
+		objects    []string
+	}{
+		// A node counts as often as it is named, up to the number of pages and not inside itself.
+		{" 4 5 4 5", "", []string{"<</Kids[3 0 R 3 0 R]/Count 4>>", "<</Kids[4 0 R 5 0 R 3 0 R 2 0 R]>>", page(4), page(5)}},
+		{" 4 5", "", []string{"<</Kids[3 0 R 3 0 R]/Count 2>>", "<</Kids[4 0 R 5 0 R]>>", page(4), page(5)}},
+		// The table does not list a page.
+		{" 3 9", "9 0 obj" + page(9) + "endobj", []string{"<</Kids[3 0 R 9 0 R]/Count 2>>", page(3)}},
+		// There is no table, and a string has no end.
+		{" 3 4", noTable, []string{"<</Kids[3 0 R 4 0 R]/Count 2>>", strings.TrimSuffix(page(3), ">>") + "/T(>>", page(4)}},
+		// A page has the number of the tree.
+		{" 2 3", "2 0 obj" + page(2) + "endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
+	} {
+		out := flattened(t, append(document(append([]string{catalog}, c.objects...)...), c.tail...), Options{})
+		got := ""
+		for _, m := range regexp.MustCompile(`/MediaBox\[0 0( \d+)`).FindAllStringSubmatch(contents(t, out), -1) {
+			got += m[1]
+		}
+		if got != c.want {
+			t.Errorf("%q: got pages%s, want%s", c.objects, got, c.want)
+		}
+	}
+	bomb := []string{catalog}
+	for i := range 40 {
+		bomb = append(bomb, fmt.Sprintf("<</Kids[%d 0 R %[1]d 0 R]/Count 1099511627776>>", i+3))
+	}
+	flattened(t, document(append(bomb, page(1))...), Options{})
+}
+
 // TestEncrypted opens a document that qpdf has encrypted in all the ways it knows.
 func TestEncrypted(t *testing.T) {
 	plain, err := os.ReadFile("testdata/encrypted/plain.pdf")

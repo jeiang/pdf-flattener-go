@@ -111,7 +111,7 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 		}
 	}()
 	for {
-		e.parallel(1, func(int) { e.collect() })
+		e.parallel(1, func(int) { e.collect(o.Password) })
 		if err := e.err(); err != nil {
 			return Report{}, err
 		}
@@ -142,16 +142,22 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 }
 
 // collect finds the pages and copies them with all they need.
-func (e *engine) collect() {
+func (e *engine) collect(password string) {
 	d := e.d
 	d.loadLayers()
 	e.pages, e.nodes = d.collectPages()
-	if len(e.pages) == 0 {
-		if !d.rebuilt {
-			d.broken.Store(true)
-			return
+	if d.lacking && !d.rebuilt && d.hidesPages(len(e.pages), password) {
+		d.broken.Store(true)
+		return
+	}
+	if len(e.pages) == 0 && !d.rebuilt {
+		d.broken.Store(true)
+		return
+	}
+	if len(e.pages) == 0 || d.rebuilt && len(e.nodes) < 2 { // no usable tree
+		if loose := d.loosePages(); len(loose) > len(e.pages) {
+			e.pages, e.nodes = loose, nil
 		}
-		e.pages, e.nodes = d.loosePages(), nil
 	}
 	if d.broken.Load() && !d.rebuilt {
 		return

@@ -69,6 +69,9 @@ func (p *page) entry(v val, key int) val {
 
 // node holds the attributes a page tree node hands down.
 type node struct {
+	self  uint32 // its object, 0 for one that is written inside its parent's Kids
+	up    int32  // its parent
+	again bool   // it was in the tree before
 	kids  val
 	num   uint32 // object that holds a direct Resources, else 0
 	res   val
@@ -77,7 +80,11 @@ type node struct {
 	rot   val
 }
 
-// collectPages lists the pages in order. Damaged branches are passed over.
+// maxAgain bounds what nodes that are in the tree more than once can add to it.
+const maxAgain = 1 << 16
+
+// collectPages lists the pages in order. Damaged branches are passed over. Nodes that are in
+// the tree more than once count again until there are as many pages as it says.
 func (d *doc) collectPages() ([]page, []node) {
 	root := d.get(d.root, "Pages")
 	if !root.isDict() {
@@ -88,10 +95,12 @@ func (d *doc) collectPages() ([]page, []node) {
 		nodes = []node{{}}
 		stack []page // or nodes
 		seen  = make(map[uint32]bool)
+		left  = maxAgain
+		count = d.intOr(root, "Count", 0)
 	)
-	expand := func(v val, num uint32, parent int32, kids val) {
+	expand := func(v val, num uint32, parent int32, kids val, again bool) {
 		n := nodes[parent]
-		n.kids = kids
+		n.self, n.up, n.again, n.kids = num, parent, again, kids
 		for key, e := range v.entries() {
 			switch string(key) {
 			case "Resources":
@@ -114,15 +123,27 @@ func (d *doc) collectPages() ([]page, []node) {
 				stack = append(stack, page{num: uint32(num), node: int32(len(nodes) - 1), at: kid.i})
 			}
 		}
+		if again {
+			left -= len(stack) - at
+		}
 		for i, j := at, len(stack)-1; i < j; i, j = i+1, j-1 {
 			stack[i], stack[j] = stack[j], stack[i]
 		}
+	}
+	// inside reports whether a node is below itself.
+	inside := func(p page) bool {
+		for n := p.node; n > 0; n = nodes[n].up {
+			if left--; nodes[n].self == p.num {
+				return true
+			}
+		}
+		return false
 	}
 	rootNum := uint32(d.root.raw("Pages").ref())
 	seen[rootNum] = true
 	only := page{num: rootNum}
 	if kids := d.deref(only.find(root)); kids.isArray() {
-		expand(root, rootNum, 0, kids)
+		expand(root, rootNum, 0, kids, false)
 	} else {
 		pages = append(pages, only)
 	}
@@ -131,18 +152,37 @@ func (d *doc) collectPages() ([]page, []node) {
 		stack = stack[:len(stack)-1]
 		v := d.pageDict(&it, nodes)
 		if !v.isDict() {
+			d.lacking = true
 			continue
 		}
+		again := nodes[it.node].again
 		if kids := d.deref(it.find(v)); kids.isArray() {
-			if it.num == 0 || !seen[it.num] {
+			if it.num != 0 {
+				again = seen[it.num]
 				seen[it.num] = true
-				expand(v, it.num, it.node, kids)
 			}
+			if !again || len(pages) < count && left > 0 && !inside(it) {
+				expand(v, it.num, it.node, kids, again)
+			}
+			continue
+		}
+		if again && len(pages) >= count {
 			continue
 		}
 		pages = append(pages, it)
 	}
 	return pages, nodes
+}
+
+// hidesPages reports whether a table made from the objects themselves leads to more than n pages.
+func (d *doc) hidesPages(n int, password string) bool {
+	r := &doc{data: d.data, limit: d.limit, screen: d.screen}
+	defer r.release()
+	if r.rebuild(password) != nil {
+		return false
+	}
+	pages, _ := r.collectPages()
+	return len(pages) > n
 }
 
 func (d *doc) pageDict(p *page, nodes []node) val {
