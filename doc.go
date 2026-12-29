@@ -102,21 +102,82 @@ func (d *doc) index(password string) error {
 
 // load reads the cross-reference data and finds the catalog.
 func (d *doc) load(password string) error {
-	if i := bytes.Index(d.data[:min(len(d.data), 4096)], []byte("%PDF-")); i > 0 {
-		d.base = i
-	}
-	if d.readXrefs() {
-		err := d.index(password)
-		if err == nil {
-			d.root = d.get(d.trailer, "Root")
-			if d.get(d.root, "Pages").isDict() && !d.broken.Load() {
-				return nil
-			}
-		} else if !d.flat.broken.Load() {
-			return err
-		}
+	if ok, err := d.open(password); ok || err != nil {
+		return err
 	}
 	return d.rebuild(password)
+}
+
+// open uses the tables that the file has and reports whether they lead to a page tree.
+func (d *doc) open(password string) (ok bool, err error) {
+	if i := bytes.Index(d.data[:min(len(d.data), headerWithin)], []byte("%PDF-")); i > 0 {
+		d.base = i
+	}
+	if !d.readXrefs() {
+		return false, nil
+	}
+	if err := d.index(password); err != nil {
+		if d.flat.broken.Load() {
+			err = nil
+		}
+		return false, err
+	}
+	d.root = d.get(d.trailer, "Root")
+	return d.get(d.root, "Pages").isDict() && !d.broken.Load(), nil
+}
+
+// headerWithin is how many bytes may stand in front of a document.
+const headerWithin = 4096
+
+// front returns the length of a document at the start of the file that is whole, while most
+// objects that the last table looks for in there are elsewhere: a shorter document was saved
+// over a longer one and left the rest of it. It returns 0 if there is no such document.
+func (d *doc) front() int {
+	b := d.data
+	if len(d.xref) == 0 {
+		return 0
+	}
+	i := bytes.LastIndex(b, []byte("startxref"))
+	for range 8 {
+		if i = bytes.LastIndex(b[:max(i, 0)], []byte("startxref")); i < 0 {
+			break
+		}
+		n := bytes.Index(b[i:min(i+64, len(b))], []byte("%%EOF"))
+		if n < 0 {
+			continue
+		}
+		end := i + n + len("%%EOF")
+		r := &doc{data: b[:end:end], limit: d.limit}
+		if !r.readXrefs() || !r.whole() {
+			continue
+		}
+		inside, known := 0, 0
+		for num, e := range d.xref {
+			if e.kind() == entryOffset && int(e>>18) < end {
+				inside++
+				if num < len(r.xref) && r.xref[num] == e {
+					known++
+				}
+			}
+		}
+		if inside <= 2*known || bytes.Contains(b[end:min(end+headerWithin, len(b))], []byte("%PDF-")) {
+			break // an update of it, or another document behind it
+		}
+		return end
+	}
+	return 0
+}
+
+// whole reports whether all objects are where the table says.
+func (d *doc) whole() bool {
+	for num, e := range d.xref {
+		if e.kind() == entryOffset {
+			if n, _, _, ok := scanHeader(d.data, min(int(e>>18), len(d.data))); !ok || n != num {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (d *doc) set(num int, e entry) {
@@ -544,14 +605,28 @@ func (d *doc) streamBytes(v val) ([]byte, error) {
 
 var errNotStream = errors.New("not a stream")
 
-// rebuild makes a new table by scanning the whole file for objects.
-func (d *doc) rebuild(password string) error {
-	d.rebuilt = true
+// forget drops all that was read.
+func (d *doc) forget() {
 	d.base = 0
 	d.trailer, d.root = val{}, val{}
 	clear(d.xref)
 	d.xref = d.xref[:0]
 	d.stms, d.crypt, d.shared = nil, nil, nil
+	d.scan.valid = false
+	d.broken.Store(false)
+}
+
+// rebuild makes a new table by scanning the whole file for objects.
+func (d *doc) rebuild(password string) error {
+	d.rebuilt = true
+	if n := d.front(); n > 0 {
+		d.data = d.data[:n:n]
+		d.forget()
+		if ok, err := d.open(password); ok || err != nil {
+			return err
+		}
+	}
+	d.forget()
 	b := d.data
 
 	var members []int // object streams, in file order

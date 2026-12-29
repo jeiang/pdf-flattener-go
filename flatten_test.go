@@ -208,6 +208,11 @@ func TestSyntax(t *testing.T) {
 func TestPageTrees(t *testing.T) {
 	const catalog, noTable = "<</Type/Catalog/Pages 2 0 R>>", "\nstartxref\n0\n%%EOF\n"
 	page := func(width int) string { return fmt.Sprintf("<</Type/Page/MediaBox[0 0 %d 9]>>", width) }
+	one := []string{"<</Kids[4 0 R]/Count 1>>", "(info)", page(1)}
+	short := document(append([]string{catalog}, one...)...)
+	long := document("<</Pages 2 0 R>>", "<</Kids[4 0 R 5 0 R]/Count 2>>", "("+strings.Repeat(" ", len(short))+")", page(4), page(5))
+	update := "4 0 obj" + page(6) + "endobj\n"
+	update += fmt.Sprintf("xref\n4 1\n0000000001 00000 n \ntrailer<</Prev %d/Root 1 0 R>>startxref\n%d\n%%%%EOF\n", bytes.Index(short, []byte("xref")), len(short)+len(update))
 	for _, c := range []struct {
 		want, tail string // widths, and what follows the document
 		objects    []string
@@ -221,6 +226,10 @@ func TestPageTrees(t *testing.T) {
 		{" 3 4", noTable, []string{"<</Kids[3 0 R 4 0 R]/Count 2>>", strings.TrimSuffix(page(3), ">>") + "/T(>>", page(4)}},
 		// The data before a page has lost its end.
 		{" 3 5", noTable, []string{"<</Kids[3 0 R 5 0 R]/Count 2>>", page(3), "<</Filter/LZWDecode/Length 7 0 R>>stream\nx", page(5), streamOf("", "x")}},
+		// The document was saved over a longer one, whose table is still there.
+		{" 1", string(long[len(short):]), one},
+		// The last table is wrong, but about a new version of the page.
+		{" 6", update, one},
 		// A page has the number of the tree.
 		{" 2 3", "2 0 obj" + page(2) + "endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
 	} {
