@@ -603,7 +603,18 @@ func (d *doc) rebuild(password string) error {
 			length = val{} // the target may not be known yet
 		}
 		if data, ok := d.rawStream(b, end, length); ok {
-			i = max(i, len(b)-cap(data[len(data):]))
+			from := len(b) - cap(data)
+			next := from + len(data)
+			if n, ok := length.integer(); !ok || n != len(data) {
+				// It may have lost its end, and then go on into the objects that follow.
+				switch {
+				case !v.raw("Filter").isNull():
+					next = objectWithin(b, from, next)
+				case ok:
+					next = objectWithin(b, min(from+max(n, 0), next), next)
+				}
+			}
+			i = max(i, next)
 		}
 	}
 	d.broken.Store(false)
@@ -651,6 +662,21 @@ func (d *doc) rebuild(password string) error {
 	}
 	d.broken.Store(false)
 	return nil
+}
+
+// objectWithin returns where the first object in b[i:end] starts, or else end.
+func objectWithin(b []byte, i, end int) int {
+	for at := i; ; at += 3 {
+		n := bytes.Index(b[at:end], []byte("obj"))
+		if n < 0 {
+			return end
+		}
+		at += n
+		_, _, start, ok := headerBefore(b, at)
+		if ok && start > i && (b[start-1] == '\n' || b[start-1] == '\r') && (val{b: b, i: skipSpace(b, at+3)}).isDict() {
+			return start
+		}
+	}
 }
 
 // scanTrailers keeps the last trailer dictionary with a Root in the gap b between objects.

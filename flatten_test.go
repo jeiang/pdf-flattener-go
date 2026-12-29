@@ -219,6 +219,8 @@ func TestPageTrees(t *testing.T) {
 		{" 3 9", "9 0 obj" + page(9) + "endobj", []string{"<</Kids[3 0 R 9 0 R]/Count 2>>", page(3)}},
 		// There is no table, and a string has no end.
 		{" 3 4", noTable, []string{"<</Kids[3 0 R 4 0 R]/Count 2>>", strings.TrimSuffix(page(3), ">>") + "/T(>>", page(4)}},
+		// The data before a page has lost its end.
+		{" 3 5", noTable, []string{"<</Kids[3 0 R 5 0 R]/Count 2>>", page(3), "<</Filter/LZWDecode/Length 7 0 R>>stream\nx", page(5), streamOf("", "x")}},
 		// A page has the number of the tree.
 		{" 2 3", "2 0 obj" + page(2) + "endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
 	} {
