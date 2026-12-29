@@ -1,6 +1,13 @@
 package flate
 
-import "unsafe"
+import (
+	"encoding/binary"
+	"unsafe"
+)
+
+func load64(p unsafe.Pointer) uint64     { return binary.LittleEndian.Uint64((*[8]byte)(p)[:]) }
+func store64(p unsafe.Pointer, v uint64) { binary.LittleEndian.PutUint64((*[8]byte)(p)[:], v) }
+func store16(p unsafe.Pointer, v uint16) { binary.LittleEndian.PutUint16((*[2]byte)(p)[:], v) }
 
 func loop(s *loopState) int { return loopGo(s) }
 
@@ -14,7 +21,7 @@ func loopGo(s *loopState) int {
 	lit, dist, mask := s.lit, s.dist, s.mask&(1<<litBits-1)
 	res := loopMore
 
-	buf |= *(*uint64)(unsafe.Add(in, ip)) << (n & 63)
+	buf |= load64(unsafe.Add(in, ip)) << (n & 63)
 	ip += int((n&63 ^ 63) >> 3)
 	n |= 56
 	e := lit[buf&mask]
@@ -23,24 +30,24 @@ func loopGo(s *loopState) int {
 		buf >>= e & 63
 		n -= uint64(e)
 		if e&eLiteral != 0 {
-			*(*uint16)(unsafe.Add(out, op)) = uint16(e >> lit1Shift)
+			store16(unsafe.Add(out, op), uint16(e>>lit1Shift))
 			op += 1 + int(e>>12&1)
 			e = lit[buf&mask]
 			saved = buf
 			buf >>= e & 63
 			n -= uint64(e)
 			if e&eLiteral != 0 {
-				*(*uint16)(unsafe.Add(out, op)) = uint16(e >> lit1Shift)
+				store16(unsafe.Add(out, op), uint16(e>>lit1Shift))
 				op += 1 + int(e>>12&1)
 				e = lit[buf&mask]
 				saved = buf
 				buf >>= e & 63
 				n -= uint64(e)
 				if e&eLiteral != 0 {
-					*(*uint16)(unsafe.Add(out, op)) = uint16(e >> lit1Shift)
+					store16(unsafe.Add(out, op), uint16(e>>lit1Shift))
 					op += 1 + int(e>>12&1)
 					e = lit[buf&mask]
-					buf |= *(*uint64)(unsafe.Add(in, ip)) << (n & 63)
+					buf |= load64(unsafe.Add(in, ip)) << (n & 63)
 					ip += int((n&63 ^ 63) >> 3)
 					n |= 56
 					if ip < inEnd && op < outEnd {
@@ -63,7 +70,7 @@ func loopGo(s *loopState) int {
 				*(*byte)(unsafe.Add(out, op)) = byte(e >> lit1Shift)
 				op++
 				e = lit[buf&mask]
-				buf |= *(*uint64)(unsafe.Add(in, ip)) << (n & 63)
+				buf |= load64(unsafe.Add(in, ip)) << (n & 63)
 				ip += int((n&63 ^ 63) >> 3)
 				n |= 56
 				if ip < inEnd && op < outEnd {
@@ -87,7 +94,7 @@ func loopGo(s *loopState) int {
 
 		e = dist[buf&(1<<distBits-1)]
 		if n&63 < 28+litBits {
-			buf |= *(*uint64)(unsafe.Add(in, ip)) << (n & 63)
+			buf |= load64(unsafe.Add(in, ip)) << (n & 63)
 			ip += int((n&63 ^ 63) >> 3)
 			n |= 56
 		}
@@ -104,7 +111,7 @@ func loopGo(s *loopState) int {
 			break
 		}
 		e = lit[buf&mask]
-		buf |= *(*uint64)(unsafe.Add(in, ip)) << (n & 63)
+		buf |= load64(unsafe.Add(in, ip)) << (n & 63)
 		ip += int((n&63 ^ 63) >> 3)
 		n |= 56
 
