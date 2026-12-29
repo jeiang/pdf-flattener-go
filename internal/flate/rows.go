@@ -18,6 +18,7 @@ const (
 	tooLong    = 63 << packedBits
 	writeBlock = 64 // bytes that the vector code writes at a time
 	writeLimit = 64*writeBlock + 1
+	leastRoom  = 1 << 12 // for the codes of as many bytes as surely fit, before the output grows
 
 	tagSub = 1
 	tagUp  = 2
@@ -88,7 +89,9 @@ func (e *Encoder) Sparse(dst []byte, width int, next func() Sparse) (out []byte,
 		s.sum, s.weighted = 0, 0
 		for i := 0; i < len(p.Pos); {
 			n := min(len(p.Pos)-i, writeLimit)
-			w.reserve(8*n + int(p.Pos[i+n-1]-p.Pos[i])/64 + 64)
+			more := int(p.Pos[i+n-1]-p.Pos[i])/64 + 64 // for long ways
+			n = min(n, max(cap(w.out)-len(w.out)-more-16, leastRoom)/8)
+			w.reserve(8*n + more)
 			w.out = s.write(w.out, p.Pos[i:i+n], p.Val[i:i+n])
 			i += n
 		}
