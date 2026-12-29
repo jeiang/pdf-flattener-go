@@ -1,6 +1,9 @@
 package codec
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"slices"
+)
 
 func space(c byte) bool {
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' || c == 0
@@ -117,6 +120,7 @@ func Hex(dst, src []byte) ([]byte, error) {
 
 // RunLength appends the decoded form of src to dst, up to limit bytes of it.
 func RunLength(dst, src []byte, limit int) ([]byte, error) {
+	const longest, step = 128, 16
 	start := len(dst)
 	for i := 0; i < len(src); {
 		c := int(src[i])
@@ -124,23 +128,38 @@ func RunLength(dst, src []byte, limit int) ([]byte, error) {
 		if c == 128 {
 			return dst, nil
 		}
-		if len(dst)-start > limit {
+		n := len(dst)
+		if n-start > limit {
 			return dst[:start+limit], ErrTooLarge
 		}
+		if cap(dst)-n < longest {
+			dst = slices.Grow(dst, max(n, longest))
+		}
+		out := dst[n : n+longest]
 		if c < 128 {
-			end := min(i+c+1, len(src))
-			dst = append(dst, src[i:end]...)
-			i = end
+			c++
+			if len(src)-i < longest {
+				c = copy(out[:c], src[i:])
+			} else {
+				for k := 0; k < c; k += step {
+					*(*[step]byte)(out[k:]) = *(*[step]byte)(src[i+k:])
+				}
+			}
+			dst = dst[:n+c]
+			i += c
 			continue
 		}
 		if i >= len(src) {
 			return dst, ErrCorrupt
 		}
-		var run [128]byte
-		for k := range run {
-			run[k] = src[i]
+		c = 257 - c
+		v := uint64(src[i]) * 0x0101010101010101
+		for k := 0; k < c; k += step {
+			b := out[k : k+step]
+			binary.LittleEndian.PutUint64(b, v)
+			binary.LittleEndian.PutUint64(b[8:], v)
 		}
-		dst = append(dst, run[:257-c]...)
+		dst = dst[:n+c]
 		i++
 	}
 	return dst, nil
