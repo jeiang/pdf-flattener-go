@@ -11,6 +11,7 @@ const (
 	maxBlocks    = 1 << 24 // code-blocks in one tile
 	maxPrecincts = 1 << 22 // precincts beyond one for each byte of data, shared by the tiles
 	maxIdle      = 1 << 24 // packets to go over again, shared by the tiles
+	usualBlocks  = 1 << 14 // code-blocks that there is memory for from the start
 )
 
 // block is the state of a code-block between packets.
@@ -127,8 +128,17 @@ func (cs *codestream) layout(n int, p *params) (*tile, error) {
 		cbh := t.comps[c].res[r].cbh
 		return (b.y1-1)>>cbh - b.y0>>cbh + 1
 	}
-	n = 0
-	t.eachBand(func(c, r int, b *band) { n += count(c, r, b) })
+	n, total = 0, 0
+	t.eachBand(func(c, r int, b *band) {
+		rows := count(c, r, b)
+		n += rows
+		if total < usualBlocks && b.x0 < b.x1 {
+			cbw := t.comps[c].res[r].cbw
+			total += rows * ((b.x1-1)>>cbw - b.x0>>cbw + 1)
+		}
+	})
+	total = min(total, usualBlocks)
+	t.blocks, t.pieces, t.nodes = make([]block, 0, total), make([]piece, 0, total), make([]node, 0, 3*total)
 	rows := make([]atomic.Pointer[blockRow], n)
 	t.eachBand(func(c, r int, b *band) {
 		n := count(c, r, b)
@@ -301,32 +311,34 @@ func (r *headerBits) passes() int {
 // tag decodes the value of leaf (x, y) of a tag tree as far as needed to compare
 // it with limit. ok means the value is known, and below limit.
 func (r *headerBits) tag(tree []node, nx, ny, x, y, limit int) (value int, ok bool) {
-	var path [32]int
-	depth, base := 0, 0
+	var path [32]int32
+	depth, base, low := 0, 0, 0
 	for {
-		path[depth] = base + y*nx + x
+		at := base + y*nx + x
+		if n := &tree[at]; n.known || int(n.low) >= limit {
+			// The nodes above were settled before this one.
+			low = int(n.low)
+			ok = low < limit
+			break
+		}
+		path[depth%len(path)] = int32(at)
 		depth++
 		if nx <= 1 && ny <= 1 {
 			break
 		}
 		base += nx * ny
-		nx, ny, x, y = (nx+1)/2, (ny+1)/2, x/2, y/2
+		nx, ny, x, y = (nx+1)>>1, (ny+1)>>1, x>>1, y>>1
 	}
-	low := 0
 	for depth--; depth >= 0; depth-- {
-		n := &tree[path[depth]]
-		if v := int(n.low); v > low {
-			low = v
-		}
-		for !n.known && low < limit {
+		n := &tree[path[depth%len(path)]]
+		ok = false
+		for low = max(low, int(n.low)); low < limit; low++ {
 			if r.bit() != 0 {
-				n.known = true
-			} else {
-				low++
+				n.known, ok = true, true
+				break
 			}
 		}
 		n.low = uint16(min(low, 65535))
-		ok = n.known && low < limit
 	}
 	return low, ok
 }
@@ -389,17 +401,21 @@ func (t *tile) contributions(c *tileComp, g *grid, layer int, h *headerBits) boo
 	}
 	blocks := t.blocks[g.blocks:][:nx*ny]
 	inclusion, missing := t.nodes[g.inclusion:g.missing], t.nodes[g.missing:]
+	x, y := -1, 0
 	for i := range blocks {
+		if x++; x == nx {
+			x, y = 0, y+1
+		}
 		b := &blocks[i]
 		if b.included {
 			if h.bit() == 0 {
 				continue
 			}
 		} else {
-			if _, ok := h.tag(inclusion, nx, ny, i%nx, i/nx, layer+1); !ok {
+			if _, ok := h.tag(inclusion, nx, ny, x, y, layer+1); !ok {
 				continue
 			}
-			v, ok := h.tag(missing, nx, ny, i%nx, i/nx, 80)
+			v, ok := h.tag(missing, nx, ny, x, y, 80)
 			if !ok {
 				return false
 			}

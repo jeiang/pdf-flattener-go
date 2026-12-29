@@ -101,21 +101,20 @@ loop:
 	VZEROUPPER
 	RET
 
-// func lift97AVX2(rows *[6]*float32, n int, f *[4]float32)
-TEXT ·lift97AVX2(SB), NOSPLIT, $0-24
-	MOVQ         rows+0(FP), BX
-	MOVQ         n+8(FP), CX
-	MOVQ         f+16(FP), DX
+// func lift97AVX2(r0, r1, r2, r3, r4, r5 *float32, n int, f *[4]float32)
+TEXT ·lift97AVX2(SB), NOSPLIT, $0-64
+	MOVQ         r0+0(FP), R8
+	MOVQ         r1+8(FP), R9
+	MOVQ         r2+16(FP), R10
+	MOVQ         r3+24(FP), R11
+	MOVQ         r4+32(FP), R12
+	MOVQ         r5+40(FP), R13
+	MOVQ         n+48(FP), CX
+	MOVQ         f+56(FP), DX
 	VBROADCASTSS 0(DX), Y12
 	VBROADCASTSS 4(DX), Y13
 	VBROADCASTSS 8(DX), Y14
 	VBROADCASTSS 12(DX), Y15
-	MOVQ         0(BX), R8
-	MOVQ         8(BX), R9
-	MOVQ         16(BX), R10
-	MOVQ         24(BX), R11
-	MOVQ         32(BX), R12
-	MOVQ         40(BX), R13
 	XORQ         AX, AX
 
 loop:
@@ -399,21 +398,20 @@ first:
 	VZEROUPPER
 	RET
 
-// func lift97AVX512(rows *[6]*float32, n int, f *[4]float32)
-TEXT ·lift97AVX512(SB), NOSPLIT, $0-24
-	MOVQ         rows+0(FP), BX
-	MOVQ         n+8(FP), CX
-	MOVQ         f+16(FP), DX
+// func lift97AVX512(r0, r1, r2, r3, r4, r5 *float32, n int, f *[4]float32)
+TEXT ·lift97AVX512(SB), NOSPLIT, $0-64
+	MOVQ         r0+0(FP), R8
+	MOVQ         r1+8(FP), R9
+	MOVQ         r2+16(FP), R10
+	MOVQ         r3+24(FP), R11
+	MOVQ         r4+32(FP), R12
+	MOVQ         r5+40(FP), R13
+	MOVQ         n+48(FP), CX
+	MOVQ         f+56(FP), DX
 	VBROADCASTSS 0(DX), Z12
 	VBROADCASTSS 4(DX), Z13
 	VBROADCASTSS 8(DX), Z14
 	VBROADCASTSS 12(DX), Z15
-	MOVQ         0(BX), R8
-	MOVQ         8(BX), R9
-	MOVQ         16(BX), R10
-	MOVQ         24(BX), R11
-	MOVQ         32(BX), R12
-	MOVQ         40(BX), R13
 	XORQ         AX, AX
 
 loop:

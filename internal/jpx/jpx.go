@@ -2,8 +2,8 @@
 package jpx
 
 import (
+	"bytes"
 	"math"
-	"slices"
 	"sync"
 )
 
@@ -147,7 +147,7 @@ func (cs *codestream) read(n int) (*tile, error) {
 	case 1:
 		t.data = parts.bodies[0]
 	default:
-		t.data = slices.Concat(parts.bodies...)
+		t.data = bytes.Join(parts.bodies, nil)
 	}
 	if uint64(len(t.data)) > math.MaxUint32 {
 		return nil, ErrTooLarge

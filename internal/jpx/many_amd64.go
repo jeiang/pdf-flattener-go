@@ -29,7 +29,7 @@ type manyBlocks struct {
 	active []*laneBlock
 	slots  []int32 // of those
 	free   []int32 // slots
-	list   []*laneBlock
+	list   [laneSlots]*laneBlock
 	queue  []*job
 }
 
@@ -107,23 +107,32 @@ func (m *manyBlocks) decode(jobs []job) {
 	clear(m.queue)
 }
 
-// sorted returns the active blocks with something to do, from the most to the least.
+// sorted returns the active blocks with something to do, from the most to the least except
+// for small differences.
 func (m *manyBlocks) sorted(k int) []*laneBlock {
-	list := m.list[:0]
+	most := uint32(0)
 	for _, b := range m.active {
-		w := b.weight[k]
-		if w == 0 {
-			continue
-		}
-		list = append(list, b)
-		i := len(list) - 1
-		for ; i > 0 && list[i-1].weight[k] < w; i-- {
-			list[i] = list[i-1]
-		}
-		list[i] = b
+		most = max(most, b.weight[k])
 	}
-	m.list = list
-	return list
+	shift := max(7, bits.Len32(most)) - 7
+	var places [1 << 7]uint8
+	for _, b := range m.active {
+		if w := b.weight[k]; w != 0 {
+			places[^(w>>shift)%uint32(len(places))]++
+		}
+	}
+	n := uint8(0)
+	for i, count := range places {
+		places[i], n = n, n+count
+	}
+	for _, b := range m.active {
+		if w := b.weight[k]; w != 0 {
+			place := &places[^(w>>shift)%uint32(len(places))]
+			m.list[*place%laneSlots] = b
+			*place++
+		}
+	}
+	return m.list[:n]
 }
 
 func (m *manyBlocks) start(j *job) {
