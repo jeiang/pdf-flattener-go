@@ -10,6 +10,8 @@ import (
 	"crypto/sha512"
 	"encoding/binary"
 	"unicode/utf8"
+
+	"github.com/jeiang/pdf-flattener-go/internal/cbc"
 )
 
 type cipherMethod uint8
@@ -332,12 +334,12 @@ func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte
 		}
 		return out
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return out
-	}
 	if m == cryptAESV4 {
 		if len(data) < 12+16 {
+			return out
+		}
+		block, err := aes.NewCipher(key)
+		if err != nil {
 			return out
 		}
 		g, err := cipher.NewGCM(block)
@@ -350,10 +352,10 @@ func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte
 	if len(data) < 32 {
 		return out
 	}
-	iv, body := data[:16], data[16:]
-	body = body[:len(body)&^15]
-	out = out[:len(body)]
-	cipher.NewCBCDecrypter(block, iv).CryptBlocks(out, body)
+	out = out[:(len(data)-16)&^15]
+	if cbc.Decrypt(out, data, key) != nil {
+		return out[:0]
+	}
 	if pad := int(out[len(out)-1]); pad >= 1 && pad <= 16 {
 		out = out[:len(out)-pad]
 	}

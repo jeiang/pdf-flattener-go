@@ -8,3 +8,6 @@ var AVX2 bool
 // AVX512 is set for what Intel's Ice Lake and AMD's Zen 4 introduced: AVX2 and the
 // subsets F, BW, DQ, VL, VBMI, and VBMI2 of AVX-512.
 var AVX512 bool
+
+// AES is set for AVX2 with the instructions for AES, and VAES if those take vectors, too.
+var AES, VAES bool

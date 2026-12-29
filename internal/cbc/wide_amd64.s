@@ -1,0 +1,223 @@
+//go:build !purego
+
+#include "textflag.h"
+
+// func substitute(x uint32) (plain, rotated uint32)
+TEXT ·substitute(SB), NOSPLIT, $0-16
+	MOVL x+0(FP), AX
+	VMOVD AX, X0
+	VPSHUFD $0, X0, X0
+	VAESKEYGENASSIST $0, X0, X0
+	VMOVD X0, AX
+	MOVL AX, plain+8(FP)
+	VPEXTRD $1, X0, AX
+	MOVL AX, rotated+12(FP)
+	RET
+
+// func invert(keys *schedule, rounds int)
+TEXT ·invert(SB), NOSPLIT, $0-16
+	MOVQ keys+0(FP), SI
+	MOVQ rounds+8(FP), DI
+	SHLQ $4, DI
+	ADDQ SI, DI
+	VMOVDQU (SI), X0
+	VMOVDQU (DI), X1
+	VMOVDQU X1, (SI)
+	VMOVDQU X0, (DI)
+
+inner:
+	ADDQ $16, SI
+	SUBQ $16, DI
+	VAESIMC (SI), X0
+	VAESIMC (DI), X1
+	VMOVDQU X1, (SI)
+	VMOVDQU X0, (DI)
+	CMPQ SI, DI
+	JB   inner
+	RET
+
+// func decryptAESNI(dst, src *byte, blocks int, keys *schedule, rounds int)
+TEXT ·decryptAESNI(SB), NOSPLIT, $0-40
+	MOVQ dst+0(FP), DI
+	MOVQ src+8(FP), SI
+	MOVQ blocks+16(FP), CX
+	MOVQ keys+24(FP), DX
+	MOVQ rounds+32(FP), R9
+	SHLQ $4, R9
+	ADDQ DX, R9 // the last key
+	SUBQ $8, CX
+	JLT  rest
+
+wide:
+	VMOVDQU (DX), X8
+	VPXOR 0(SI), X8, X0
+	VPXOR 16(SI), X8, X1
+	VPXOR 32(SI), X8, X2
+	VPXOR 48(SI), X8, X3
+	VPXOR 64(SI), X8, X4
+	VPXOR 80(SI), X8, X5
+	VPXOR 96(SI), X8, X6
+	VPXOR 112(SI), X8, X7
+	LEAQ 16(DX), R8
+
+round:
+	VMOVDQU (R8), X8
+	ADDQ $16, R8
+	VAESDEC X8, X0, X0
+	VAESDEC X8, X1, X1
+	VAESDEC X8, X2, X2
+	VAESDEC X8, X3, X3
+	VAESDEC X8, X4, X4
+	VAESDEC X8, X5, X5
+	VAESDEC X8, X6, X6
+	VAESDEC X8, X7, X7
+	CMPQ R8, R9
+	JB   round
+	VMOVDQU (R9), X8
+	VAESDECLAST X8, X0, X0
+	VAESDECLAST X8, X1, X1
+	VAESDECLAST X8, X2, X2
+	VAESDECLAST X8, X3, X3
+	VAESDECLAST X8, X4, X4
+	VAESDECLAST X8, X5, X5
+	VAESDECLAST X8, X6, X6
+	VAESDECLAST X8, X7, X7
+	VPXOR -16(SI), X0, X0
+	VPXOR 0(SI), X1, X1
+	VPXOR 16(SI), X2, X2
+	VPXOR 32(SI), X3, X3
+	VPXOR 48(SI), X4, X4
+	VPXOR 64(SI), X5, X5
+	VPXOR 80(SI), X6, X6
+	VPXOR 96(SI), X7, X7
+	VMOVDQU X0, 0(DI)
+	VMOVDQU X1, 16(DI)
+	VMOVDQU X2, 32(DI)
+	VMOVDQU X3, 48(DI)
+	VMOVDQU X4, 64(DI)
+	VMOVDQU X5, 80(DI)
+	VMOVDQU X6, 96(DI)
+	VMOVDQU X7, 112(DI)
+	ADDQ $128, SI
+	ADDQ $128, DI
+	SUBQ $8, CX
+	JGE  wide
+
+rest:
+	ADDQ $8, CX
+	JZ   done
+
+one:
+	VMOVDQU (DX), X8
+	VPXOR (SI), X8, X0
+	LEAQ 16(DX), R8
+
+oneRound:
+	VAESDEC (R8), X0, X0
+	ADDQ $16, R8
+	CMPQ R8, R9
+	JB   oneRound
+	VAESDECLAST (R9), X0, X0
+	VPXOR -16(SI), X0, X0
+	VMOVDQU X0, (DI)
+	ADDQ $16, SI
+	ADDQ $16, DI
+	DECQ CX
+	JNZ  one
+
+done:
+	VZEROUPPER
+	RET
+
+// func decryptVAES(dst, src *byte, blocks int, keys *schedule, rounds int)
+TEXT ·decryptVAES(SB), NOSPLIT, $0-40
+	MOVQ dst+0(FP), DI
+	MOVQ src+8(FP), SI
+	MOVQ blocks+16(FP), CX
+	MOVQ keys+24(FP), DX
+	MOVQ rounds+32(FP), R9
+	SHLQ $4, R9
+	ADDQ DX, R9 // the last key
+	SUBQ $16, CX
+	JLT  rest
+
+wide:
+	VBROADCASTI128 (DX), Y8
+	VPXOR 0(SI), Y8, Y0
+	VPXOR 32(SI), Y8, Y1
+	VPXOR 64(SI), Y8, Y2
+	VPXOR 96(SI), Y8, Y3
+	VPXOR 128(SI), Y8, Y4
+	VPXOR 160(SI), Y8, Y5
+	VPXOR 192(SI), Y8, Y6
+	VPXOR 224(SI), Y8, Y7
+	LEAQ 16(DX), R8
+
+round:
+	VBROADCASTI128 (R8), Y8
+	ADDQ $16, R8
+	VAESDEC Y8, Y0, Y0
+	VAESDEC Y8, Y1, Y1
+	VAESDEC Y8, Y2, Y2
+	VAESDEC Y8, Y3, Y3
+	VAESDEC Y8, Y4, Y4
+	VAESDEC Y8, Y5, Y5
+	VAESDEC Y8, Y6, Y6
+	VAESDEC Y8, Y7, Y7
+	CMPQ R8, R9
+	JB   round
+	VBROADCASTI128 (R9), Y8
+	VAESDECLAST Y8, Y0, Y0
+	VAESDECLAST Y8, Y1, Y1
+	VAESDECLAST Y8, Y2, Y2
+	VAESDECLAST Y8, Y3, Y3
+	VAESDECLAST Y8, Y4, Y4
+	VAESDECLAST Y8, Y5, Y5
+	VAESDECLAST Y8, Y6, Y6
+	VAESDECLAST Y8, Y7, Y7
+	VPXOR -16(SI), Y0, Y0
+	VPXOR 16(SI), Y1, Y1
+	VPXOR 48(SI), Y2, Y2
+	VPXOR 80(SI), Y3, Y3
+	VPXOR 112(SI), Y4, Y4
+	VPXOR 144(SI), Y5, Y5
+	VPXOR 176(SI), Y6, Y6
+	VPXOR 208(SI), Y7, Y7
+	VMOVDQU Y0, 0(DI)
+	VMOVDQU Y1, 32(DI)
+	VMOVDQU Y2, 64(DI)
+	VMOVDQU Y3, 96(DI)
+	VMOVDQU Y4, 128(DI)
+	VMOVDQU Y5, 160(DI)
+	VMOVDQU Y6, 192(DI)
+	VMOVDQU Y7, 224(DI)
+	ADDQ $256, SI
+	ADDQ $256, DI
+	SUBQ $16, CX
+	JGE  wide
+
+rest:
+	ADDQ $16, CX
+	JZ   done
+
+one:
+	VMOVDQU (DX), X8
+	VPXOR (SI), X8, X0
+	LEAQ 16(DX), R8
+
+oneRound:
+	VAESDEC (R8), X0, X0
+	ADDQ $16, R8
+	CMPQ R8, R9
+	JB   oneRound
+	VAESDECLAST (R9), X0, X0
+	VPXOR -16(SI), X0, X0
+	VMOVDQU X0, (DI)
+	ADDQ $16, SI
+	ADDQ $16, DI
+	DECQ CX
+	JNZ  one
+
+done:
+	VZEROUPPER
+	RET
