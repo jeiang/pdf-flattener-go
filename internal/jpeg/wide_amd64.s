@@ -340,7 +340,14 @@ GLOBL turns<>(SB), RODATA|NOPTR, $128
 //
 // Two blocks go through at once. A register holds the upper half of a row or column of the
 // first, that of the second, and then both lower halves, once they are transposed.
-TEXT ·pairsAVX512(SB), NOSPLIT, $0-52
+//
+// The first loop does the columns, the second one the rows. A single loop is slower, because
+// its rounds are longer than what the processor looks ahead.
+//
+//	R13, R14 what is between the two, 512 bytes for each of up to PAIRS pairs, and its end
+//	AX       where a loop is in there
+#define PAIRS 4
+TEXT ·pairsAVX512(SB), 0, $2112-52
 	MOVQ         dst+0(FP), DI
 	MOVQ         step+8(FP), BX
 	MOVQ         src+16(FP), SI
@@ -358,9 +365,20 @@ TEXT ·pairsAVX512(SB), NOSPLIT, $0-52
 	VBROADCASTSS top<>(SB), Z20
 	VMOVDQU64    scan<>+0(SB), Z21
 	VMOVDQU64    scan<>+64(SB), Z22
-	PCALIGN      $64
+	LEAQ         between-2112(SP), R13
+	ADDQ         $63, R13
+	ANDQ         $~63, R13
 
-pair:
+part:
+	MOVQ    $PAIRS, AX
+	CMPQ    R10, AX
+	CMOVQLT R10, AX
+	SHLQ    $9, AX
+	LEAQ    (R13)(AX*1), R14
+	MOVQ    R13, AX
+	PCALIGN $64
+
+columns:
 	CMPQ      R10, $1
 	CMOVLEQ   R11, R12
 	KMOVW     R12, K1
@@ -400,6 +418,31 @@ pair:
 	VSHUFF32X4 $0xdd, Z28, Z24, Z5
 	VSHUFF32X4 $0xdd, Z29, Z25, Z6
 	VSHUFF32X4 $0xdd, Z30, Z26, Z7
+	VMOVAPS    Z0, (AX)
+	VMOVAPS    Z1, 64(AX)
+	VMOVAPS    Z2, 128(AX)
+	VMOVAPS    Z3, 192(AX)
+	VMOVAPS    Z4, 256(AX)
+	VMOVAPS    Z5, 320(AX)
+	VMOVAPS    Z6, 384(AX)
+	VMOVAPS    Z7, 448(AX)
+	ADDQ       $512, AX
+	ADDQ       $64, SI
+	DECQ       R10
+	CMPQ       AX, R14
+	JNE        columns
+	MOVQ       R13, AX
+	PCALIGN    $64
+
+rows:
+	VMOVAPS (AX), Z0
+	VMOVAPS 64(AX), Z1
+	VMOVAPS 128(AX), Z2
+	VMOVAPS 192(AX), Z3
+	VMOVAPS 256(AX), Z4
+	VMOVAPS 320(AX), Z5
+	VMOVAPS 384(AX), Z6
+	VMOVAPS 448(AX), Z7
 	BUTTERFLY512
 
 	PACK(0, Z0, Z1)
@@ -423,9 +466,11 @@ pair:
 	VMOVDQU64  Z14, (DI)(BX*1)
 	VMOVDQU64  Z15, 64(DI)(BX*1)
 	LEAQ       (DI)(BX*2), DI
-	ADDQ       $64, SI
-	DECQ       R10
-	JNE        pair
+	ADDQ       $512, AX
+	CMPQ       AX, R14
+	JNE        rows
+	TESTQ      R10, R10
+	JNE        part
 	VZEROUPPER
 	RET
 
