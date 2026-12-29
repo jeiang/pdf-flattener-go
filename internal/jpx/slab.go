@@ -50,10 +50,19 @@ type blockRow struct {
 // blockRows has those that are not in use, by the binary logarithm of len(buf).
 var blockRows [32]sync.Pool
 
-// gone takes the place of rows that are not needed any more. It has no block to decode.
-var gone = new(blockRow)
+// Rows without a block to decode: gone takes the place of those that are not needed any
+// more, and blank of those that have no data, unless they are longer than zeros.
+var (
+	gone  = new(blockRow)
+	blank = &blockRow{buf: zeros[:]}
+	zeros [1 << 14]int32
+)
 
-func init() { gone.next.Store(math.MaxInt32) }
+func init() {
+	gone.next.Store(math.MaxInt32)
+	blank.next.Store(math.MaxInt32)
+	blank.ready.Store(true)
+}
 
 // await returns once another reader has set ready. That takes most of them less time than
 // it takes to stop a goroutine and to start it again.
@@ -122,6 +131,12 @@ func (b *band) blockRow(k int, v *bandRows) *blockRow {
 	if r := b.rows[k].Load(); r != nil {
 		return r
 	}
+	if v.stride <= len(zeros) && v.empty() {
+		if b.rows[k].CompareAndSwap(nil, blank) {
+			v.r.dec.left.Add(-int64(b.x1-b.x0) * int64(v.end-v.top))
+		}
+		return b.rows[k].Load()
+	}
 	rows := v.end - v.top
 	class := bits.Len(uint(v.stride*((rows+3)&^3) - 1))
 	r, _ := blockRows[class].Get().(*blockRow)
@@ -153,7 +168,7 @@ func (r *blockRow) decoded() {
 // drop frees the rows of code-blocks in b before number k.
 func (b *band) drop(k int) {
 	for ; b.dropped < min(k, len(b.rows)); b.dropped++ {
-		if r := b.rows[b.dropped].Swap(gone); r != nil && r.ready.Load() {
+		if r := b.rows[b.dropped].Swap(gone); r != nil && r != blank && r.ready.Load() {
 			blockRows[bits.Len(uint(len(r.buf)-1))].Put(r)
 		}
 	}

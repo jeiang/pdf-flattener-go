@@ -76,7 +76,7 @@ func (b *bandRows) next() []int32 {
 	if b.y >= b.end {
 		b.load()
 	}
-	at := (b.y - b.top) * b.stride
+	at := (b.y - b.top) * b.cur.stride
 	b.y++
 	return b.cur.buf[at : at+b.stride]
 }
@@ -137,6 +137,16 @@ func (b *bandRows) block(i int) (q *block, x0, x1 int) {
 		return nil, x0, x1
 	}
 	return q, x0, x1
+}
+
+// empty reports whether there is no data for the rows from top to end.
+func (b *bandRows) empty() bool {
+	for i := range b.blocks {
+		if q, _, _ := b.block(i); q != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // describe sets what there is to know about code-block i of cur.
@@ -261,6 +271,8 @@ func (s *synth) across(dst []int32, lows, highs source) {
 	odd, w := s.x0&1, s.x1-s.x0
 	switch {
 	case w == 0:
+	case &lo[0] == &zeros[0] && &hi[0] == &zeros[0]:
+		clear(dst[:w])
 	case w == 1:
 		if odd == 0 {
 			dst[0] = lo[0]
