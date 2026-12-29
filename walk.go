@@ -465,16 +465,21 @@ func (w *walker) numeral(b []byte, i, j int) {
 
 func isDigitOrDot(c byte) bool { return isDigit(c) || c == '.' }
 
+// text copies a string, writing it anew if it is encrypted or not well-formed.
 func (w *walker) text(b []byte, i int) int {
-	j := 0
+	j, whole := 0, false
 	if b[i] == '(' {
 		j = stringEnd(b, i)
+		whole = j-i >= 2 && b[j-1] == ')'
 	} else {
 		j = hexStringEnd(b, i)
+		whole = b[j-1] == '>'
+		for k := i + 1; whole && k < j-1; k++ {
+			whole = hexVal(b[k]) <= 15 || class[b[k]] == chSpace
+		}
 	}
 	w.need = false
-	encrypted := w.d.crypt != nil && w.num != 0
-	if !encrypted && (b[j-1] == ')' || b[j-1] == '>') && j-i >= 2 {
+	if encrypted := w.d.crypt != nil && w.num != 0; whole && !encrypted {
 		w.out = append(w.out, b[i:j]...)
 		return j
 	}
