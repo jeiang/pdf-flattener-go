@@ -59,14 +59,17 @@ type bandRows struct {
 	r           *Reader
 	t           *tile
 	comp, level int // numbers of the component and resolution
-	n           int // the band's index there
-	cur         *blockRow
+	res         *resolution
+	band        *band
+	blocks      int // in each row of code-blocks
 	stride      int
 	half        half
 	y           int // next row
-	end         int // first row that is not in cur
-	top         int // row at the start of cur
+	cur         *blockRow
+	top, end    int // the rows in cur
 	after       int // first row that is for the next slab, too
+	until       int // end of the rows for this slab
+	taken       int // no code-block with rows from end to this one is left to decode
 }
 
 func (b *bandRows) next() []int32 {
@@ -79,23 +82,59 @@ func (b *bandRows) next() []int32 {
 }
 
 func (b *bandRows) load() {
-	dec, res := b.r.dec, &b.t.comps[b.comp].res[b.level]
-	bd := &res.bands[b.n]
-	row, first := b.y>>res.cbh, bd.y0>>res.cbh
 	if b.cur != nil && b.end <= b.after {
-		dec.leave(b.r.slab, bd, row-first)
+		b.r.dec.leave(b.r.slab, b.band, b.place(b.y))
 	}
-	b.top, b.end = max(bd.y0, row<<res.cbh), min(bd.y1, (row+1)<<res.cbh)
-	left, right := bd.x0>>res.cbw, bd.x1>>res.cbw
-	b.cur = dec.blockRow(bd, row-first, b.stride*((b.end-b.top+3)&^3), right-left+1)
-	for {
-		i := int(b.cur.next.Add(1)) - 1
-		if i > right-left {
-			break
+	b.open()
+	for b.step() {
+	}
+	for !b.cur.ready.Load() && b.r.ahead() {
+	}
+	await(&b.cur.ready)
+}
+
+// place returns the number of the row of code-blocks that has row y.
+func (b *bandRows) place(y int) int { return y>>b.res.cbh - b.band.y0>>b.res.cbh }
+
+// open turns to the row of code-blocks that has row b.y.
+func (b *bandRows) open() {
+	cbh := b.res.cbh
+	b.top, b.end = max(b.band.y0, b.y>>cbh<<cbh), min(b.band.y1, (b.y>>cbh+1)<<cbh)
+	b.cur = b.band.blockRow(b.place(b.y), b.stride*((b.end-b.top+3)&^3), b.blocks)
+}
+
+// take returns the number of a code-block in cur that is left to decode, if there is one.
+// The caller has to do it.
+func (b *bandRows) take() (i int, ok bool) {
+	if int(b.cur.next.Load()) >= b.blocks {
+		return 0, false
+	}
+	i = int(b.cur.next.Add(1)) - 1
+	return i, i < b.blocks
+}
+
+// step decodes a code-block of cur, or returns false if none is left.
+func (b *bandRows) step() bool {
+	i, ok := b.take()
+	if ok {
+		b.block(i)
+	}
+	return ok
+}
+
+// ahead decodes a code-block that the slab will need later, or returns false if none is
+// left.
+func (r *Reader) ahead() bool {
+	for i := range r.bands {
+		b := r.bands[i]
+		for b.y = max(b.end, b.taken); b.y < b.until; b.y = b.end {
+			if b.open(); b.step() {
+				return true
+			}
+			r.bands[i].taken = b.end
 		}
-		b.block(row, left+i)
 	}
-	b.cur.done.Wait()
+	return false
 }
 
 // decoded counts a block. After the last one, the rows are complete.
@@ -106,15 +145,14 @@ func (b *bandRows) decoded() {
 	for y := range b.end - b.top {
 		b.half.extend(b.cur.buf[y*b.stride:])
 	}
-	b.cur.done.Done()
+	b.cur.ready.Store(true)
 }
 
-// block decodes the code-block at the given place, in blocks.
-func (b *bandRows) block(row, col int) {
+// block decodes code-block i of cur.
+func (b *bandRows) block(i int) {
 	defer b.decoded()
-	c := &b.t.comps[b.comp]
-	res := &c.res[b.level]
-	bd := &res.bands[b.n]
+	res, bd := b.res, b.band
+	row, col := b.top>>res.cbh, bd.x0>>res.cbw+i
 	x0, x1 := max(bd.x0, col<<res.cbw), min(bd.x1, (col+1)<<res.cbw)
 	if x0 >= x1 {
 		return
@@ -126,11 +164,11 @@ func (b *bandRows) block(row, col int) {
 	py := row<<res.cbh>>(res.ppy-shrink) - res.py
 	px := col<<res.cbw>>(res.ppx-shrink) - res.px
 	p := &res.precincts[py*res.nx+px]
-	g := &p.grids[b.n]
+	g := &p.grids[max(bd.orient, 1)-1]
 	dst, w, h := b.cur.buf[x0-bd.x0:], x1-x0, b.end-b.top
 	if p.open && g.nx > 0 {
 		q := &b.t.blocks[int(g.blocks)+(row-int(g.cy))*int(g.nx)+col-int(g.cx)]
-		if b.r.d.block(b.t, c, bd, q, dst, b.stride, w, h, x1 == bd.x1) {
+		if b.r.d.block(b.t, &b.t.comps[b.comp], bd, q, dst, b.stride, w, h, x1 == bd.x1) {
 			return
 		}
 	}

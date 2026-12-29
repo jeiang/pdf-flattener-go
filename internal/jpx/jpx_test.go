@@ -48,7 +48,42 @@ func digest(b []byte, form Form, height, limit int) (string, error) {
 	return hex.EncodeToString(all.Sum(nil)[:8]), err
 }
 
-// TestReaders decodes images in slabs, by several readers and in any order.
+// decode has several readers decode the slabs of an image in random order.
+func decode(b []byte, form Form, rows, readers, limit int, rnd *rand.Rand) ([]int32, error) {
+	im, err := Parse(b, limit)
+	if err != nil {
+		return nil, err
+	}
+	n := len(im.Components)
+	all := make([]int32, n*im.Width*im.Height)
+	d := im.open(form, 8, rows)
+	order := make(chan int, d.Slabs())
+	for _, i := range rnd.Perm(d.Slabs()) {
+		order <- i
+	}
+	close(order)
+	var wg sync.WaitGroup
+	for range readers {
+		wg.Go(func() {
+			r := d.Reader()
+			defer r.Close()
+			for i := range order {
+				r.Slab(i, func(s *Strip) {
+					for c, p := range s.Planes {
+						for y := range s.Rows {
+							copy(all[(c*im.Height+s.Y+y)*im.Width:], p[y*s.Stride:][:im.Width])
+						}
+					}
+				})
+			}
+			r.Help()
+		})
+	}
+	wg.Wait()
+	return all, d.Err()
+}
+
+// TestReaders compares what readers of slabs make together with one that does it all.
 func TestReaders(t *testing.T) {
 	files, _ := filepath.Glob("testdata/*.j*")
 	if len(files) == 0 {
@@ -61,42 +96,10 @@ func TestReaders(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, form := range []Form{Samples, Luma} {
-			decode := func(rows, readers int) ([]int32, error) {
-				im, err := Parse(b, 1<<26)
-				if err != nil {
-					return nil, err
-				}
-				n := len(im.Components)
-				all := make([]int32, n*im.Width*im.Height)
-				d := im.open(form, 8, rows)
-				order := make(chan int, d.Slabs())
-				for _, i := range rnd.Perm(d.Slabs()) {
-					order <- i
-				}
-				close(order)
-				var wg sync.WaitGroup
-				for range readers {
-					wg.Go(func() {
-						r := d.Reader()
-						defer r.Close()
-						for i := range order {
-							r.Slab(i, func(s *Strip) {
-								for c, p := range s.Planes {
-									for y := range s.Rows {
-										copy(all[(c*im.Height+s.Y+y)*im.Width:], p[y*s.Stride:][:im.Width])
-									}
-								}
-							})
-						}
-					})
-				}
-				wg.Wait()
-				return all, d.Err()
-			}
-			want, wantErr := decode(1<<20, 1)
+			want, wantErr := decode(b, form, 1<<20, 1, 1<<26, rnd)
 			for _, rows := range []int{8, 24, 64} {
 				for _, readers := range []int{1, 4} {
-					if got, err := decode(rows, readers); !slices.Equal(got, want) || err != wantErr {
+					if got, err := decode(b, form, rows, readers, 1<<26, rnd); !slices.Equal(got, want) || err != wantErr {
 						t.Errorf("%s, form %d, slabs of %d rows, %d readers: different (%v, want %v)", name, form, rows, readers, err, wantErr)
 					}
 				}
@@ -420,6 +423,10 @@ func FuzzDecode(f *testing.F) {
 		}
 		im, _ := Parse(b, limit)
 		im.Steps(Luma)
-		im.Decode(Luma, 8, func(*Strip) {})
+		rnd := rand.New(rand.NewPCG(1, 2))
+		want, wantErr := decode(b, Luma, 1<<20, 1, limit, rnd)
+		if got, err := decode(b, Luma, 16, 3, limit, rnd); !slices.Equal(got, want) || err != wantErr {
+			t.Fatalf("readers of slabs differ: %v, want %v", err, wantErr)
+		}
 	})
 }

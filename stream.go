@@ -8,7 +8,6 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/jbig2"
 	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
-	"github.com/jeiang/pdf-flattener-go/internal/jpx"
 )
 
 // stream finishes the record of a stream object whose dictionary was just copied.
@@ -89,7 +88,7 @@ func (j *job) cost() int {
 // divides reports whether others can help with the job.
 func (j *job) divides() bool {
 	if j.pic != nil {
-		return !j.soft && j.pic.im.Height > jpx.SlabRows
+		return !j.soft
 	}
 	id := j.chain.f[0].id
 	return len(j.raw) > segment/4 && id != filterCCITT && id != filterJBIG2 && !j.chain.passthrough()
@@ -289,7 +288,7 @@ type scratch struct {
 }
 
 // segment is the size of the pieces in which large data is compressed, each on its own.
-const segment = 1 << 20
+const segment = 1 << 16
 
 // deflate returns data as a zlib stream in a pooled buffer.
 func (s *scratch) deflate(data []byte) []byte {

@@ -4,11 +4,12 @@ import (
 	"cmp"
 	"math/bits"
 	"slices"
+	"sync/atomic"
 )
 
 const (
 	maxBlocks    = 1 << 24 // code-blocks in one tile
-	maxPrecincts = 1 << 22 // precincts in all tiles beyond one for each byte of data
+	maxPrecincts = 1 << 22 // precincts beyond one for each byte of data, shared by the tiles
 	maxIdle      = 1 << 24 // packets to go over again, shared by the tiles
 )
 
@@ -55,8 +56,8 @@ type band struct {
 	planes         int
 	nominal        float64 // quantization step before the gain of the sub-band
 	step           float32
-	rows           []*blockRow // decoded and still needed, by position
-	dropped        int         // rows before this one are not
+	rows           []atomic.Pointer[blockRow] // decoded and still needed, by position
+	dropped        int                        // rows before this one are not
 }
 
 type resolution struct {
@@ -119,6 +120,20 @@ func (cs *codestream) layout(n int, p *params) (*tile, error) {
 			total += nx * ny
 		}
 	}
+	count := func(c, r int, b *band) int {
+		if b.y0 >= b.y1 {
+			return 0
+		}
+		cbh := t.comps[c].res[r].cbh
+		return (b.y1-1)>>cbh - b.y0>>cbh + 1
+	}
+	n = 0
+	t.eachBand(func(c, r int, b *band) { n += count(c, r, b) })
+	rows := make([]atomic.Pointer[blockRow], n)
+	t.eachBand(func(c, r int, b *band) {
+		n := count(c, r, b)
+		b.rows, rows = rows[:n:n], rows[n:]
+	})
 	return t, nil
 }
 
@@ -428,11 +443,12 @@ type step struct {
 // packets reads all packets of the tile in the order its progression has them in
 // (B.12). What cannot be read is left out.
 func (t *tile) packets(cs *codestream, headers []byte) error {
-	cs.precincts -= len(t.data) + len(headers)
+	share := float64(t.x1-t.x0) / float64(cs.x1-cs.x0) * float64(t.y1-t.y0) / float64(cs.y1-cs.y0)
+	left := len(t.data) + len(headers) + 1024 + int(share*maxPrecincts)
 	for i := range t.comps {
 		for r := range t.comps[i].res {
 			res := &t.comps[i].res[r]
-			if cs.precincts += res.nx * res.ny; cs.precincts > maxPrecincts {
+			if left -= res.nx * res.ny; left < 0 {
 				return ErrTooLarge
 			}
 			res.precincts = make([]precinct, res.nx*res.ny)
@@ -448,7 +464,6 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 	}
 	pos := 0
 	// Going over packets takes time also where an earlier progression had them.
-	share := float64(t.x1-t.x0) / float64(cs.x1-cs.x0) * float64(t.y1-t.y0) / float64(cs.y1-cs.y0)
 	idle := 64*(len(t.data)+len(headers)) + 1024 + int(share*maxIdle)
 	pass := func(n int) error {
 		if idle -= n; idle < 0 {

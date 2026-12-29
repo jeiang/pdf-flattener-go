@@ -85,7 +85,6 @@ type codestream struct {
 	main             params
 	tiles            []tileParts
 	complete         bool // the data ends the way it should
-	precincts        int  // read so far, less the bytes of their tiles
 	packedHeaders    []numbered
 }
 

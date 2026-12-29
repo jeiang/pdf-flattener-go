@@ -3,14 +3,12 @@ package jpx
 import (
 	"math"
 	"math/bits"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 )
-
-// SlabRows is the least number of rows in a slab. Next to so many, those that slabs have
-// to transform along with their neighbors do not count.
-const SlabRows = 128
 
 // Decoding is an image being decoded. It consists of slabs, runs of rows that several
 // readers can work on at the same time. What more than one of them needs is decoded once.
@@ -20,39 +18,62 @@ type Decoding struct {
 	height int // of strips
 	rows   int // of slabs
 
-	reading sync.Mutex
-	read    int // tiles before this one have been read
+	tiles    []slot
+	finished []atomic.Bool // by slab
+	low      atomic.Int64  // the first slab that is not finished
+	damaged  atomic.Bool
 
-	mu       sync.Mutex
-	tiles    []*tile // nil for those that are not needed any more, or cannot be read
-	finished []bool  // by slab
-	low      int     // the first slab that is not finished
-	gone     int     // rows of tiles that no slab needs any more
-	damaged  bool
+	mu   sync.Mutex // held by who frees memory
+	gone int        // rows of tiles that no slab needs any more
+}
+
+// slot is the place of a tile.
+type slot struct {
+	taken, ready atomic.Bool
+	t            atomic.Pointer[tile] // nil if it cannot be read, or is not needed any more
 }
 
 // blockRow is a row of code-blocks of one sub-band.
 type blockRow struct {
-	buf  []int32
-	next atomic.Int32   // the block to decode next
-	left atomic.Int32   // blocks that are not decoded yet
-	done sync.WaitGroup // until there are none and the rows are complete
+	buf   []int32
+	next  atomic.Int32 // the block to decode next
+	left  atomic.Int32 // blocks that are not decoded yet
+	ready atomic.Bool  // there are none and the rows are complete
 }
 
 // blockRows has those that are not in use, by the binary logarithm of len(buf).
 var blockRows [32]sync.Pool
 
-// Open prepares the image for readers. Strips will have height rows, and slabs at least
+// gone takes the place of rows that are not needed any more. It has no block to decode.
+var gone = new(blockRow)
+
+func init() { gone.next.Store(math.MaxInt32) }
+
+// await returns once another reader has set ready. That takes most of them less time than
+// it takes to stop a goroutine and to start it again.
+func await(ready *atomic.Bool) {
+	for n := 0; !ready.Load(); n++ {
+		if n < 1000 {
+			runtime.Gosched()
+		} else {
+			time.Sleep(50 * time.Microsecond)
+		}
+	}
+}
+
+// Open prepares the image for readers. Strips will have height rows, and slabs about
 // the given number.
 func (im *Image) Open(form Form, height, rows int) *Decoding {
-	return im.open(form, height, (max(rows, SlabRows)+height-1)/height*height)
+	return im.open(form, height, max(1, (rows+height-1)/height)*height)
 }
 
 func (im *Image) open(form Form, height, rows int) *Decoding {
-	return &Decoding{
-		im: im, form: form, height: height, rows: rows, finished: make([]bool, (im.Height+rows-1)/rows),
-		tiles: make([]*tile, len(im.cs.tiles)), damaged: !im.cs.complete,
+	d := &Decoding{
+		im: im, form: form, height: height, rows: rows,
+		tiles: make([]slot, len(im.cs.tiles)), finished: make([]atomic.Bool, (im.Height+rows-1)/rows),
 	}
+	d.damaged.Store(!im.cs.complete)
+	return d
 }
 
 // Slabs returns the number of slabs.
@@ -63,43 +84,33 @@ func (d *Decoding) Rows() int { return min(d.rows, d.im.Height) }
 
 // Err returns ErrTruncated if some of what was read so far is missing or damaged.
 func (d *Decoding) Err() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.damaged {
+	if d.damaged.Load() {
 		return ErrTruncated
 	}
 	return nil
 }
 
-// tile returns tile n, nil if it cannot be read. Tiles are read in order, so what limits
-// their number does not depend on who comes first.
-func (d *Decoding) tile(n int) *tile {
-	d.reading.Lock()
-	defer d.reading.Unlock()
-	for ; d.read <= n; d.read++ {
-		t, err := d.im.cs.read(d.read)
-		d.mu.Lock()
-		if err != nil {
-			t = nil
-		}
-		d.tiles[d.read] = t
-		d.damaged = d.damaged || t == nil || t.truncated
-		d.mu.Unlock()
+// read reads tile n unless another reader does.
+func (d *Decoding) read(n int) {
+	s := &d.tiles[n]
+	if s.taken.Swap(true) {
+		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.tiles[n]
+	defer s.ready.Store(true)
+	t, err := d.im.cs.read(n)
+	if err != nil {
+		t = nil
+	}
+	if t == nil || t.truncated {
+		d.damaged.Store(true)
+	}
+	s.t.Store(t)
 }
 
 // blockRow returns row k of the code-blocks in b, which the caller has to help decode.
-func (d *Decoding) blockRow(b *band, k, size, blocks int) *blockRow {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if len(b.rows) <= k {
-		b.rows = append(b.rows, make([]*blockRow, k+1-len(b.rows))...)
-	}
-	if b.rows[k] != nil {
-		return b.rows[k]
+func (b *band) blockRow(k, size, blocks int) *blockRow {
+	if r := b.rows[k].Load(); r != nil {
+		return r
 	}
 	class := bits.Len(uint(size - 1))
 	r, _ := blockRows[class].Get().(*blockRow)
@@ -108,17 +119,19 @@ func (d *Decoding) blockRow(b *band, k, size, blocks int) *blockRow {
 	}
 	r.next.Store(0)
 	r.left.Store(int32(blocks))
-	r.done.Add(1)
-	b.rows[k] = r
+	r.ready.Store(false)
+	if !b.rows[k].CompareAndSwap(nil, r) {
+		blockRows[class].Put(r)
+		return b.rows[k].Load()
+	}
 	return r
 }
 
 // drop frees the rows of code-blocks in b before number k.
 func (b *band) drop(k int) {
 	for ; b.dropped < min(k, len(b.rows)); b.dropped++ {
-		if r := b.rows[b.dropped]; r != nil {
+		if r := b.rows[b.dropped].Swap(gone); r != nil && r.ready.Load() {
 			blockRows[bits.Len(uint(len(r.buf)-1))].Put(r)
-			b.rows[b.dropped] = nil
 		}
 	}
 }
@@ -126,41 +139,49 @@ func (b *band) drop(k int) {
 // leave tells that slab i is through with the rows of code-blocks in b before number k,
 // which no later slab needs.
 func (d *Decoding) leave(i int, b *band, k int) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.low == i {
+	if int(d.low.Load()) == i && d.mu.TryLock() {
 		b.drop(k)
+		d.mu.Unlock()
 	}
 }
 
-// finish frees what only slab i and those before it needed.
+// finish ends slab i.
 func (d *Decoding) finish(i int) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.finished[i] = true
-	if i != d.low {
-		return
+	d.finished[i].Store(true)
+	done := func() bool {
+		low := int(d.low.Load())
+		return low < len(d.finished) && d.finished[low].Load()
 	}
-	for d.low < len(d.finished) && d.finished[d.low] {
-		d.low++
+	// Who fails to get the lock leaves the slab to the one that has it.
+	for done() && d.mu.TryLock() {
+		for done() {
+			d.low.Add(1)
+		}
+		d.free()
+		d.mu.Unlock()
 	}
+}
+
+// free frees what only finished slabs needed.
+func (d *Decoding) free() {
 	im, cs := d.im, d.im.cs
-	y, down := d.low*d.rows, cs.down
+	low := int(d.low.Load())
+	y, down := low*d.rows, cs.down
 	if y < im.Height {
 		down = im.tileRow(y)
 	}
 	for ; d.gone < down; d.gone++ {
 		for n := d.gone * cs.across; n < (d.gone+1)*cs.across; n++ {
-			if t := d.tiles[n]; t != nil {
+			if t := d.tiles[n].t.Swap(nil); t != nil {
 				t.eachBand(func(_, _ int, b *band) { b.drop(len(b.rows)) })
-				d.tiles[n] = nil
 			}
 		}
 	}
 	if down == cs.down || im.tileTop(down) == y {
 		return
 	}
-	for _, t := range d.tiles[down*cs.across : (down+1)*cs.across] {
+	for n := down * cs.across; n < (down+1)*cs.across; n++ {
+		t := d.tiles[n].t.Load()
 		if t == nil {
 			continue
 		}
@@ -206,17 +227,30 @@ func (r *reach) first(b *band) int {
 // from the given one on.
 func (c *tileComp) reaches(list []reach, from int) []reach {
 	list = append(list[:0], make([]reach, len(c.res))...)
-	margin := 4 // each lifting step looks at the next row
-	if c.reversible {
-		margin = 2
-	}
 	for r := c.levels; r > 0; r-- {
-		in := max(c.res[r].y0, (from-margin)&^1)
+		in := max(c.res[r].y0, (from-c.margin())&^1)
 		list[r] = reach{in, (in + 1) >> 1, in >> 1}
 		from = list[r].low
 	}
 	list[0] = reach{from, from, 0}
 	return list
+}
+
+// until returns the end of the rows that the sub-bands of resolution r need to have for
+// the component to yield those up to the given one.
+func (c *tileComp) until(r, last, limit int) int {
+	for k := c.levels; k >= max(r, 1); k-- {
+		last = min((last+c.margin())|1, c.res[k].y1-1) >> 1
+	}
+	return min(last+1, limit)
+}
+
+// margin returns the number of lifting steps, of which each looks at the next row.
+func (c *tileComp) margin() int {
+	if c.reversible {
+		return 2
+	}
+	return 4
 }
 
 // tileTop returns the first row of the image that is in row n of the tiles.
@@ -317,13 +351,51 @@ func (r *Reader) Slab(i int, emit func(*Strip)) {
 	dec.finish(i)
 }
 
+// Help decodes code-blocks for the slabs that other readers are at, once there is none
+// left to begin with. It returns when each code-block has been taken.
+func (r *Reader) Help() {
+	d := r.dec
+	for n := range d.tiles {
+		d.read(n)
+		await(&d.tiles[n].ready)
+		t := d.tiles[n].t.Load()
+		if t == nil {
+			continue
+		}
+		t.eachBand(func(c, level int, bd *band) {
+			b := r.band(t, c, level, bd, bd.y0)
+			for k := range bd.rows {
+				b.y = max(bd.y0, (bd.y0>>b.res.cbh+k)<<b.res.cbh)
+				for {
+					if row := bd.rows[k].Load(); row != nil && int(row.next.Load()) >= b.blocks {
+						break
+					}
+					d.mu.Lock() // for nobody to free the row before one of its code-blocks is taken
+					b.open()
+					i, ok := b.take()
+					d.mu.Unlock()
+					if !ok {
+						break
+					}
+					b.block(i)
+				}
+			}
+		})
+	}
+}
+
 // begin prepares the tiles of row n to yield the rows of the image from y on.
 func (r *Reader) begin(n, y int) {
 	r.n, r.d.used = n, 0
 	im := r.dec.im
+	tiles := r.dec.tiles[n*len(r.open):]
+	for col := range r.open {
+		r.dec.read(n*len(r.open) + col)
+	}
 	rows, bands, steps := 0, 0, 0
 	for col := range r.open {
-		t := r.dec.tile(n*len(r.open) + col)
+		await(&tiles[col].ready)
+		t := tiles[col].t.Load()
 		r.open[col] = t
 		if t == nil {
 			continue
@@ -355,6 +427,21 @@ func (r *Reader) begin(n, y int) {
 	}
 }
 
+// band returns what yields the rows of a sub-band from the given one on.
+func (r *Reader) band(t *tile, comp, level int, bd *band, from int) bandRows {
+	c := &t.comps[comp]
+	res := &c.res[level]
+	columns := half{n: bd.x1 - bd.x0}
+	if c.levels > 0 {
+		out := &c.res[max(level, 1)]
+		columns = newHalf(out.x0, out.x1, int(bd.orient&1))
+	}
+	return bandRows{
+		r: r, t: t, comp: comp, level: level, res: res, band: bd, blocks: bd.x1>>res.cbw - bd.x0>>res.cbw + 1,
+		stride: (columns.n + tail + 15) &^ 15, half: columns, y: from, end: from,
+	}
+}
+
 // source returns what yields the rows of component i from the given one on.
 func (r *Reader) source(t *tile, i, from int) (src source) {
 	c := &t.comps[i]
@@ -369,13 +456,7 @@ func (r *Reader) source(t *tile, i, from int) (src source) {
 		var bands [3]source
 		for n := range res.bands {
 			b := &res.bands[n]
-			at, columns := r.reach[k].first(b), low
-			if k > 0 {
-				columns = newHalf(res.x0, res.x1, int(b.orient&1))
-			}
-			r.bands = append(r.bands, bandRows{
-				r: r, t: t, comp: i, level: k, n: n, stride: (columns.n + tail + 15) &^ 15, half: columns, y: at, end: at,
-			})
+			r.bands = append(r.bands, r.band(t, i, k, b, r.reach[k].first(b)))
 			bands[n] = &r.bands[len(r.bands)-1]
 		}
 		if k == 0 {
@@ -393,21 +474,22 @@ func (r *Reader) source(t *tile, i, from int) (src source) {
 	return src
 }
 
-// share finds out which rows of the sub-bands the next slab needs, too.
+// share finds out which rows of the sub-bands the slab needs, and which the next one, too.
 func (r *Reader) share() {
 	im := r.dec.im
 	end := (r.slab + 1) * r.dec.rows
 	last := im.tileTop(r.n+1) <= end
 	for i := range r.bands {
 		b := &r.bands[i]
+		c := &b.t.comps[b.comp]
+		b.until = c.until(b.level, im.compRow(b.comp, c, end-1), b.band.y1)
 		if last {
 			b.after = math.MaxInt
 			continue
 		}
-		c := &b.t.comps[b.comp]
 		if b.level == 0 {
 			r.reach = c.reaches(r.reach, im.compRow(b.comp, c, end))
 		}
-		b.after = r.reach[b.level].first(&c.res[b.level].bands[b.n])
+		b.after = r.reach[b.level].first(b.band)
 	}
 }

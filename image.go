@@ -268,6 +268,10 @@ func (p *picture) deliver(j *job, s *scratch) {
 	c.data = nil
 }
 
+// slab returns how many rows to convert at a time, for many cores to have something to do.
+// That is at least 16, since those that slabs have in common are transformed twice.
+func (p *picture) slab() int { return max(16, min(128, p.im.Height/16)) }
+
 // inOrder reports whether the colors are the first components as they are, in a
 // number that JPEG has.
 func (p *picture) inOrder() bool {
@@ -318,7 +322,7 @@ func (p *picture) toJPEG(s *scratch) bool {
 		run  *jpeg.Run
 		soft flate.Segment
 	}
-	dec := p.im.Open(form, 8, 0)
+	dec := p.im.Open(form, 8, p.slab())
 	each(s, dec.Slabs(), func(s *scratch) (func(int) slab, func()) {
 		r, mask := dec.Reader(), soft.rows(dec.Rows())
 		return func(i int) slab {
@@ -337,7 +341,7 @@ func (p *picture) toJPEG(s *scratch) bool {
 				}
 			})
 			return slab{run, mask.segment(s)}
-		}, func() { r.Close(); mask.close() }
+		}, func() { r.Help(); r.Close(); mask.close() }
 	}, func(t slab) {
 		e.Add(t.run)
 		soft.join(t.soft)
@@ -363,7 +367,7 @@ func fillBlocks(f []float32, w, rows, stride int) {
 func (p *picture) toFlate(s *scratch) {
 	main, soft := p.newRaster(p.colors, false), p.newRaster(p.alpha, false)
 	type slab struct{ main, soft flate.Segment }
-	dec := p.im.Open(jpx.Samples, 16, segment/main.size)
+	dec := p.im.Open(jpx.Samples, 16, max(p.slab(), segment/main.size))
 	each(s, dec.Slabs(), func(s *scratch) (func(int) slab, func()) {
 		r, colors, mask := dec.Reader(), main.rows(dec.Rows()), soft.rows(dec.Rows())
 		return func(i int) slab {
@@ -376,7 +380,7 @@ func (p *picture) toFlate(s *scratch) {
 				mask.add(t)
 			})
 			return slab{colors.segment(s), mask.segment(s)}
-		}, func() { r.Close(); colors.close(); mask.close() }
+		}, func() { r.Help(); r.Close(); colors.close(); mask.close() }
 	}, func(t slab) {
 		main.join(t.main)
 		soft.join(t.soft)
