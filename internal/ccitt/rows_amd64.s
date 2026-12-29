@@ -517,7 +517,8 @@ TEXT ·spansAVX2(SB), NOSPLIT, $192-64
 next:
 	VMOVDQU    list_above(DI)(AX*4), Y0
 	VMOVDQU    list_here(DI)(AX*4), Y1
-	VPSLLD     $29, list_sides(DI)(AX*4), Y2
+	VMOVDQU    list_sides(DI)(AX*4), Y2
+	VPSLLD     $29, Y2, Y2
 	VPCMPGTD   Y0, Y1, Y3
 	VPXOR      Y3, Y2, Y2
 	VPXOR      Y9, Y2, Y2
