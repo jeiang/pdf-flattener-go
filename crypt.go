@@ -5,13 +5,13 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
-	"crypto/rc4"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/binary"
 	"unicode/utf8"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cbc"
+	"github.com/jeiang/pdf-flattener-go/internal/rc4"
 )
 
 type cipherMethod uint8
@@ -240,10 +240,7 @@ func rc4Apply(key []byte, xor byte, b []byte) {
 	for i := range k {
 		k[i] ^= xor
 	}
-	c, err := rc4.NewCipher(k)
-	if err == nil {
-		c.XORKeyStream(b, b)
-	}
+	rc4.XOR(b, b, k)
 }
 
 // keyAES256 opens security handler revisions 5 and later.
@@ -329,9 +326,7 @@ func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte
 	}
 	if m == cryptRC4 {
 		out = out[:len(data)]
-		if s, err := rc4.NewCipher(key); err == nil {
-			s.XORKeyStream(out, data)
-		}
+		rc4.XOR(out, data, key)
 		return out
 	}
 	if m == cryptAESV4 {
