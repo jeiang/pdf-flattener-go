@@ -65,7 +65,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 	} else {
 		p.colors, p.alpha = im.Channels()
 	}
-	if n > len(p.colors) || n == 0 {
+	if n > len(p.colors) || n == 0 || n < len(p.colors) && p.colors[0].Column != nil {
 		space, n = val{}, im.Colorants(len(p.colors))
 	}
 	if n < len(p.colors) {
@@ -82,14 +82,17 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		p.alpha = nil
 	}
 	decode := d.get(v, "Decode")
+	lo, _ := d.deref(decode.elem(0)).number()
+	hi, _ := d.deref(decode.elem(1)).number()
+	numbers := indexed || p.colors[0].Column != nil && max(lo, hi) > 1 // Decode is for what is looked up
 	var table []byte
-	switch {
-	case indexed:
-		p.index = d.indexes(decode, im.Components[0].Depth)
-	case p.alpha == nil && d.standard(decode):
+	if p.alpha == nil && !indexed && (numbers || d.standard(decode)) {
 		if table = p.palette(); table != nil {
 			p.colors = []jpx.Source{{Component: p.colors[0].Component}}
 		}
+	}
+	if numbers && (indexed || table != nil) {
+		p.index = d.indexes(decode, im.Components[p.colors[0].Component].Depth)
 	}
 	p.indexed = indexed || table != nil
 	p.exact = p.indexed || p.mask || d.get(v, "Mask").isArray()
@@ -97,7 +100,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 
 	w.out, w.refs = w.out[:r.pos], w.refs[:r.ref0]
 	w.jpx = jpxKeepDecode
-	if indexed || table != nil {
+	if numbers || table != nil {
 		w.jpx = jpxDropDecode
 	}
 	w.dict(v.b, v.i+2, k, 0, &held{v: v})
