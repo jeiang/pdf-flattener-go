@@ -32,13 +32,30 @@ func (d *Decoder) spansWide() {
 	if d.tagAbove < d.tagHere {
 		flip = 1 << 31
 	}
+	if cpu.AVX512 {
+		if d.count <= partLimit-32 {
+			d.listed, d.count = spansAVX512(d.list, &pieces, uint32(d.base), flip, d.listed, d.spans, d.count)
+		}
+		return
+	}
 	d.listed, d.count = spansAVX2(d.list, &keep, uint32(d.base), flip, d.listed, d.spans, d.count)
 }
+
+// pieces holds what a span adds to the byte with its first pixel, by the place of that in
+// the byte, and to the one with its last, by the place plus 16, or plus 24 if that is the
+// next byte. Behind come the values for pixels that turn 0.
+var pieces [64]uint8
 
 // keep holds the places of the bits that are not set in the index, lowest first.
 var keep [256][8]uint8
 
 func init() {
+	for i := range 8 {
+		first, last := uint8(255>>i), uint8(127>>i)
+		for sign, v := range [2][3]uint8{{first, -last, ^last}, {-first, last, -^last}} {
+			pieces[sign<<5|i], pieces[sign<<5|16|i], pieces[sign<<5|24|i] = v[0], v[1], v[2]
+		}
+	}
 	for i := range keep {
 		for k, n := ^uint8(i), 0; k != 0; k &= k - 1 {
 			keep[i][n] = uint8(bits.TrailingZeros8(k))
@@ -58,3 +75,8 @@ func rowsAVX2(d *Decoder) (swapped bool)
 //
 //go:noescape
 func spansAVX2(l *list, keep *[256][8]uint8, base, flip uint32, from, to, count int) (done, listed int)
+
+// spansAVX512 does what spansAVX2 does.
+//
+//go:noescape
+func spansAVX512(l *list, pieces *[64]uint8, base, flip uint32, from, to, count int) (done, listed int)

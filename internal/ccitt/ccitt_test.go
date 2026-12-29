@@ -319,17 +319,21 @@ func raster(t *testing.T, parts []Part, stride int) (rows []byte) {
 // checkNext compares what Next gives with the rows from Decode, and the vector code with
 // the rest.
 func checkNext(t *testing.T, d *Decoder, src []byte, p Params, limit int) {
-	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
+	avx2, avx512 := cpu.AVX2, cpu.AVX512
+	defer func() { cpu.AVX2, cpu.AVX512 = avx2, avx512 }()
+	cpu.AVX2, cpu.AVX512 = false, false
 	parts := all(d, src, p, limit)
 	if parts == nil {
 		return
 	}
-	cpu.AVX2 = false
-	plain := all(d, src, p, limit)
-	if !slices.EqualFunc(parts, plain, func(a, b Part) bool {
-		return a.Size == b.Size && a.Last == b.Last && slices.Equal(a.Pos, b.Pos) && slices.Equal(a.Val, b.Val)
-	}) {
-		t.Fatalf("%+v: vector code gives %d parts, not the %d of the rest", p, len(parts), len(plain))
+	for _, wide := range []bool{false, avx512} {
+		cpu.AVX2, cpu.AVX512 = avx2, wide
+		got := all(d, src, p, limit)
+		if !slices.EqualFunc(got, parts, func(a, b Part) bool {
+			return a.Size == b.Size && a.Last == b.Last && slices.Equal(a.Pos, b.Pos) && slices.Equal(a.Val, b.Val)
+		}) {
+			t.Fatalf("%+v: vector code, AVX-512 %v, gives %d parts, not the %d of the rest", p, wide, len(got), len(parts))
+		}
 	}
 	want, _, _ := d.Decode(nil, src, p, limit)
 	stride := (p.Columns + 7) / 8
