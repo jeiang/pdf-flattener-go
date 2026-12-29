@@ -76,7 +76,7 @@ func (d *Decoder) Start(src []byte, p Params, limit int) bool {
 	if p.K >= 0 || p.Columns <= 0 || p.Columns > widest || p.Rows <= 0 || p.Rows > limit/stride {
 		return false
 	}
-	d.reset(src, p.Columns)
+	d.reset(src, p)
 	if d.list == nil {
 		d.list = new(list)
 	}
@@ -85,7 +85,7 @@ func (d *Decoder) Start(src []byte, p Params, limit int) bool {
 	if !p.BlackIs1 {
 		d.tables = &rowTables[1]
 	}
-	d.width, d.left, d.first, d.over, d.align = stride+1, p.Rows, true, false, p.ByteAlign
+	d.width, d.left, d.first, d.gap, d.lost = stride+1, p.Rows, true, 0, false
 	d.at, d.size, d.spans, d.listed = 1, 0, 0, 0
 	d.tagAbove, d.tagHere = -1, -2
 	if !p.BlackIs1 {
@@ -94,7 +94,7 @@ func (d *Decoder) Start(src []byte, p Params, limit int) bool {
 	return true
 }
 
-// Next returns the next rows. Those missing at the end of the data are white.
+// Next returns the next rows. Those missing in the data are white.
 func (d *Decoder) Next() Part {
 	l := d.list
 	d.at -= d.size
@@ -110,7 +110,7 @@ func (d *Decoder) Next() Part {
 			d.size = d.at - 1
 			return Part{l.pos[:d.count], l.val[:d.count], d.size, d.left == 0}
 		}
-		if d.first || d.over || !d.rowsWide() {
+		if d.first || d.gap > 0 || !d.rowsWide() {
 			d.nextRow()
 		}
 	}
@@ -140,14 +140,15 @@ func (d *Decoder) listSpans() bool {
 func (d *Decoder) nextRow() {
 	d.ncur = lead
 	d.close(d.cur, lead)
-	if !d.over {
-		if d.refill(); d.n == 0 {
-			d.over = true
-		} else if ok, _ := d.row2D(); !ok {
-			d.over = true
-		} else if d.align {
-			d.nextByte()
-		}
+	lost := d.lost
+	if d.gap > 0 {
+		d.gap--
+	} else if d.refill(); d.n == 0 {
+		d.gap = d.left
+	} else if ok, _ := d.row2D(); !ok {
+		d.gap, d.lost = d.left, true
+	} else if d.align {
+		d.nextByte()
 	}
 	if d.first {
 		d.listFirst()
@@ -159,6 +160,10 @@ func (d *Decoder) nextRow() {
 	d.ref, d.cur, d.nref = d.cur, d.ref, d.ncur
 	d.at += d.width
 	d.left--
+	if lost {
+		// The first row of the gap is done, so the one above it is not needed any more.
+		d.gap, d.lost = d.search(d.left+1)-1, false
+	}
 }
 
 // put adds v to the byte at position p, which is not before the last one listed.

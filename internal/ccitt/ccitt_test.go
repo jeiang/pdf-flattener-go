@@ -394,6 +394,51 @@ func TestNext(t *testing.T) {
 	}
 }
 
+// TestDamage checks that a fault costs only the rows up to the next blank ones.
+func TestDamage(t *testing.T) {
+	const columns, lines = 2000, 20
+	const stride, line = columns / 8, (40 + 12) * columns / 8
+	rng := rand.New(rand.NewPCG(3, 4))
+	want := make([]byte, 0, lines*line)
+	for range lines {
+		edges := make([]int, 40)
+		for i := range edges {
+			edges[i] = 25 + 50*i
+		}
+		for range 40 {
+			row := make([]byte, stride)
+			for i := range edges {
+				edges[i] += rng.IntN(5) - 2
+				for x := edges[i]; i&1 != 0 && x > edges[i-1]; x-- {
+					row[x>>3] |= 0x80 >> (x & 7)
+				}
+			}
+			want = append(want, row...)
+		}
+		want = append(want, make([]byte, 12*stride)...)
+	}
+	src := encode(want, columns, false, rng)
+	p := Params{K: -1, Columns: columns, Rows: len(want) / stride, BlackIs1: true}
+	var d Decoder
+	faults := 0
+	for at := len(src) * 5 / lines; at < len(src)*6/lines; at += 7 {
+		bad := slices.Clone(src)
+		bad[at] ^= 1 << rng.IntN(8)
+		got, _, err := d.Decode(nil, bad, p, 1<<30)
+		if err == nil {
+			continue
+		}
+		faults++
+		if !bytes.Equal(got[:4*line], want[:4*line]) || !bytes.Equal(got[8*line:], want[8*line:]) {
+			t.Errorf("damage at %d of %d reaches rows that are far away", at, len(src))
+		}
+		checkNext(t, &d, bad, p, 1<<30)
+	}
+	if faults < 20 {
+		t.Errorf("only %d faults", faults)
+	}
+}
+
 func FuzzDecode(f *testing.F) {
 	for _, name := range []string{"g4", "g3-1d", "g3-2d"} {
 		b, err := os.ReadFile(filepath.Join("testdata", name))

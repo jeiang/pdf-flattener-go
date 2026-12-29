@@ -23,6 +23,10 @@ const (
 	lead     = 2  // entries before a row's first change, so that looking back needs no check
 	ends     = 24 // entries behind its last one, which no step gets past
 	modeBits = 10
+
+	leastBlank = 6       // blank rows that search goes on behind
+	proof      = 1 << 14 // bits that hardly make sense by chance
+	trials     = 64      // how often search may read as much as there is
 )
 
 // Decoder holds buffers that decoding reuses. The zero value is ready.
@@ -39,6 +43,8 @@ type Decoder struct {
 	ref, cur   []int32
 	nref, ncur int
 	row        []uint64
+	align      bool // rows start at byte boundaries
+	trial      int  // bits that search may still read
 
 	// For Next.
 	list   *list
@@ -49,8 +55,8 @@ type Decoder struct {
 	width  int  // bytes of a row with its tag
 	left   int  // rows to go
 	first  bool // the first row is to come
-	over   bool // no row is left in the data
-	align  bool // rows start at byte boundaries
+	gap    int  // white rows to come before the data goes on
+	lost   bool // the gap follows a fault, and its size is not known yet
 
 	spans, listed     int   // how many there are, and how many of them became bytes
 	base              int   // position in the part that spans count from
@@ -58,23 +64,28 @@ type Decoder struct {
 }
 
 // reset prepares for the rows in src.
-func (d *Decoder) reset(src []byte, columns int) {
-	*d = Decoder{src: src, columns: int32(columns), ref: d.ref, cur: d.cur, row: d.row, list: d.list}
-	size := columns + lead + padding
+func (d *Decoder) reset(src []byte, p Params) {
+	*d = Decoder{src: src, columns: int32(p.Columns), ref: d.ref, cur: d.cur, row: d.row, list: d.list}
+	d.align, d.trial = p.ByteAlign, 8*trials*len(src)
+	size := p.Columns + lead + padding
 	if cap(d.ref) < size {
 		// The vector code tells colors by the address, for which Go aligns these to 8 bytes.
 		d.ref, d.cur = make([]int32, size), make([]int32, size)
 	}
 	d.ref, d.cur = d.ref[:size], d.cur[:size]
 	d.ref[0], d.ref[1], d.cur[0], d.cur[1] = -1, -1, -1, -1
-	d.close(d.ref, lead)
-	d.nref = lead
-	words := columns/64 + 1
+	d.blankAbove()
+	words := p.Columns/64 + 1
 	if cap(d.row) < words {
 		d.row = make([]uint64, words)
 	}
 	d.row = d.row[:words]
 	clear(d.row)
+}
+
+func (d *Decoder) blankAbove() {
+	d.nref = lead
+	d.close(d.ref, lead)
 }
 
 func (d *Decoder) refill() {
@@ -114,7 +125,7 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 	if p.Columns <= 0 || p.Columns > 1<<24 || p.Rows < 0 || p.Rows > 1<<24 || p.Rows*((p.Columns+7)/8) > limit {
 		return dst, 0, ErrCorrupt
 	}
-	d.reset(src, p.Columns)
+	d.reset(src, p)
 	stride := (p.Columns + 7) / 8
 	white := ^uint64(0)
 	if p.BlackIs1 {
@@ -167,7 +178,13 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 		rows++
 		if !ok {
 			err = ErrCorrupt
-			if p.K < 0 || !d.resync() {
+			if p.K < 0 && p.Rows > 0 {
+				gap := d.search(p.Rows - rows)
+				for range gap * stride {
+					dst = append(dst, byte(white))
+				}
+				rows += gap
+			} else if p.K < 0 || !d.resync() {
 				break
 			}
 		} else if p.ByteAlign {
@@ -475,6 +492,63 @@ func (d *Decoder) returnToControl(k int) bool {
 		return d.buf<<1>>(64-12) == 1 && d.n >= 13
 	}
 	return d.buf>>(64-12) == 1 && d.n >= 12
+}
+
+// search looks for Group 4 data that makes sense behind a fault. As the row above is not
+// known, it tries to go on behind blank rows. It returns how many white rows come first if
+// so many are left: at least one, and all if there is no such data.
+func (d *Decoder) search(left int) int {
+	if left < 2 || d.align || d.atEnd() {
+		return left
+	}
+	ones := 0
+	for at := 8*d.pos - int(d.n); at < 8*len(d.src) && d.trial > 0; at++ {
+		if d.src[at>>3]<<(at&7)&0x80 != 0 {
+			ones++
+			continue
+		}
+		if ones >= leastBlank {
+			if rows := d.try(at, left); rows > 0 {
+				d.seek(at)
+				return left - rows
+			}
+		}
+		ones = 0
+	}
+	d.blankAbove()
+	return left
+}
+
+// seek goes to a bit where a row starts below a blank one.
+func (d *Decoder) seek(at int) {
+	d.pos, d.buf, d.n, d.end = at>>3, 0, 0, false
+	d.refill()
+	d.skip(uint(at & 7))
+	d.blankAbove()
+}
+
+// try returns how many rows there are from a bit up to the end of the data, 0 if they are
+// too many. If a fault comes first, it returns left-1 if the codes made sense for long
+// before it, otherwise 0.
+func (d *Decoder) try(at, left int) int {
+	d.seek(at)
+	defer func() { d.trial -= 8*d.pos - int(d.n) - at }()
+	for rows := range left {
+		if d.refill(); d.n == 0 {
+			return rows
+		}
+		if ok, _ := d.row2D(); !ok {
+			if d.ncur == lead && d.atEnd() {
+				return rows
+			}
+			if 8*d.pos-int(d.n)-at >= proof {
+				return left - 1
+			}
+			return 0
+		}
+		d.ref, d.cur, d.nref = d.cur, d.ref, d.ncur
+	}
+	return 0
 }
 
 // resync looks for the next end-of-line code without passing it.
