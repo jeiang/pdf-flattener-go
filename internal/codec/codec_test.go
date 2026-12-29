@@ -31,8 +31,9 @@ func text(r *rand.Rand, n int) (b []byte) {
 	return b[:n]
 }
 
-// tiffLZW compresses the way PDF wants it by default: codes get longer one code early.
-func tiffLZW(b []byte) (out []byte) {
+// encodeLZW compresses b. Codes get longer one code early, which is what PDF wants by default,
+// if late is 0, not if it is 1. When the table is full, it begins again or keeps it.
+func encodeLZW(b []byte, late int, again bool) (out []byte) {
 	var acc uint32
 	var bits uint
 	width := uint(9)
@@ -58,20 +59,23 @@ func tiffLZW(b []byte) (out []byte) {
 			continue
 		}
 		put(code(cur))
+		cur = []byte{c}
+		if len(table) == 4096-258 {
+			continue
+		}
 		table[string(next)] = 258 + len(table)
-		switch len(table) + 258 {
-		case 512, 1024, 2048:
+		switch n := 258 + len(table) - late; {
+		case n == 512 || n == 1024 || n == 2048:
 			width++
-		case 4095:
+		case n == 4095 && again:
 			put(256)
 			clear(table)
 			width = 9
 		}
-		cur = []byte{c}
 	}
 	if len(cur) > 0 {
 		put(code(cur))
-		if n := len(table) + 259; n == 512 || n == 1024 || n == 2048 { // the decoder adds one more
+		if n := 259 + len(table) - late; n == 512 || n == 1024 || n == 2048 { // the decoder adds one more
 			width++
 		}
 	}
@@ -84,18 +88,22 @@ func tiffLZW(b []byte) (out []byte) {
 func TestDecoders(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	in, out := guard.New(1<<18), guard.New(1<<17)
+	early := func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, true, limit) }
+	late := func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, false, limit) }
 	decoders := map[string]struct {
 		encode func([]byte) []byte
 		decode func(dst, src []byte, limit int) ([]byte, error)
 	}{
-		"LZW": {tiffLZW, func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, true, limit) }},
+		"LZW":             {func(b []byte) []byte { return encodeLZW(b, 0, true) }, early},
+		"LZW, full":       {func(b []byte) []byte { return encodeLZW(b, 0, false) }, early},
+		"LZW, late, full": {func(b []byte) []byte { return encodeLZW(b, 1, false) }, late},
 		"LZW, late": {func(b []byte) []byte {
 			var w bytes.Buffer
 			e := lzw.NewWriter(&w, lzw.MSB, 8)
 			e.Write(b)
 			e.Close()
 			return w.Bytes()
-		}, func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, false, limit) }},
+		}, late},
 		"ASCII85": {func(b []byte) []byte {
 			var w bytes.Buffer
 			e := ascii85.NewEncoder(&w)
