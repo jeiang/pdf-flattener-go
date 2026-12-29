@@ -83,16 +83,14 @@ func (d *doc) openCrypt(trailer val, password string) (*crypt, error) {
 					}
 					length = n
 				}
-			case "AESV2":
+			case "AESV2", "AESV3":
 				m = cryptAESV2
 				length = 128
-			case "AESV3":
-				m = cryptAESV3
 			case "AESV4":
 				m = cryptAESV4
 			}
 			if v >= 5 && (m == cryptRC4 || m == cryptAESV2) {
-				m = cryptAESV3 // the key is too long for the method it is said to be for
+				m = cryptAESV3 // the length of the key decides, whatever the filter is called
 			}
 			c.named[string(decodeName(name))] = m
 		}
