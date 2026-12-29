@@ -403,7 +403,7 @@ func (cs *codestream) index(b []byte) {
 			part, b = b[:size], b[size:]
 		} else {
 			b = nil
-			if n := len(part); size == 0 && n >= 2 && be16(part[n-2:]) == markEOC {
+			if n := len(part); size == 0 && n >= 14 && be16(part[n-2:]) == markEOC {
 				part = part[:n-2]
 				cs.complete = true
 			}
