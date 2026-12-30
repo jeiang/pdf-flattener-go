@@ -98,7 +98,8 @@ func (d *doc) keep(b []byte) []byte {
 }
 
 // hold counts n more bytes that stay in memory until the document is finished or go into the
-// result, and gives up once that is too much for a document of its size.
+// result, and gives up once that is too much for a document of its size. What only takes time
+// counts as if it left a byte for every one or two nanoseconds, if it can come up many times.
 func (d *doc) hold(n int) {
 	if d.held.Add(int64(n)) > int64(d.limit+64*len(d.data)) {
 		panic(ErrTooLarge)
@@ -468,6 +469,7 @@ func (d *doc) object(num int) val {
 		}
 		idx := int(uint32(e >> 2))
 		if idx >= len(s.nums) || s.nums[idx] != uint32(num) {
+			d.hold(len(s.nums)) // for the time this takes
 			idx = -1
 			for k, n := range s.nums {
 				if n == uint32(num) {
@@ -623,6 +625,7 @@ func (d *doc) streamBytes(v val) ([]byte, error) {
 	if owned {
 		putBuf(raw)
 	}
+	d.hold(1000 + len(out))
 	return out, err
 }
 

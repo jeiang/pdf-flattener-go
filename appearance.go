@@ -27,6 +27,7 @@ type sketch struct {
 
 // sketch draws what the annotation a says it looks like.
 func (d *doc) sketch(a *annotation) *sketch {
+	d.hold(5000)
 	s := &sketch{d: d, v: a.v, rect: a.rect, box: a.rect}
 	if !a.placed {
 		s.box = [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
@@ -168,6 +169,7 @@ func (d *doc) numbers(v val) (all []float64) {
 		f, _ := d.deref(e).number()
 		all = append(all, max(-1e6, min(1e6, f)))
 	}
+	d.hold(8 * len(all))
 	return all
 }
 
@@ -874,13 +876,16 @@ func (s *sketch) bevel(b border, width, height float64) {
 }
 
 // text returns what the text string or text stream v holds.
-func (d *doc) text(v val) string {
+func (d *doc) text(v val) (s string) {
 	if v.isDict() {
 		b, _ := d.streamBytes(v)
-		defer putBuf(b)
-		return decodeText(b)
+		s = decodeText(b)
+		putBuf(b)
+	} else {
+		s = decodeText(d.textIn(v))
 	}
-	return decodeText(d.textIn(v))
+	d.hold(16 + len(s))
+	return s
 }
 
 func (s *sketch) value(text string, t style, r [4]float64, flags int) {

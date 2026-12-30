@@ -76,6 +76,7 @@ func (d *doc) matrixOf(v val) matrix {
 // annotations returns what the annotations of a page add to its appearance.
 func (w *walker) annotations(list val, rotate int) (all []drawing) {
 	for e := range w.d.deref(list).elems() {
+		w.d.hold(1000) // even one that shows nothing takes time
 		a, ok := w.d.annotation(e)
 		if !ok {
 			continue

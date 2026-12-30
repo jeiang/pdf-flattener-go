@@ -322,8 +322,9 @@ func (d *doc) wideFace(font val) *face {
 	if name != "Identity-H" {
 		return f
 	}
+	left := mostCodes
 	if b, _ := d.streamBytes(d.get(v, "ToUnicode")); b != nil {
-		f.readToUnicode(b)
+		left = f.readToUnicode(b, left)
 		putBuf(b)
 	}
 	below := d.deref(d.get(v, "DescendantFonts").elem(0))
@@ -331,11 +332,13 @@ func (d *doc) wideFace(font val) *face {
 		f.other = w
 	}
 	var from []int
-	left := mostCodes
 	for e := range d.get(below, "W").elems() {
 		e = d.deref(e)
 		if e.isArray() && len(from) == 1 {
 			for x := range e.elems() {
+				if left--; left < 0 {
+					break
+				}
 				f.widths[uint16(from[0])], _ = d.deref(x).number()
 				from[0]++
 			}
@@ -352,19 +355,20 @@ func (d *doc) wideFace(font val) *face {
 			from = append(from, max(n, 0))
 		}
 	}
+	d.hold(16 * (mostCodes - left))
 	return f
 }
 
-// mostCodes bounds how many codes the ranges of a font may name. There are 65,536 of them.
+// mostCodes bounds how many codes the lists of a font may name. There are 65,536 of them.
 const mostCodes = 1 << 20
 
-// readToUnicode notes the two-byte codes that the CMap b gives a character.
-func (f *face) readToUnicode(b []byte) {
-	left := mostCodes
+// readToUnicode notes the two-byte codes that the CMap b gives a character. It looks at no
+// more than so many that are left and returns how many are then.
+func (f *face) readToUnicode(b []byte, left int) int {
 	for i := 0; ; {
 		o, ok := nextOperator(b, i)
 		if !ok {
-			return
+			return left
 		}
 		i = o.end
 		ranges := string(b[o.at:o.stop]) == "endbfrange"

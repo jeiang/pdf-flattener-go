@@ -216,8 +216,8 @@ func TestUnconverted(t *testing.T) {
 }
 
 // TestTooLarge has small documents that would fill the memory or the disk: with what their pages
-// share, with streams that begin one inside the other, with what damaged images share, and with
-// what their object streams unpack to.
+// share, with streams that begin one inside the other, with what damaged images share, with a
+// text that a list has over and over, and with what their object streams unpack to.
 func TestTooLarge(t *testing.T) {
 	pack := func(s string) string {
 		var b bytes.Buffer
@@ -235,7 +235,7 @@ func TestTooLarge(t *testing.T) {
 	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 60/Kids[" + refs(5, 60) + "]>>"}
 	pages := func(contents, object4 string, others ...string) []byte { // others have the numbers from 100 on
 		return document(slices.Concat(tree, []string{"[" + contents + "]", object4},
-			slices.Repeat([]string{"<</Type/Page/Contents 3 0 R>>"}, 60), slices.Repeat([]string{"null"}, 35), others)...)
+			slices.Repeat([]string{"<</Type/Page/Contents 3 0 R/Annots 4 0 R>>"}, 60), slices.Repeat([]string{"null"}, 35), others)...)
 	}
 	nested := []string{streamOf("", strings.Repeat("n", 1<<16))}
 	for n, head := 1<<16, "<</Length 65536>>\nstream\n"; len(nested) < 800; nested = append(nested, head) {
@@ -253,6 +253,7 @@ func TestTooLarge(t *testing.T) {
 		pages(strings.Repeat("4 0 R ", 20000), streamOf("", "n")),
 		pages(refs(100, 800), "null", nested...),
 		pages(refs(100, 200), streamOf("/Filter/FlateDecode", pack(strings.Repeat("s", 1<<16))), slices.Repeat([]string{damaged}, 200)...),
+		pages("", "[100 0 R]", "<</Subtype/Widget/FT/Ch/F 4/Rect[0 0 9 9]/Opt["+strings.Repeat("101 0 R ", 200)+"]>>", "("+strings.Repeat("t", 1000)+")"),
 		packed,
 	} {
 		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages != 60 {

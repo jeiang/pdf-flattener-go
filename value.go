@@ -110,32 +110,36 @@ func (v val) integer() (int, bool) {
 
 func (v val) boolean() bool { return hasAt(v.b, v.i, "true") }
 
+// next returns the key and the place of the next value in a dictionary from i on, nil after
+// the last one, and where to go on.
+func (v val) next(i int) (key []byte, at, end int) {
+	b := v.b
+	for {
+		i = skipSpace(b, i)
+		if i >= len(b) || b[i] == '>' && (i+1 >= len(b) || b[i+1] == '>') || hasAt(b, i, "endobj") {
+			return nil, i, i
+		}
+		if b[i] != '/' {
+			i = max(skipNested(b, i, 0), i+1)
+			continue
+		}
+		j := regularEnd(b, i+1)
+		at := skipSpace(b, j)
+		if end := skipNested(b, at, 0); end > at {
+			return b[i+1 : j], at, end
+		}
+		i = at
+	}
+}
+
 // entries yields the raw key and value of each dictionary entry.
 func (v val) entries() iter.Seq2[[]byte, val] {
 	return func(yield func([]byte, val) bool) {
 		if !v.isDict() {
 			return
 		}
-		b, i := v.b, v.i+2
-		for {
-			i = skipSpace(b, i)
-			if i >= len(b) || b[i] == '>' && (i+1 >= len(b) || b[i+1] == '>') || hasAt(b, i, "endobj") {
-				return
-			}
-			if b[i] != '/' {
-				i = max(skipNested(b, i, 0), i+1)
-				continue
-			}
-			j := regularEnd(b, i+1)
-			key := b[i+1 : j]
-			at := skipSpace(b, j)
-			i = skipNested(b, at, 0)
-			if i == at {
-				continue
-			}
-			if !yield(key, v.at(at)) {
-				return
-			}
+		for key, at, i := v.next(v.i + 2); key != nil && yield(key, v.at(at)); {
+			key, at, i = v.next(i)
 		}
 	}
 }
@@ -167,17 +171,32 @@ func (v val) elems() iter.Seq[val] {
 
 // raw returns the unresolved value of key. The last of duplicate keys wins.
 func (v val) raw(key string) val {
-	var found val
-	for k, e := range v.entries() {
-		if string(k) == key || bytes.IndexByte(k, '#') >= 0 && string(decodeName(k)) == key {
-			found = e
-		}
-	}
+	found, _ := v.find(key)
 	return found
 }
 
+// find is raw, and also returns how long the dictionary is.
+func (v val) find(key string) (found val, size int) {
+	if !v.isDict() {
+		return val{}, 0
+	}
+	k, at, i := v.next(v.i + 2)
+	for ; k != nil; k, at, i = v.next(i) {
+		if string(k) == key || bytes.IndexByte(k, '#') >= 0 && string(decodeName(k)) == key {
+			found = v.at(at)
+		}
+	}
+	return found, i - v.i
+}
+
 // get returns the value of key with references followed.
-func (d *doc) get(v val, key string) val { return d.deref(v.raw(key)) }
+func (d *doc) get(v val, key string) val {
+	found, size := v.find(key)
+	if size > 4096 {
+		d.hold(size) // for the time it takes, which can be over and over
+	}
+	return d.deref(found)
+}
 
 // deref follows references until it reaches a direct value.
 func (d *doc) deref(v val) val {
