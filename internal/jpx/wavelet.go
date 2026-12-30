@@ -65,7 +65,7 @@ type bandRows struct {
 	blocks      int // in each row of code-blocks
 	stride      int
 	half        half
-	line        []int32 // memory for a row
+	line        []int32 // memory for a row, which other sub-bands use, too
 	y           int     // next row
 	cur         *blockRow
 	top, end    int // the rows in cur

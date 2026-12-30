@@ -631,6 +631,13 @@ func (r *Reader) band(t *tile, comp, level int, bd *band, from int) bandRows {
 func (r *Reader) source(t *tile, i, from int) (src source) {
 	c := &t.comps[i]
 	r.reach = c.reaches(r.reach, from)
+	var lines [2][]int32 // for rows of low-pass columns, and of high-pass ones
+	if n := (c.x1 - c.x0 + tail + 15) &^ 15; c.levels == 0 {
+		lines[0] = r.d.ints(n)
+	} else {
+		n = ((c.x1-c.x0+1)/2 + tail + 15) &^ 15
+		lines = [2][]int32{r.d.ints(n), r.d.ints(n)}
+	}
 	for k := range c.res {
 		res := &c.res[k]
 		out, low := from, half{n: res.x1 - res.x0} // what the next resolution takes of this one
@@ -641,7 +648,7 @@ func (r *Reader) source(t *tile, i, from int) (src source) {
 		var bands [3]source
 		for n := range res.bands {
 			b := r.band(t, i, k, &res.bands[n], r.reach[k].first(&res.bands[n]))
-			b.line = r.d.ints(b.stride)
+			b.line = lines[b.band.orient&1][:b.stride]
 			r.bands = append(r.bands, b)
 			bands[n] = &r.bands[len(r.bands)-1]
 		}
