@@ -38,6 +38,18 @@ func across97AVX512(dst, lo, hi *float32, blocks, odd int, f *[4]float32)
 func lift97AVX512(r0, r1, r2, r3, r4, r5 *float32, n int, f *[4]float32)
 
 //go:noescape
+func gatherIntsAVX2(dst *int32, words *int16, cells *cell, n, y int)
+
+//go:noescape
+func gatherFloatsAVX2(dst *int32, words *int16, cells *cell, n, y int)
+
+//go:noescape
+func gatherIntsAVX512(dst *int32, words *int16, cells *cell, n, y int)
+
+//go:noescape
+func gatherFloatsAVX512(dst *int32, words *int16, cells *cell, n, y int)
+
+//go:noescape
 func scaleIntsAVX2(p *int32, n int, scale float32)
 
 //go:noescape
@@ -160,6 +172,23 @@ func across97Wide(dst, lo, hi []float32, odd int) bool {
 	blocks := (last + 10) >> 3
 	_, _, _ = dst[:16*blocks], lo[8*blocks-1-odd], hi[8*blocks-1]
 	across97AVX2(&dst[0], &lo[0], &hi[0], blocks, odd, &lifting97)
+	return true
+}
+
+// gatherWide also changes what is behind the row.
+func gatherWide(dst []int32, words []int16, cells []cell, y int, reversible bool) bool {
+	switch {
+	case !cpu.AVX2:
+		return false
+	case cpu.AVX512 && reversible:
+		gatherIntsAVX512(&dst[0], &words[0], &cells[0], len(cells), y)
+	case cpu.AVX512:
+		gatherFloatsAVX512(&dst[0], &words[0], &cells[0], len(cells), y)
+	case reversible:
+		gatherIntsAVX2(&dst[0], &words[0], &cells[0], len(cells), y)
+	default:
+		gatherFloatsAVX2(&dst[0], &words[0], &cells[0], len(cells), y)
+	}
 	return true
 }
 

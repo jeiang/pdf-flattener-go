@@ -1,9 +1,42 @@
 //go:build !purego
 
+#include "go_asm.h"
 #include "textflag.h"
 
 // All loops count AX up to n, which is not zero. It is a multiple of eight, except for
 // both versions of lift97, which finish the last vector in the memory behind the rows.
+
+// GATHER puts a row of all cells next to one another. It writes whole vectors V of COUNT
+// values, also behind a cell, where the next one goes.
+#define GATHER(V, COUNT, PREPARE, MAKE) \
+	MOVQ      dst+0(FP), DI       \
+	MOVQ      words+8(FP), SI     \
+	MOVQ      cells+16(FP), BX    \
+	MOVQ      n+24(FP), CX        \
+	MOVQ      y+32(FP), DX        \
+next:                             \
+	MOVLQSX   cell_pitch(BX), R8  \
+	IMULQ     DX, R8              \
+	MOVLQSX   cell_at(BX), AX     \
+	ADDQ      AX, R8              \
+	LEAQ      (SI)(R8*2), R8      \
+	MOVLQSX   cell_width(BX), R9  \
+	LEAQ      (DI)(R9*4), R10     \
+	PREPARE(V)                    \
+more:                             \
+	VPMOVSXWD (R8), V             \
+	MAKE(V)                       \
+	VMOVUPS   V, (DI)             \
+	ADDQ      $(2*COUNT), R8      \
+	ADDQ      $(4*COUNT), DI      \
+	SUBQ      $COUNT, R9          \
+	JGT       more                \
+	MOVQ      R10, DI             \
+	ADDQ      $cell__size, BX     \
+	DECQ      CX                  \
+	JNE       next                \
+	VZEROUPPER                    \
+	RET
 
 // func lift53EvenAVX2(dst, a, b *int32, n int)
 TEXT ·lift53EvenAVX2(SB), NOSPLIT, $0-32
@@ -730,3 +763,25 @@ loop:
 	JLT       loop
 	VZEROUPPER
 	RET
+
+#define NOTHING(V)
+#define STEPY(V) VBROADCASTSS cell_step(BX), Y1
+#define STEPZ(V) VBROADCASTSS cell_step(BX), Z1
+#define SCALEY(V) VCVTDQ2PS V, V; VMULPS Y1, V, V
+#define SCALEZ(V) VCVTDQ2PS V, V; VMULPS Z1, V, V
+
+// func gatherIntsAVX2(dst *int32, words *int16, cells *cell, n, y int)
+TEXT ·gatherIntsAVX2(SB), NOSPLIT, $0-40
+	GATHER(Y0, 8, NOTHING, NOTHING)
+
+// func gatherFloatsAVX2(dst *int32, words *int16, cells *cell, n, y int)
+TEXT ·gatherFloatsAVX2(SB), NOSPLIT, $0-40
+	GATHER(Y0, 8, STEPY, SCALEY)
+
+// func gatherIntsAVX512(dst *int32, words *int16, cells *cell, n, y int)
+TEXT ·gatherIntsAVX512(SB), NOSPLIT, $0-40
+	GATHER(Z0, 16, NOTHING, NOTHING)
+
+// func gatherFloatsAVX512(dst *int32, words *int16, cells *cell, n, y int)
+TEXT ·gatherFloatsAVX512(SB), NOSPLIT, $0-40
+	GATHER(Z0, 16, STEPZ, SCALEZ)

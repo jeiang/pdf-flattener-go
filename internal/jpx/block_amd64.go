@@ -141,3 +141,17 @@ func putIntsAVX2(t *coder, dst *int32, stride, words int)
 
 //go:noescape
 func putFloatsAVX2(t *coder, dst *int32, stride, words int, step float32)
+
+func (t *coder) putWordsWide(dst []int16, stride, shift int) bool {
+	if !t.wide {
+		return false
+	}
+	_ = dst[(4*t.stripes-1)*stride+16*t.words-1]
+	putWordsAVX2(t, &dst[0], stride, t.words, shift)
+	return true
+}
+
+// putWordsAVX2 writes all words of every stripe without the last shift bits.
+//
+//go:noescape
+func putWordsAVX2(t *coder, dst *int16, stride, words, shift int)

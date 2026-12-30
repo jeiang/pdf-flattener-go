@@ -519,6 +519,29 @@ func (t *coder) putFloats(dst []int32, stride int, wide bool, step float32) {
 	}
 }
 
+// putWords is like putInts with 16 bits for each coefficient, without the last shift ones of
+// those that coef has. There is room for whole words.
+func (t *coder) putWords(dst []int16, stride, shift int) {
+	if t.putWordsWide(dst, stride, shift) {
+		return
+	}
+	for y := range t.h {
+		clear(dst[y*stride:][:t.w])
+	}
+	for s := range t.stripes {
+		for j := range t.words {
+			co := (*[64]uint32)(t.coef[(s*t.words+j)*64:])
+			at := 4*s*stride + 16*j
+			for m := t.sig[(s+1)*t.pitch+j+1]; m != 0; m &= m - 1 {
+				i := bits.TrailingZeros64(m) & 63
+				v := co[i]
+				sign := int32(v) >> 31
+				dst[at+i&3*stride+i>>2] = int16((int32(v&0x7fffffff>>shift) ^ sign) - sign)
+			}
+		}
+	}
+}
+
 // clear writes zeros where word j of stripe s goes.
 func (t *coder) clear(dst []int32, stride, s, j int) {
 	for y := 4 * s; y < min(4*s+4, t.h); y++ {

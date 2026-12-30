@@ -120,10 +120,15 @@ func (d *decoder) block(j *job) {
 	if j.roi > 0 {
 		d.t1.unshift(j.roi)
 	}
-	if j.reversible {
-		d.t1.putInts(j.dst, j.row.stride, j.wide)
-	} else {
-		d.t1.putFloats(j.dst, j.row.stride, j.wide, j.step)
+	switch {
+	case j.words != nil && j.reversible:
+		d.t1.putWords(j.words, j.stride, 1)
+	case j.words != nil:
+		d.t1.putWords(j.words, j.stride, j.below)
+	case j.reversible:
+		d.t1.putInts(j.dst, j.stride, j.wide)
+	default:
+		d.t1.putFloats(j.dst, j.stride, j.wide, j.step)
 	}
 }
 

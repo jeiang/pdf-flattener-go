@@ -65,7 +65,8 @@ type bandRows struct {
 	blocks      int // in each row of code-blocks
 	stride      int
 	half        half
-	y           int // next row
+	line        []int32 // memory for a row
+	y           int     // next row
 	cur         *blockRow
 	top, end    int // the rows in cur
 	after       int // first row that is for the next slab, too
@@ -75,9 +76,32 @@ func (b *bandRows) next() []int32 {
 	if b.y >= b.end {
 		b.load()
 	}
-	at := (b.y - b.top) * b.cur.stride
+	r, y := b.cur, b.y-b.top
 	b.y++
-	return b.cur.buf[at : at+b.stride]
+	if r.cells == nil {
+		return r.buf[y*r.stride:][:b.stride]
+	}
+	gather(b.line, r.words, r.cells, y, b.t.comps[b.comp].reversible)
+	b.half.extend(b.line)
+	return b.line
+}
+
+// gather puts row y of all cells next to one another in dst, which has room for a tail.
+func gather(dst []int32, words []int16, cells []cell, y int, reversible bool) {
+	if gatherWide(dst, words, cells, y, reversible) {
+		return
+	}
+	for i := range cells {
+		c := &cells[i]
+		for k, v := range words[int(c.at)+y*int(c.pitch):][:c.width] {
+			if reversible {
+				dst[k] = int32(v)
+			} else {
+				floats(dst)[k] = float32(v) * c.step
+			}
+		}
+		dst = dst[c.width:]
+	}
 }
 
 func (b *bandRows) load() {
@@ -153,25 +177,39 @@ func (b *bandRows) empty() bool {
 	return true
 }
 
+// coded returns the number of passes that there are for q, of bit planes from the first coded one
+// on, and how many of these planes at the end are in none of the passes.
+func (b *bandRows) coded(q *block) (passes, planes, below int) {
+	if q == nil {
+		return 0, 0, 0
+	}
+	planes = b.band.planes + b.t.comps[b.comp].roi - int(q.missing)
+	if planes <= 0 || planes > maxPlanes {
+		return 0, 0, 0
+	}
+	for at := q.first; at >= 0; at = b.t.pieces[at].next {
+		passes += int(b.t.pieces[at].passes)
+	}
+	return passes, planes, uncoded(passes, planes)
+}
+
+func uncoded(passes, planes int) int { return planes - (min(passes, 3*planes-2)+4)/3 }
+
 // describe sets what there is to know about code-block i of cur.
 func (b *bandRows) describe(i int, j *job) {
 	q, x0, x1 := b.block(i)
 	if x0 == x1 {
 		return
 	}
-	bd, c := b.band, &b.t.comps[b.comp]
-	j.t, j.dst = b.t, b.cur.buf[x0-bd.x0:]
-	j.w, j.h, j.wide = x1-x0, b.end-b.top, x1 == bd.x1
-	if q == nil {
-		return
+	bd, c, r := b.band, &b.t.comps[b.comp], b.cur
+	j.t, j.w, j.h = b.t, x1-x0, b.end-b.top
+	if r.cells != nil {
+		j.words, j.stride, j.wide = r.words[r.cells[i].at:], int(r.cells[i].pitch), true
+	} else {
+		j.dst, j.stride, j.wide = r.buf[x0-bd.x0:], r.stride, x1 == bd.x1
 	}
-	j.first, j.planes = q.first, bd.planes+c.roi-int(q.missing)
-	if j.planes <= 0 || j.planes > maxPlanes {
-		return
-	}
-	j.reversible, j.orient, j.style, j.roi, j.step = c.reversible, bd.orient, c.style, uint(c.roi), bd.step
-	for at := q.first; at >= 0; at = b.t.pieces[at].next {
-		j.passes += int(b.t.pieces[at].passes)
+	if j.passes, j.planes, j.below = b.coded(q); j.passes > 0 {
+		j.first, j.reversible, j.orient, j.style, j.roi, j.step = q.first, c.reversible, bd.orient, c.style, uint(c.roi), bd.step
 	}
 }
 

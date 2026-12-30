@@ -48,15 +48,26 @@ type order struct {
 // place is a row of code-blocks, by the number of its sub-band among those of a reader.
 type place struct{ band, row int32 }
 
-// blockRow is a row of code-blocks of one sub-band.
+// blockRow is a row of code-blocks of one sub-band. If all their coefficients are small enough,
+// each code-block has its own in 16 bits, which takes much less memory.
 type blockRow struct {
-	buf    []int32
-	rows   int
+	buf    []int32 // or nil
 	stride int
+	words  []int16 // what there is instead
+	cells  []cell
+	rows   int
 	half   half
 	next   atomic.Int32 // the block to decode next
 	left   atomic.Int32 // blocks that are not decoded yet
 	ready  atomic.Bool  // there are none and the rows are complete
+}
+
+// cell is a code-block among the words of a blockRow.
+type cell struct {
+	at    int32 // its first word; those without data share a row of zeros
+	pitch int32 // from one row to the next
+	width int32
+	step  float32 // to multiply the words with, if the transform is not reversible
 }
 
 // Rows without a block to decode: gone takes the place of those that are not needed any
@@ -163,16 +174,60 @@ func (b *band) blockRow(k int, v *bandRows) *blockRow {
 		}
 		return b.rows[k].Load()
 	}
-	rows := v.end - v.top
-	r := &blockRow{rows: rows, stride: v.stride, half: v.half}
-	r.buf = pool.Of[int32](v.stride * ((rows + 3) &^ 3))
-	r.buf = r.buf[:cap(r.buf)]
+	r := &blockRow{rows: v.end - v.top, stride: v.stride, half: v.half}
 	r.left.Store(int32(v.blocks))
+	if !v.small(r) {
+		r.buf = pool.Of[int32](v.stride * ((r.rows + 3) &^ 3))
+		r.buf = r.buf[:cap(r.buf)]
+	}
 	if !b.rows[k].CompareAndSwap(nil, r) {
-		pool.Put(r.buf)
+		r.free()
 		return b.rows[k].Load()
 	}
 	return r
+}
+
+func (r *blockRow) free() {
+	pool.Put(r.buf)
+	pool.Put(r.words)
+}
+
+// fits tells whether coefficients fit in 16 bits, next to the sign and the bit that puts a value
+// in the middle of its interval.
+func fits(reversible bool, planes, below int) bool {
+	if reversible {
+		below = 0
+	}
+	return planes-below <= 14
+}
+
+// small makes room for the rows from top to end in 16 bits, if all their coefficients fit.
+func (b *bandRows) small(r *blockRow) bool {
+	c := &b.t.comps[b.comp]
+	if c.roi != 0 || b.res.cbw < 4 {
+		return false
+	}
+	cells, size := make([]cell, b.blocks), 1<<b.res.cbw
+	for i := range cells {
+		q, x0, x1 := b.block(i)
+		passes, planes, below := b.coded(q)
+		if !fits(c.reversible, planes, below) {
+			return false
+		}
+		cells[i].width = int32(x1 - x0)
+		if passes > 0 {
+			cells[i].at, cells[i].pitch = int32(size), int32((x1-x0+15)&^15)
+			cells[i].step = b.band.step * 0.5 * float32(uint64(1)<<below)
+			size += int(cells[i].pitch) * ((r.rows + 3) &^ 3)
+		}
+	}
+	if size > math.MaxInt32 {
+		return false
+	}
+	r.words, r.cells = pool.Of[int16](size), cells
+	r.words = r.words[:cap(r.words)]
+	clear(r.words[:1<<b.res.cbw])
+	return true
 }
 
 // decoded counts a code-block. After the last one, the rows are complete.
@@ -180,8 +235,10 @@ func (r *blockRow) decoded() {
 	if r.left.Add(-1) > 0 {
 		return
 	}
-	for y := range r.rows {
-		r.half.extend(r.buf[y*r.stride:])
+	if r.buf != nil {
+		for y := range r.rows {
+			r.half.extend(r.buf[y*r.stride:])
+		}
 	}
 	r.ready.Store(true)
 }
@@ -192,7 +249,7 @@ func (b *band) drop(k int) {
 		switch r := b.rows[b.dropped].Swap(gone); {
 		case r == nil || r == blank:
 		case r.ready.Load():
-			pool.Put(r.buf)
+			r.free()
 		default:
 			b.busy = true
 		}
@@ -583,8 +640,9 @@ func (r *Reader) source(t *tile, i, from int) (src source) {
 		}
 		var bands [3]source
 		for n := range res.bands {
-			b := &res.bands[n]
-			r.bands = append(r.bands, r.band(t, i, k, b, r.reach[k].first(b)))
+			b := r.band(t, i, k, &res.bands[n], r.reach[k].first(&res.bands[n]))
+			b.line = r.d.ints(b.stride)
+			r.bands = append(r.bands, b)
 			bands[n] = &r.bands[len(r.bands)-1]
 		}
 		if k == 0 {

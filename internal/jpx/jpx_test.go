@@ -252,6 +252,38 @@ func TestRowKernels(t *testing.T) {
 	}
 }
 
+// TestGather does the same for a row of cells.
+func TestGather(t *testing.T) {
+	levels := vectorLevels(t)
+	input, output := guard.New(1<<15), guard.New(1<<13)
+	r := rand.New(rand.NewPCG(5, 6))
+	for i := range 2000 {
+		cells, words, n := make([]cell, 1+r.IntN(8)), make([]int16, 64), 0
+		for k := range cells {
+			c := &cells[k]
+			if c.width = int32(1 + r.IntN(64)); r.IntN(4) > 0 {
+				c.at, c.pitch, c.step = int32(len(words)), (c.width+15)&^15, r.Float32()
+				for range 4 * c.pitch {
+					words = append(words, int16(r.Uint32()))
+				}
+			}
+			n += int(c.width)
+		}
+		words = guard.Put(input, words)
+		var want []int32
+		for _, level := range levels {
+			level()
+			row := guard.Put(output, make([]int32, n+tail))
+			gather(row, words, cells, i&3, i&4 == 0)
+			if want == nil {
+				want = slices.Clone(row[:n])
+			} else if !slices.Equal(row[:n], want) {
+				t.Fatalf("row %d of %v, AVX2 %v, AVX-512 %v:\n%v\nwant\n%v", i&3, cells, cpu.AVX2, cpu.AVX512, row[:n], want)
+			}
+		}
+	}
+}
+
 // TestAcross compares both versions of the horizontal transforms with Annex F, where every
 // step mirrors the row at its ends.
 func TestAcross(t *testing.T) {
@@ -332,15 +364,15 @@ func TestBlocks(t *testing.T) {
 	if len(levels) == 1 {
 		t.Skip("no assembly code for this machine")
 	}
-	input, outputs := guard.New(1<<20), make([]guard.Region, len(levels))
+	input, outputs := guard.New(1<<20), make([][2]guard.Region, len(levels))
 	for i := range outputs {
-		outputs[i] = guard.New(1 << 22)
+		outputs[i] = [2]guard.Region{guard.New(1 << 22), guard.New(1 << 21)}
 	}
 	decoders := make([]decoder, len(levels))
 	for seed := range uint64(400) {
 		r := rand.New(rand.NewPCG(seed, 0))
 		tl, jobs := new(tile), make([]job, 1+r.IntN(90))
-		strides, places, size := make([]int, len(jobs)), make([]int, len(jobs)), 0
+		places, size, small := make([]int, len(jobs)), 0, make([]bool, len(jobs))
 		for i := range jobs {
 			j := &jobs[i]
 			j.t, j.w, j.h, j.wide, j.reversible = tl, 1+r.IntN(64), 1+r.IntN(64), r.IntN(2) == 0, r.IntN(2) == 0
@@ -354,11 +386,6 @@ func TestBlocks(t *testing.T) {
 				j.style = uint8(r.IntN(64))
 			}
 			j.orient, j.planes, j.step, j.first = uint8(r.IntN(4)), 1+r.IntN(maxPlanes), 0.7, int32(len(tl.pieces))
-			strides[i], places[i] = j.w+r.IntN(20), size
-			if j.wide {
-				strides[i] = (j.w + 15) &^ 15
-			}
-			size += strides[i] * ((j.h + 3) &^ 3)
 			likely := []byte{0, 0xff, 0x7f, 0x80}[r.IntN(4)]
 			odds := r.IntN(3)
 			for left := r.IntN(3 * j.planes); left > 0; {
@@ -377,21 +404,36 @@ func TestBlocks(t *testing.T) {
 				tl.data = append(tl.data, b...)
 				j.passes += n
 			}
+			j.below = uncoded(j.passes, j.planes)
+			small[i] = r.IntN(2) == 0 && fits(j.reversible, j.planes, j.below)
+			j.wide = j.wide || small[i]
+			if j.stride = j.w + r.IntN(20); j.wide {
+				j.stride = (j.w + 15) &^ 15
+			}
+			places[i], size = size, size+j.stride*((j.h+3)&^3)
 		}
 		tl.data = input.Put(tl.data)
-		got := make([][]int32, len(levels))
+		got, words := make([][]int32, len(levels)), make([][]int16, len(levels))
 		for i, level := range levels {
 			level()
-			got[i] = guard.Put(outputs[i], slices.Repeat([]int32{-1}, size))
+			got[i] = guard.Put(outputs[i][0], slices.Repeat([]int32{-1}, size))
+			words[i] = guard.Put(outputs[i][1], slices.Repeat([]int16{-1}, size))
 			list := slices.Clone(jobs)
 			for k := range list {
-				row := &blockRow{stride: strides[k]}
+				j, row := &list[k], new(blockRow)
 				row.left.Store(2)
-				list[k].row, list[k].dst = row, got[i][places[k]:][:strides[k]*((list[k].h+3)&^3)]
+				if j.row = row; small[k] {
+					j.words = words[i][places[k]:][:j.stride*((j.h+3)&^3)]
+				} else {
+					j.dst = got[i][places[k]:][:j.stride*((j.h+3)&^3)]
+				}
 			}
 			decoders[i].decode(list)
+			for k, v := range words[i] {
+				got[i][k] ^= ^int32(v)
+			}
 			for k, j := range list {
-				n := strides[k]
+				n := j.stride
 				if j.wide {
 					n = j.w
 				}
@@ -399,7 +441,7 @@ func TestBlocks(t *testing.T) {
 					t.Fatalf("seed %d, AVX2 %v, AVX-512 %v: code-block %d is not done", seed, cpu.AVX2, cpu.AVX512, k)
 				}
 				for y := range j.h {
-					at := places[k] + y*strides[k]
+					at := places[k] + y*j.stride
 					if a, b := got[i][at:][:n], got[0][at:][:n]; !slices.Equal(a, b) {
 						t.Fatalf("seed %d, AVX2 %v, AVX-512 %v, code-block %d of %d by %d, orientation %d, style %#x, %d planes, %d passes: row %d is\n%x\nwant\n%x",
 							seed, cpu.AVX2, cpu.AVX512, k, j.w, j.h, j.orient, j.style, j.planes, j.passes, y, a, b)

@@ -468,3 +468,8 @@ func laneInts(l *lanes, b *laneBlock, dst *int32, stride, columns int, half, dee
 
 //go:noescape
 func laneFloats(l *lanes, b *laneBlock, dst *int32, stride, columns int, half, deep uint64, scale float32)
+
+// laneWords is like laneInts for 16 bits.
+//
+//go:noescape
+func laneWords(l *lanes, b *laneBlock, dst *int16, stride, columns int, half, deep, shift uint64)

@@ -203,11 +203,10 @@ func (m *manyBlocks) finish(half bool) {
 
 func (m *manyBlocks) write(b *laneBlock, j *job, half bool) {
 	planes := (j.lanePasses() + 4) / 3
-	columns, stride := j.w, j.row.stride
+	columns, rows := j.w, int(4*b.stripes)
 	if j.wide {
 		columns = (columns + 15) &^ 15
 	}
-	_ = j.dst[(int(4*b.stripes)-1)*stride+columns-1]
 	var last, deep uint64
 	if half {
 		last = math.MaxUint64
@@ -215,11 +214,20 @@ func (m *manyBlocks) write(b *laneBlock, j *job, half bool) {
 	if planes+1 > lanePlanes/2 {
 		deep = 1
 	}
-	shift := j.planes - planes
+	if j.words != nil {
+		_ = j.words[(rows-1)*j.stride+columns-1]
+		shift := 1 // for all bits to stay
+		if j.reversible {
+			shift = j.below
+		}
+		laneWords(m.lanes, b, &j.words[0], j.stride, columns, last, deep, uint64(shift))
+		return
+	}
+	_ = j.dst[(rows-1)*j.stride+columns-1]
 	if j.reversible {
-		laneInts(m.lanes, b, &j.dst[0], stride, columns, last, deep, uint64(shift))
+		laneInts(m.lanes, b, &j.dst[0], j.stride, columns, last, deep, uint64(j.below))
 	} else {
-		laneFloats(m.lanes, b, &j.dst[0], stride, columns, last, deep, j.step*0.5*float32(uint64(1)<<shift))
+		laneFloats(m.lanes, b, &j.dst[0], j.stride, columns, last, deep, j.step*0.5*float32(uint64(1)<<j.below))
 	}
 }
 

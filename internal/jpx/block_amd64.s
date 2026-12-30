@@ -683,12 +683,12 @@ GLOBL weave<>(SB), RODATA|NOPTR, $8
 
 // PUT prepares to write words: AX counts those of a stripe, whose masks are at R8, up to
 // CX. BX is at their coefficients and DI at the first row they go to.
-#define PUT \
+#define PUT(SIZE) \
 	MOVQ      t+0(FP), R12               \
 	MOVQ      dst+8(FP), R11             \
 	MOVQ      stride+16(FP), R9          \
 	MOVQ      words+24(FP), CX           \
-	SHLQ      $2, R9                     \
+	SHLQ      $SIZE, R9                  \
 	LEAQ      (R9)(R9*2), R10            \
 	MOVQ      coder_words(R12), R13      \
 	SHLQ      $8, R13                    \
@@ -722,9 +722,31 @@ GLOBL weave<>(SB), RODATA|NOPTR, $8
 	VCVTDQ2PS V, V          \
 	VMULPS    Y9, V, V
 
+// WORDS makes integers of them without so many bits at the end as X9 has less one.
+#define WORDS(V, SPARE) \
+	VPADDD  V, V, SPARE      \
+	VPSRLD  X9, SPARE, SPARE \
+	VPSIGND V, SPARE, V
+
+#define STORE32(X) \
+	VMOVDQU Y0, X(DI)       \
+	VMOVDQU Y1, X(DI)(R9*1) \
+	VMOVDQU Y2, X(DI)(R9*2) \
+	VMOVDQU Y3, X(DI)(R10*1)
+
+#define STORE16(X) \
+	VPACKSSDW    Y1, Y0, Y0           \
+	VPACKSSDW    Y3, Y2, Y2           \
+	VPERMQ       $0xd8, Y0, Y0        \
+	VPERMQ       $0xd8, Y2, Y2        \
+	VMOVDQU      X0, X(DI)            \
+	VEXTRACTI128 $1, Y0, X(DI)(R9*1)  \
+	VMOVDQU      X2, X(DI)(R9*2)      \
+	VEXTRACTI128 $1, Y2, X(DI)(R10*1)
+
 // HALF writes eight columns, whose masks and coefficients begin at M and C, to four rows
 // from X bytes on.
-#define HALF(M, C, X, MAKE) \
+#define HALF(M, C, X, MAKE, STORE) \
 	VPBROADCASTD M(R8)(AX*8), Y8        \
 	PICK(C(BX), Y12, Y0)                \
 	PICK((C+32)(BX), Y13, Y1)           \
@@ -746,14 +768,11 @@ GLOBL weave<>(SB), RODATA|NOPTR, $8
 	VPERMD      Y1, Y11, Y1             \
 	VPERMD      Y2, Y11, Y2             \
 	VPERMD      Y3, Y11, Y3             \
-	VMOVDQU     Y0, X(DI)               \
-	VMOVDQU     Y1, X(DI)(R9*1)         \
-	VMOVDQU     Y2, X(DI)(R9*2)         \
-	VMOVDQU     Y3, X(DI)(R10*1)
+	STORE(X)
 
 // func putIntsAVX2(t *coder, dst *int32, stride, words int)
 TEXT ·putIntsAVX2(SB), NOSPLIT, $0-32
-	PUT
+	PUT(2)
 
 stripe:
 	MOVQ SI, BX
@@ -761,8 +780,8 @@ stripe:
 	XORQ AX, AX
 
 word:
-	HALF(0, 0, 0, INTS)
-	HALF(4, 128, 32, INTS)
+	HALF(0, 0, 0, INTS, STORE32)
+	HALF(4, 128, 32, INTS, STORE32)
 	ADDQ $256, BX
 	ADDQ $64, DI
 	INCQ AX
@@ -778,7 +797,7 @@ word:
 
 // func putFloatsAVX2(t *coder, dst *int32, stride, words int, step float32)
 TEXT ·putFloatsAVX2(SB), NOSPLIT, $0-36
-	PUT
+	PUT(2)
 	VBROADCASTSS step+32(FP), Y9
 	VPCMPEQD     Y10, Y10, Y10
 	VPSRLD       $1, Y10, Y10
@@ -789,10 +808,38 @@ stripe:
 	XORQ AX, AX
 
 word:
-	HALF(0, 0, 0, FLOATS)
-	HALF(4, 128, 32, FLOATS)
+	HALF(0, 0, 0, FLOATS, STORE32)
+	HALF(4, 128, 32, FLOATS, STORE32)
 	ADDQ $256, BX
 	ADDQ $64, DI
+	INCQ AX
+	CMPQ AX, CX
+	JLT  word
+	ADDQ R13, SI
+	ADDQ R14, R8
+	LEAQ (R11)(R9*4), R11
+	DECQ DX
+	JNE  stripe
+	VZEROUPPER
+	RET
+
+// func putWordsAVX2(t *coder, dst *int16, stride, words, shift int)
+TEXT ·putWordsAVX2(SB), NOSPLIT, $0-40
+	PUT(1)
+	MOVQ shift+32(FP), AX
+	INCQ AX
+	VMOVQ AX, X9
+
+stripe:
+	MOVQ SI, BX
+	MOVQ R11, DI
+	XORQ AX, AX
+
+word:
+	HALF(0, 0, 0, WORDS, STORE16)
+	HALF(4, 128, 16, WORDS, STORE16)
+	ADDQ $256, BX
+	ADDQ $32, DI
 	INCQ AX
 	CMPQ AX, CX
 	JLT  word

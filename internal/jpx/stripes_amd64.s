@@ -44,13 +44,14 @@
 	VPADDD        X16, X17, X17        \
 	VMOVQ         X17, laneBlock_weight(R8)
 
-// OUTPUT prepares to write block R8 to rows R9 bytes apart from DI on.
-#define OUTPUT \
+// OUTPUT prepares to write block R8 to rows R9 bytes apart from DI on. Coefficients there have
+// 1<<SIZE bytes.
+#define OUTPUT(SIZE) \
 	MOVQ         l+0(FP), R12               \
 	MOVQ         b+8(FP), R8                \
 	MOVQ         dst+16(FP), DI             \
 	MOVQ         stride+24(FP), R9          \
-	SHLQ         $2, R9                     \
+	SHLQ         $SIZE, R9                  \
 	LEAQ         (R9)(R9*2), R10            \
 	MOVQ         columns+32(FP), DX         \
 	VPBROADCASTQ half+40(FP), Z26           \
@@ -98,7 +99,7 @@
 
 // PART writes 16 columns, whose bits are in V, to AT, and those of the other planes above
 // if there are any in W.
-#define PART(V, W, AT, MAKE, DONE) \
+#define PART(V, W, AT, MAKE, STORE, DONE) \
 	BZHIL          DX, R14, AX      \
 	KMOVW          AX, K5           \
 	VPERMB         V, Z25, V        \
@@ -124,10 +125,10 @@ DONE:                               \
 	MAKE(Z1, K2)                    \
 	MAKE(Z2, K3)                    \
 	MAKE(Z3, K4)                    \
-	VMOVDQU32      Z0, K5, AT(DI)          \
-	VMOVDQU32      Z1, K5, AT(DI)(R9*1)    \
-	VMOVDQU32      Z2, K5, AT(DI)(R9*2)    \
-	VMOVDQU32      Z3, K5, AT(DI)(R10*1)   \
+	STORE          Z0, K5, AT(DI)          \
+	STORE          Z1, K5, AT(DI)(R9*1)    \
+	STORE          Z2, K5, AT(DI)(R9*2)    \
+	STORE          Z3, K5, AT(DI)(R10*1)   \
 	KSHIFTRQ       $16, K1, K1      \
 	KSHIFTRQ       $16, K2, K2      \
 	KSHIFTRQ       $16, K3, K3      \
@@ -143,8 +144,8 @@ DONE:                               \
 	VMULPS    Z27, V, V    \
 	VPORD     Z19, V, K, V
 
-// WRITE writes all stripes.
-#define WRITE(MAKE) \
+// WRITE writes all stripes. AT1 to AT3 are 16, 32, and 48 columns.
+#define WRITE(MAKE, STORE, AT1, AT2, AT3) \
 	MOVQ       R8, R11                       \
 	MOVL       $0xffff, R14                  \
 stripe:                                      \
@@ -168,22 +169,22 @@ stripe:                                      \
 	VSHUFI64X2 $0xdd, Z7, Z6, Z11            \
 	VPUNPCKLQDQ Z13, Z12, Z16                \
 	VPUNPCKLQDQ Z9, Z8, Z17                  \
-	PART(Z16, Z17, 0, MAKE, done0)           \
+	PART(Z16, Z17, 0, MAKE, STORE, done0)    \
 	SUBL       $16, DX                       \
 	JLE        last                          \
 	VPUNPCKHQDQ Z13, Z12, Z16                \
 	VPUNPCKHQDQ Z9, Z8, Z17                  \
-	PART(Z16, Z17, 64, MAKE, done1)          \
+	PART(Z16, Z17, AT1, MAKE, STORE, done1)  \
 	SUBL       $16, DX                       \
 	JLE        last                          \
 	VPUNPCKLQDQ Z15, Z14, Z16                \
 	VPUNPCKLQDQ Z11, Z10, Z17                \
-	PART(Z16, Z17, 128, MAKE, done2)         \
+	PART(Z16, Z17, AT2, MAKE, STORE, done2)  \
 	SUBL       $16, DX                       \
 	JLE        last                          \
 	VPUNPCKHQDQ Z15, Z14, Z16                \
 	VPUNPCKHQDQ Z11, Z10, Z17                \
-	PART(Z16, Z17, 192, MAKE, done3)         \
+	PART(Z16, Z17, AT3, MAKE, STORE, done3)  \
 last:                                        \
 	MOVQ       columns+32(FP), DX            \
 	ADDQ       $64, R11                      \
@@ -329,14 +330,21 @@ stripe:
 
 // func laneInts(l *lanes, b *laneBlock, dst *int32, stride, columns int, half, deep uint64, shift uint64)
 TEXT ·laneInts(SB), NOSPLIT, $0-64
-	OUTPUT
+	OUTPUT(2)
 	VMOVQ  shift+56(FP), X27
 	VPXORQ Z19, Z19, Z19
-	WRITE(INTEGER)
+	WRITE(INTEGER, VMOVDQU32, 64, 128, 192)
+
+// func laneWords(l *lanes, b *laneBlock, dst *int16, stride, columns int, half, deep, shift uint64)
+TEXT ·laneWords(SB), NOSPLIT, $0-64
+	OUTPUT(1)
+	VMOVQ  shift+56(FP), X27
+	VPXORQ Z19, Z19, Z19
+	WRITE(INTEGER, VPMOVDW, 32, 64, 96)
 
 // func laneFloats(l *lanes, b *laneBlock, dst *int32, stride, columns int, half, deep uint64, scale float32)
 TEXT ·laneFloats(SB), NOSPLIT, $0-60
-	OUTPUT
+	OUTPUT(2)
 	VBROADCASTSS scale+56(FP), Z27
 	VMOVDQA64    lanes_half(R12), Z19
-	WRITE(FLOAT)
+	WRITE(FLOAT, VMOVDQU32, 64, 128, 192)

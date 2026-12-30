@@ -7,6 +7,8 @@ type job struct {
 	t          *tile
 	row        *blockRow // it is part of, or nil once it is decoded
 	dst        []int32   // where it goes, with room for a multiple of four rows
+	words      []int16   // or this
+	stride     int       // of either
 	w, h       int
 	wide       bool // there is room for a multiple of 16 columns
 	reversible bool
@@ -15,6 +17,7 @@ type job struct {
 	roi        uint
 	first      int32 // piece of its data
 	planes     int   // from the first coded one on
+	below      int   // those that no pass is for
 	passes     int   // none if it is empty
 	step       float32
 }
@@ -29,8 +32,11 @@ func (j *job) done() {
 
 // clear is for an empty code-block.
 func (j *job) clear() {
+	if j.words != nil {
+		return // it has a row of zeros
+	}
 	for y := range j.h {
-		clear(j.dst[y*j.row.stride:][:j.w])
+		clear(j.dst[y*j.stride:][:j.w])
 	}
 }
 
@@ -97,9 +103,12 @@ func (r *Reader) add(b *bandRows, first, n int) {
 		j := &r.jobs[at+i]
 		b.describe(first+i, j)
 		all += j.w * j.h
-		if j.passes > 0 {
+		switch {
+		case j.passes > 0:
 			r.size += j.w * j.h
-		} else {
+		case j.words != nil:
+			r.size += 1 + j.w*j.h>>4
+		default:
 			r.size += 1 + j.w*j.h>>1
 		}
 	}
