@@ -20,10 +20,13 @@ const (
 	partCost    = 250_000 // nanoseconds
 	workerCost  = 100_000 // nanoseconds of work that are worth another goroutine
 	windowPer   = 8       // parts in flight per worker
+	roomPer     = 8 << 20 // bytes that they may take per worker
 	maxClassic  = 9_999_999_999
 	header      = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
 	streamOpen  = ">>\nstream\n"
 	streamClose = "\nendstream"
+	refBytes    = 16  // that a reference takes at most
+	objectBytes = 128 // that an object takes at most around its own
 	objectClose = "\nendobj\n"
 )
 
@@ -215,6 +218,15 @@ type splice struct {
 
 func (c *chunk) size() int { return len(c.buf) - c.base + c.spliced }
 
+// memory returns how many bytes the chunk takes, apart from the input.
+func (c *chunk) memory() int {
+	n := cap(c.buf)
+	for _, b := range c.pooled {
+		n += cap(b)
+	}
+	return n
+}
+
 // recycle gives back the buffers of a chunk whose contents have been used.
 func (c *chunk) recycle() {
 	pool.Put(c.buf)
@@ -232,6 +244,9 @@ func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch) {
 		r := e.rec(at)
 		w := e.walkers[at.walker]
 		e.offs[at.num] = int64(c.size())
+		if !inline {
+			c.buf = pool.More(c.buf, int(r.end-r.pos)+refBytes*int(r.ref1-r.ref0)+objectBytes)
+		}
 		buf := strconv.AppendUint(c.buf, uint64(at.num), 10)
 		buf = append(buf, " 0 obj\n"...)
 		pos := r.pos
@@ -253,16 +268,23 @@ func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch) {
 		}
 		buf = append(buf, w.out[pos:r.end]...)
 		if r.stream {
-			data := r.data
+			data, tail := r.data, []byte(nil)
 			if r.job != nil {
 				r.job.run(s)
-				buf = append(buf, r.job.tail...)
-				data = r.job.out
+				data, tail = r.job.out, r.job.tail
 			}
-			buf = append(buf, "/Length "...)
+			near := inline || len(data) <= inlineData
+			if !inline {
+				n := objectBytes + len(tail)
+				if near {
+					n += len(data)
+				}
+				buf = pool.More(buf, n)
+			}
+			buf = append(append(buf, tail...), "/Length "...)
 			buf = strconv.AppendUint(buf, uint64(len(data)), 10)
 			buf = append(buf, streamOpen...)
-			if inline || len(data) <= inlineData {
+			if near {
 				buf = append(buf, data...)
 				if r.job != nil && r.job.owned {
 					pool.Put(data)
@@ -306,6 +328,7 @@ func (c *chunk) buffers(list [][]byte) [][]byte {
 type part struct {
 	from, to int
 	size     int // bytes to expect, apart from what is spliced in
+	memory   int // bytes that it takes to render it, about
 	cost     int // estimated nanoseconds
 }
 
@@ -327,6 +350,7 @@ func (e *engine) split() (parts []part, workers int) {
 		p.cost += 100 + (int(r.end-r.pos)+len(r.data))/8
 		if r.job != nil {
 			p.size += min(len(r.job.raw), inlineData)
+			p.memory += r.job.memory()
 			p.cost += r.job.cost()
 			divides = divides || r.job.divides()
 			if r.job.bitmap() >= leastBitmap {
@@ -337,16 +361,13 @@ func (e *engine) split() (parts []part, workers int) {
 		if p.to < len(e.seq) && e.seq[p.to].from == fromExtras {
 			continue // the mask of an image comes out of the same conversion
 		}
-		if p.size+spliced >= partBytes || p.cost >= partCost || p.to-p.from >= partRecords {
+		if p.size+spliced >= partBytes || p.cost >= partCost || p.to-p.from >= partRecords || p.to == len(e.seq) {
 			all += p.cost
+			p.memory += p.size
 			parts = append(parts, p)
 			p = part{from: p.to}
 			spliced = 0
 		}
-	}
-	if p.to > p.from {
-		all += p.cost
-		parts = append(parts, p)
 	}
 	makeBatches(images)
 	workers = min(e.limit, 1+all/workerCost)
@@ -374,45 +395,81 @@ type sink interface {
 	write(pieces [][]byte) error
 }
 
-// writer hands finished chunks to the sink.
+// writer has the parts rendered and hands them to the sink.
 type writer struct {
 	e     *engine
 	out   sink
 	pos   int64
 	parts []part
 	list  [][]byte
+	queue *queue[*chunk]
+
+	// The lock of the queue protects the rest.
+	order []int  // of the parts, see order
+	begun int    // so many of them at the front are taken
+	taken []bool // by part
+	held  int    // bytes that the parts take that are taken and not yet written
+	room  int    // for these
 }
 
 // writeTo renders all objects and writes the complete file to out.
 func (e *engine) writeTo(out sink) error {
 	parts, workers := e.split()
-	o := &writer{e: e, out: out, parts: parts, pos: int64(len(header))}
-	room := windowPer * workers
-	q := newQueue(room, o.flush)
-	list := order(parts, room/2)
-	var taken atomic.Int64
-	e.work(workers, func(s *scratch) {
-		defer q.leave()
-		for {
-			k := int(taken.Add(1)) - 1
-			if k >= len(list) {
-				return
-			}
-			for !q.fits(list[k]) && s.crew.assist(s) {
-			}
-			if !q.admit(list[k]) {
-				return
-			}
-			p := &parts[list[k]]
-			c := &chunk{buf: pool.Get(p.size)}
-			e.render(c, p.from, p.to, false, s)
-			q.put(list[k], c)
+	c := newCrew(workers)
+	ahead := windowPer * workers
+	o := &writer{e: e, out: out, parts: parts, pos: int64(len(header)), taken: make([]bool, len(parts)), room: roomPer * workers}
+	o.queue = newQueue(&c.change, ahead, o.flush)
+	if o.order = order(parts, ahead/2); workers == 1 {
+		o.order = order(parts, 1) // for nothing to wait for its turn
+	}
+	e.work(c, func(s *scratch) {
+		defer o.queue.leave()
+		for i := o.take(s); i >= 0; i = o.take(s) {
+			p := &parts[i]
+			k := &chunk{buf: pool.Get(p.size)}
+			e.render(k, p.from, p.to, false, s)
+			o.hold(k.memory() - p.memory)
+			o.queue.put(i, k)
 		}
 	})
 	if err := e.err(); err != nil {
 		return err
 	}
-	return q.failed
+	return o.queue.failed
+}
+
+// take returns the number of a part to render, or -1 if there is none left. It is the one to
+// be written next, or the first in o.order that fits in memory with those that are taken. Until
+// there is one, the worker helps others.
+func (o *writer) take(s *scratch) int {
+	q := o.queue
+	q.moved.L.Lock()
+	for q.failed == nil && o.begun < len(o.order) {
+		for _, i := range o.order[o.begun:min(o.begun+len(q.ready), len(o.order))] {
+			if o.taken[i] || i >= q.next+len(q.ready) || i != q.next && o.held+o.parts[i].memory > o.room {
+				continue
+			}
+			o.taken[i] = true
+			o.held += o.parts[i].memory
+			for o.begun < len(o.order) && o.taken[o.order[o.begun]] {
+				o.begun++
+			}
+			q.moved.L.Unlock()
+			return i
+		}
+		if s.crew == nil || !s.crew.join(s) {
+			q.moved.Wait()
+		}
+	}
+	q.moved.L.Unlock()
+	return -1
+}
+
+// hold counts n more bytes as in memory.
+func (o *writer) hold(n int) {
+	o.queue.moved.L.Lock()
+	o.held += n
+	o.queue.moved.L.Unlock()
 }
 
 // appendTo renders all objects and appends the complete file to dst.
@@ -430,7 +487,7 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 		}
 		dst = slices.Grow(dst, total)
 		c := chunk{buf: append(dst, header...), base: base}
-		e.work(1, func(s *scratch) { e.render(&c, 0, len(e.seq), true, s) })
+		e.work(newCrew(1), func(s *scratch) { e.render(&c, 0, len(e.seq), true, s) })
 		if err := e.err(); err != nil {
 			return dst, err
 		}
@@ -440,7 +497,7 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 	chunks := make([]chunk, len(parts))
 	list := order(parts, len(parts))
 	var next atomic.Int64
-	e.work(workers, func(s *scratch) {
+	e.work(newCrew(workers), func(s *scratch) {
 		for {
 			k := int(next.Add(1)) - 1
 			if k >= len(list) || e.err() != nil {
@@ -512,6 +569,7 @@ func (o *writer) flush(i int, c *chunk) (err error) {
 		o.list = append(o.list, tail)
 	}
 	err = o.out.write(o.list)
+	o.hold(-c.memory())
 	c.recycle()
 	return err
 }

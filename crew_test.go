@@ -22,7 +22,7 @@ func TestCrew(t *testing.T) {
 		var got []int
 		done := make(chan bool)
 		go func() {
-			e.work(workers, func(s *scratch) {
+			e.work(newCrew(workers), func(s *scratch) {
 				owner := owners.Add(1)
 				if bad == 3 && owner == 2 {
 					panic("own work")

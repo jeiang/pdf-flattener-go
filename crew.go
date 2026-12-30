@@ -22,15 +22,20 @@ type task struct {
 	helpers int
 }
 
-// work runs own on n goroutines, which form a crew.
-func (e *engine) work(n int, own func(*scratch)) {
+// newCrew returns one for n goroutines.
+func newCrew(n int) *crew {
 	c := &crew{size: n, busy: n}
 	c.change.L = &c.mu
+	return c
+}
+
+// work runs own on every goroutine of the crew.
+func (e *engine) work(c *crew, own func(*scratch)) {
 	rendering.Add(1)
 	defer rendering.Add(-1)
-	e.parallel(n, func(int) {
+	e.parallel(c.size, func(int) {
 		s := scratches.Get().(*scratch)
-		if n > 1 {
+		if c.size > 1 {
 			c.run(s, own)
 		} else {
 			own(s)
@@ -90,17 +95,6 @@ func (c *crew) join(s *scratch) bool {
 	return true
 }
 
-// assist is like join for those that do not hold c.mu. c may be nil.
-func (c *crew) assist(s *scratch) bool {
-	if c == nil {
-		return false
-	}
-	c.mu.Lock()
-	ok := c.join(s)
-	c.mu.Unlock()
-	return ok
-}
-
 func (c *crew) close(t *task) {
 	for i, u := range c.open {
 		if u == t {
@@ -156,7 +150,7 @@ func each[T any](s *scratch, n int, begin func(*scratch) (one func(int) T, end f
 		end()
 		return
 	}
-	q := newQueue(2*s.crew.size, func(_ int, v T) error {
+	q := newQueue(sync.NewCond(new(sync.Mutex)), 2*s.crew.size, func(_ int, v T) error {
 		take(v)
 		return nil
 	})
@@ -177,8 +171,7 @@ func each[T any](s *scratch, n int, begin func(*scratch) (one func(int) T, end f
 
 // queue passes things on in the order of their numbers, whatever the one they come in.
 type queue[T any] struct {
-	mu     sync.Mutex
-	moved  sync.Cond
+	moved  *sync.Cond   // has the lock for the rest
 	ready  []entered[T] // ring of those that wait for their turn
 	next   int
 	busy   bool
@@ -192,24 +185,15 @@ type entered[T any] struct {
 }
 
 // newQueue returns a queue with room for so many things.
-func newQueue[T any](room int, take func(int, T) error) *queue[T] {
-	q := &queue[T]{ready: make([]entered[T], room), take: take}
-	q.moved.L = &q.mu
-	return q
-}
-
-// fits reports whether there is room for number i.
-func (q *queue[T]) fits(i int) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return i < q.next+len(q.ready) || q.failed != nil
+func newQueue[T any](moved *sync.Cond, room int, take func(int, T) error) *queue[T] {
+	return &queue[T]{moved: moved, ready: make([]entered[T], room), take: take}
 }
 
 // admit waits until there is room for number i. It returns false if that is not needed
 // any more.
 func (q *queue[T]) admit(i int) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
+	q.moved.L.Lock()
+	defer q.moved.L.Unlock()
 	for i >= q.next+len(q.ready) && q.failed == nil {
 		q.moved.Wait()
 	}
@@ -222,10 +206,10 @@ var errStopped = errors.New("flatten: worker stopped")
 // others stop, who would wait for something that does not come.
 func (q *queue[T]) leave() {
 	if r := recover(); r != nil {
-		q.mu.Lock()
+		q.moved.L.Lock()
 		q.failed = errStopped
 		q.moved.Broadcast()
-		q.mu.Unlock()
+		q.moved.L.Unlock()
 		panic(r)
 	}
 }
@@ -233,10 +217,10 @@ func (q *queue[T]) leave() {
 // put adds number i. The goroutine whose number is next in line also passes on those that
 // were waiting behind it.
 func (q *queue[T]) put(i int, v T) {
-	q.mu.Lock()
+	q.moved.L.Lock()
 	q.ready[i%len(q.ready)] = entered[T]{v, true}
 	if q.busy {
-		q.mu.Unlock()
+		q.moved.L.Unlock()
 		return
 	}
 	q.busy = true
@@ -247,9 +231,9 @@ func (q *queue[T]) put(i int, v T) {
 		}
 		v := e.v
 		*e = entered[T]{}
-		q.mu.Unlock()
+		q.moved.L.Unlock()
 		err := q.take(q.next, v)
-		q.mu.Lock()
+		q.moved.L.Lock()
 		q.next++
 		if err != nil {
 			q.failed = err
@@ -257,5 +241,5 @@ func (q *queue[T]) put(i int, v T) {
 		q.moved.Broadcast()
 	}
 	q.busy = false
-	q.mu.Unlock()
+	q.moved.L.Unlock()
 }

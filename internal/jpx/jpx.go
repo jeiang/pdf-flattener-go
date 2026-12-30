@@ -13,6 +13,7 @@ type Image struct {
 	Components    []Component
 	Color         Color
 	Memory        int // about how many bytes it takes, apart from the data
+	Rows          int // about so many of coefficients are in memory while it is decoded
 	Work          int // about how many nanoseconds it takes to decode without any data
 	cs            *codestream
 	stepX, stepY  int // distance of pixels on the reference grid
@@ -46,6 +47,7 @@ func Parse(data []byte, limit int) (*Image, error) {
 	}
 	cs.limit = limit
 	im.Memory = 80 * len(cs.tiles)
+	im.Rows = min(128+4<<cs.main.comps[0].cbh, im.Height)
 	row, levels := im.Width+rowCost*cs.across, cs.levels(&cs.main)
 	if row > limit/len(cs.comps)/im.Height || levels > limit {
 		return nil, ErrTooLarge

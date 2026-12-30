@@ -94,6 +94,15 @@ func (j *job) cost() int {
 	return 1000 + n*len(j.raw)
 }
 
+// memory estimates how many bytes it takes to convert the stream and to keep the result.
+func (j *job) memory() int {
+	n := 2 * len(j.raw)
+	if p := j.pic; p != nil && !j.soft {
+		n += 4 * p.im.Width * p.im.Rows * len(p.im.Components)
+	}
+	return n + min(j.bitmap(), 12*len(j.raw))
+}
+
 // divides reports whether others can help with the job.
 func (j *job) divides() bool {
 	if j.pic != nil {
