@@ -140,7 +140,7 @@ func RunLength(dst, src []byte, limit int, drain Drain) ([]byte, error) {
 				start -= n - len(dst)
 				n = len(dst)
 			}
-			dst = pool.More(dst, longest)
+			dst = pool.MoreTo(dst, longest, start+limit+longest)
 		}
 		out := dst[n : n+longest]
 		if c < 128 {

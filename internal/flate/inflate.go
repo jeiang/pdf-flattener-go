@@ -219,7 +219,7 @@ func stored(r *lsb.Reader, out []byte, op, limit int) ([]byte, int, error) {
 		n, err = limit-op, ErrTooLarge
 	}
 	if len(out)-op < n+outSlack {
-		out = regrow(out, op, n)
+		out = regrow(out, op, n, limit)
 	}
 	copy(out[op:], rest[:n])
 	r.Pos += 4 + n
@@ -298,11 +298,11 @@ func (d *Decoder) readCodes(r *lsb.Reader, room int) error {
 func (d *Decoder) block(r *lsb.Reader, out []byte, op, limit int) ([]byte, int, error) {
 	mask := uint64(1)<<(d.lbits&63) - 1
 	for {
-		if len(out)-op < outSlack {
-			out = regrow(out, op, 0)
-		}
 		if op > limit {
 			return out, limit, ErrTooLarge
+		}
+		if len(out)-op < outSlack {
+			out = regrow(out, op, 0, limit)
 		}
 		if len(r.Src)-r.Pos > inSlack {
 			s := &d.loop
@@ -380,8 +380,9 @@ func (d *Decoder) block(r *lsb.Reader, out []byte, op, limit int) ([]byte, int, 
 }
 
 // regrow returns out with room for n more bytes and the fast loop's margin after op.
-func regrow(out []byte, op, n int) []byte {
-	bigger := pool.More(out[:op], n+outSlack+1024)
+func regrow(out []byte, op, n, limit int) []byte {
+	const margin = outSlack + 1024
+	bigger := pool.MoreTo(out[:op], n+margin, limit+margin)
 	return bigger[:cap(bigger)]
 }
 

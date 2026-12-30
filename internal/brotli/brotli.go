@@ -84,7 +84,7 @@ func (d *Decoder) Decode(dst, src []byte, limit int) ([]byte, error) {
 			return out[:op], ErrTooLarge
 		}
 		if len(out)-op < n+slack {
-			out = pool.More(out[:op], n+slack)
+			out = pool.MoreTo(out[:op], n+slack, start+limit+slack)
 			out = out[:cap(out)]
 		}
 		if stored {

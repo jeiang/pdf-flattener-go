@@ -3,6 +3,7 @@
 package pool
 
 import (
+	"math"
 	"math/bits"
 	"sync"
 	"sync/atomic"
@@ -11,14 +12,16 @@ import (
 
 const (
 	least  = 10      // bytes of the smallest slices, as a power of two
-	most   = 1 << 26 // bytes of the largest ones that are kept
+	most   = 1 << 26 // bytes of the largest ones that are kept, and of all together for each user
 	beyond = 4       // sizes further up from which a slice will do if there is none of the right one
 	fresh  = 1 << 26 // bytes of new memory until the shelves are searched for what nobody needs
+	large  = 1 << 20 // bytes of the smallest ones that are counted
 )
 
 // shelf has the free slices of one size.
 type shelf struct {
 	mu    sync.Mutex
+	room  int              // bytes that each has, once there was one
 	free  []unsafe.Pointer // the last one is the next to be used
 	stale int              // so many have not been since the last call of trim
 	loose sync.Pool        // those that the garbage collector may have
@@ -28,6 +31,7 @@ var (
 	shelves [4*(26-3) + 8 + 1]shelf // by number
 	users   atomic.Int64
 	made    atomic.Int64 // bytes of new slices since the last call of trim
+	kept    atomic.Int64 // bytes of the large ones on all shelves
 )
 
 // size returns how many bytes the slices for n of them have, and the number of that size.
@@ -53,6 +57,7 @@ func Use() (done func()) {
 			for _, first := range s.free {
 				s.loose.Put(first)
 			}
+			count(-len(s.free), s.room)
 			clear(s.free)
 			s.free, s.stale = s.free[:0], 0
 			s.mu.Unlock()
@@ -68,11 +73,21 @@ func trim() {
 	for i := range shelves {
 		s := &shelves[i]
 		s.mu.Lock()
+		count(-s.stale, s.room)
 		n := copy(s.free, s.free[s.stale:])
 		clear(s.free[n:])
 		s.free, s.stale = s.free[:n], n
 		s.mu.Unlock()
 	}
+}
+
+// count adds n slices of room bytes to what is on the shelves, and returns how much that is then.
+// Small ones do not count, since there are many and all of them together do not take much.
+func count(n, room int) int {
+	if room < large {
+		return 0
+	}
+	return int(kept.Add(int64(n * room)))
 }
 
 // Of returns an empty slice with room for at least n elements, in which there may be anything.
@@ -95,9 +110,10 @@ func take(room, number int) (unsafe.Pointer, int) {
 			first := s.free[last]
 			s.free[last] = nil
 			s.free, s.stale = s.free[:last], min(s.stale, last)
+			room = s.room
 			s.mu.Unlock()
-			k := (i-1)&3 + 5
-			return first, k << ((i - k) / 4)
+			count(-1, room)
+			return first, room
 		}
 		s.mu.Unlock()
 	}
@@ -121,22 +137,31 @@ func Put[T any](s []T) {
 	}
 	first, to := unsafe.Pointer(unsafe.SliceData(s)), &shelves[number]
 	given(first, room)
-	if users.Load() == 0 && !checked {
+	n = int(users.Load())
+	if n == 0 && !checked {
 		to.loose.Put(first)
 		return
 	}
+	if count(1, room) > n*most && !checked {
+		count(-1, room)
+		return
+	}
 	to.mu.Lock()
-	to.free = append(to.free, first)
+	to.free, to.room = append(to.free, first), room
 	to.mu.Unlock()
 }
 
 // More returns s with room for at least n more elements. That can be another slice, and then
 // nothing may use the memory of s afterwards.
-func More[T any](s []T, n int) []T {
+func More[T any](s []T, n int) []T { return MoreTo(s, n, math.MaxInt) }
+
+// MoreTo is like More, but does not make room for more than most elements in all beyond what n
+// asks for.
+func MoreTo[T any](s []T, n, most int) []T {
 	if n <= cap(s)-len(s) {
 		return s
 	}
-	return move(s, max(len(s)+n, 2*cap(s)))
+	return move(s, max(len(s)+n, min(2*cap(s), most)))
 }
 
 // Snug returns s in a slice that is not much larger, under the same condition as More.

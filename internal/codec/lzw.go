@@ -158,7 +158,7 @@ func LZW(dst, src []byte, early bool, limit int, drain Drain) ([]byte, error) {
 				gone := op - len(out)
 				start, base, op = start-gone, base-gone, op-gone
 			}
-			out = pool.More(out, count+slack)
+			out = pool.MoreTo(out, count+slack, start+limit+slack)
 			out = out[:cap(out)]
 		}
 		if code < lzwClear {
