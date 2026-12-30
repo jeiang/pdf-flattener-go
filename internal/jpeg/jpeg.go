@@ -56,7 +56,7 @@ type Run struct {
 	tokens []uint32 // each a table and symbol, and from bit 16 on the bits that follow
 
 	counts  [1 << tokenBits]uint32 // how often there is each table and symbol
-	written bool                   // the bits of tokens[alone:] are there instead of these
+	written bool                   // tokens is part of head, and all others have their bits
 	head    [4 * 65]uint32         // memory for the others
 	bits    []byte
 	end     packer // the bits that go behind them
@@ -133,11 +133,17 @@ func (e *Encoder) Start(dst []byte) {
 // Strip adds the next eight rows to r. planes holds a slice for each component, with rows
 // stride apart and filled up to the next multiple of eight samples.
 func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
-	fresh := len(r.tokens) == 0
 	r.tokens = pool.More(r.tokens, ((e.Width+7)/8*len(planes)+1)*(64+1))
-	if e.stripWide(r, planes, stride) {
-		return
+	if !e.stripWide(r, planes, stride) {
+		e.strip(r, planes, stride)
 	}
+	if e.begun.Load() {
+		r.write(e)
+	}
+}
+
+func (e *Encoder) strip(r *Run, planes [][]float32, stride int) {
+	fresh := len(r.tokens) == 0
 	for x := 0; x < e.Width; x += 8 {
 		for c, p := range planes {
 			k := e.kind(c)
@@ -157,9 +163,10 @@ func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 // does not depend on other runs.
 func (e *Encoder) Write(r *Run) {
 	if e.begun.Load() {
-		r.write(e)
+		r.finish(e)
 	} else {
 		r.count()
+		r.tokens = pool.Snug(r.tokens) // they have to wait
 	}
 }
 
@@ -180,14 +187,20 @@ func (r *Run) count() {
 	}
 }
 
+// write replaces the tokens that depend on no other run by their bits.
 func (r *Run) write(e *Encoder) {
-	r.written = true
 	for some := range slices.Chunk(r.tokens[r.alone:], writeSize) {
 		r.bits = append(pool.More(r.bits, packedSize), r.end.tokens(some, e)...)
 	}
-	rest := append(r.head[:0], r.tokens[:r.alone]...)
+	r.tokens = r.tokens[:r.alone]
+}
+
+// finish does so for the last time.
+func (r *Run) finish(e *Encoder) {
+	r.write(e)
+	rest := append(r.head[:0], r.tokens...)
 	pool.Put(r.tokens)
-	r.tokens = rest
+	r.tokens, r.written = rest, true
 }
 
 // Add encodes the strips in r, which must not be used any more.
@@ -215,7 +228,7 @@ func (e *Encoder) Add(r *Run) {
 func (e *Encoder) Finish(all func(n int, do func(i int))) []byte {
 	if !e.begun.Load() {
 		e.begin(0)
-		all(len(e.waiting), func(i int) { e.waiting[i].write(e) })
+		all(len(e.waiting), func(i int) { e.waiting[i].finish(e) })
 	}
 	e.flush()
 	if left := 8 - e.end.n; left < 8 {
