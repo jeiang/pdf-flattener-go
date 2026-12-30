@@ -302,16 +302,13 @@ func overlay(all []drawing, prefix string) []byte {
 
 // freePrefix returns a prefix that no name in the dictionary v starts with.
 func freePrefix(v val) string {
-	prefix := "Flat"
-	for again := true; again; {
-		again = false
-		for key := range v.entries() {
-			if strings.HasPrefix(string(decodeName(key)), prefix) {
-				prefix, again = prefix+"_", true
-			}
+	n := 0
+	for key := range v.entries() {
+		if rest, ok := strings.CutPrefix(string(decodeName(key)), "Flat"); ok {
+			n = max(n, 1+len(rest)-len(strings.TrimLeft(rest, "_")))
 		}
 	}
-	return prefix
+	return "Flat" + strings.Repeat("_", n)
 }
 
 // resourcesWith writes the resources res with the forms added.

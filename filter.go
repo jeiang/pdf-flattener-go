@@ -136,6 +136,7 @@ func (d *doc) filterChain(names, parms val) (c chain) {
 		for p := range parms.elems() {
 			if i == c.n {
 				parm = d.deref(p)
+				break
 			}
 			i++
 		}

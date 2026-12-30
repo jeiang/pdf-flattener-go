@@ -316,6 +316,7 @@ func (d *doc) wideFace(font val) *face {
 		f.other = w
 	}
 	var from []int
+	left := mostCodes
 	for e := range d.get(below, "W").elems() {
 		e = d.deref(e)
 		if e.isArray() && len(from) == 1 {
@@ -326,8 +327,9 @@ func (d *doc) wideFace(font val) *face {
 			from = nil
 		} else if len(from) == 2 {
 			w, _ := e.number()
-			for c := from[0]; c <= min(from[1], 0xffff); c++ {
+			for c := from[0]; c <= min(from[1], 0xffff) && left > 0; c++ {
 				f.widths[uint16(c)] = w
+				left--
 			}
 			from = nil
 		} else {
@@ -338,8 +340,12 @@ func (d *doc) wideFace(font val) *face {
 	return f
 }
 
+// mostCodes bounds how many codes the ranges of a font may name. There are 65,536 of them.
+const mostCodes = 1 << 20
+
 // readToUnicode notes the two-byte codes that the CMap b gives a character.
 func (f *face) readToUnicode(b []byte) {
+	left := mostCodes
 	for i := 0; ; {
 		o, ok := nextOperator(b, i)
 		if !ok {
@@ -372,8 +378,9 @@ func (f *face) readToUnicode(b []byte) {
 						first++
 					}
 				} else {
-					for c := int(first); c <= int(last); c++ {
+					for c := int(first); c <= int(last) && left > 0; c++ {
 						add(uint16(c), to, rune(c-int(first)))
+						left--
 					}
 				}
 			}
