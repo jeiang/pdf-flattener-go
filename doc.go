@@ -602,13 +602,18 @@ func skipEOL(b []byte, i int) int {
 }
 
 // streamBytes returns the decrypted and fully decoded data of the stream object
-// whose dictionary is v, in a buffer the caller owns.
+// whose dictionary is v and which is no image, in a buffer the caller owns.
 func (d *doc) streamBytes(v val) ([]byte, error) {
 	raw, ok := d.rawStream(v.b, skipValue(v.b, v.i), v.raw("Length"))
 	if !ok {
 		return nil, errNotStream
 	}
 	chain := d.filters(v)
+	for _, f := range chain.list() {
+		if f.id == filterJBIG2 {
+			return nil, errFilter // an image, which could share this very stream
+		}
+	}
 	raw, owned := d.decrypt(raw, v, &chain)
 	out, err := d.decodeAll(raw, &chain, v)
 	if owned {

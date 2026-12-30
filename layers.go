@@ -29,15 +29,20 @@ func (d *doc) loadLayers() {
 	if d.screen {
 		event = "View"
 	}
+	left := 1 << 20 // steps, for lists that name the same things over and over
 	for e := range d.get(config, "AS").elems() {
 		as := d.deref(e)
 		if string(d.get(as, "Event").name()) != event {
 			continue
 		}
 		for g := range d.get(as, "OCGs").elems() {
+			if left--; left < 0 {
+				break
+			}
 			usage := d.get(d.deref(g), "Usage")
 			said, hide := false, false
 			for c := range d.get(as, "Category").elems() {
+				left--
 				category := string(d.deref(c).name())
 				switch string(d.get(d.get(usage, category), category+"State").name()) {
 				case "OFF":
@@ -63,6 +68,7 @@ func (d *doc) visible(v val) bool {
 	if d.off == nil {
 		return true
 	}
+	d.hold(100) // it takes time, which many pages can share the resources for
 	if d.off[uint32(v.ref())] {
 		return false
 	}
@@ -71,7 +77,8 @@ func (d *doc) visible(v val) bool {
 		return true
 	}
 	if e := d.get(m, "VE"); e.isArray() {
-		return d.express(e, 0)
+		left := 1000
+		return d.express(e, &left)
 	}
 	groups := m.raw("OCGs")
 	on, hidden := 0, 0
@@ -90,7 +97,7 @@ func (d *doc) visible(v val) bool {
 	} else {
 		count(groups)
 	}
-	if on+hidden == 0 {
+	if d.hold(10 * (on + hidden)); on+hidden == 0 {
 		return true
 	}
 	switch string(d.get(m, "P").name()) {
@@ -104,16 +111,20 @@ func (d *doc) visible(v val) bool {
 	return on > 0
 }
 
-// express evaluates a visibility expression.
-func (d *doc) express(v val, depth int) bool {
-	if e := d.deref(v); e.isArray() && depth < 32 {
+// express evaluates a visibility expression, but no more than so many operands that are left:
+// it can contain itself.
+func (d *doc) express(v val, left *int) bool {
+	if e := d.deref(v); e.isArray() && *left > 0 {
 		op := string(d.deref(e.elem(0)).name())
 		i := 0
 		for x := range e.elems() {
 			if i++; i == 1 {
 				continue
 			}
-			switch shown := d.express(x, depth+1); op {
+			if *left--; *left < 0 {
+				break
+			}
+			switch shown := d.express(x, left); op {
 			case "Not":
 				return !shown
 			case "And":

@@ -264,6 +264,38 @@ func TestTooLarge(t *testing.T) {
 	}
 }
 
+// TestLoops makes each reference of a document lead to each object in turn. Flattening has to
+// come to an end whatever contains itself then.
+func TestLoops(t *testing.T) {
+	objects := []string{
+		"<</Type/Catalog/Pages 2 0 R/OutputIntents[<</S/X/DestOutputProfile 9 0 R>>]/AcroForm<</DR 4 0 R/DA(/F 9 Tf)>>" +
+			"/OCProperties<</OCGs[10 0 R]/D<</OFF[10 0 R]/AS[<</Event/Print/Category[/Print]/OCGs[10 0 R]>>]>>>>>>",
+		"<</Type/Pages/Kids[3 0 R 3 0 R]/Count 2>>",
+		"<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources 4 0 R/Contents[5 0 R 5 0 R]/Annots[6 0 R]>>",
+		"<</Font<</F 7 0 R>>/Properties<</P 11 0 R>>/XObject<</X 5 0 R/I 8 0 R>>>>",
+		streamOf("/Subtype/Form/BBox[0 0 9 9]/Resources 4 0 R/OC 10 0 R", "/OC/P BDC /X Do EMC"),
+		"<</Subtype/Widget/FT/Tx/F 4/V(v)/Rect[0 0 9 9]/Parent 6 0 R/AP<</N<</On 5 0 R>>>>/AS/On>>",
+		"<</Type/Font/Subtype/Type0/Encoding/Identity-H/DescendantFonts[7 0 R]/ToUnicode 9 0 R>>",
+		streamOf("/Subtype/Image/SMask 8 0 R/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 9 0 R>>", "x"),
+		streamOf("", "x"),
+		"<</Type/OCG/Name(n)/Usage<</Print<</PrintState/OFF>>>>>>",
+		"<</Type/OCMD/VE 12 0 R>>",
+		"[/And 13 0 R 13 0 R 13 0 R 13 0 R]",
+		"[/Or 10 0 R]",
+	}
+	for i, o := range objects {
+		for _, at := range regexp.MustCompile("[0-9]+ 0 R").FindAllStringIndex(o, -1) {
+			for n := range len(objects) + 1 {
+				all := slices.Clone(objects)
+				all[i] = fmt.Sprintf("%s%d 0 R%s", o[:at[0]], n, o[at[1]:])
+				if _, _, err := Append(nil, document(all...), Options{}); err != nil && err != ErrNoPages {
+					t.Errorf("%s: %v", all[i], err)
+				}
+			}
+		}
+	}
+}
+
 // TestSyntax has values that are not well-formed. Those in the result must be.
 func TestSyntax(t *testing.T) {
 	src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
