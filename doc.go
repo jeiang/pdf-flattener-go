@@ -70,6 +70,10 @@ type doc struct {
 	bufs   [][]byte // decoded data to recycle in release
 	scans  [2]endScan
 	flat   *doc // the same file seen without object streams, to load those with
+
+	// What has been read of dictionaries that many share.
+	faces  sync.Map // of *face, by object number or first byte
+	fields sync.Map // of map[string]val, by first byte, see field
 }
 
 type objStm struct {
@@ -631,6 +635,8 @@ func (d *doc) forget() {
 	clear(d.xref)
 	d.xref = d.xref[:0]
 	d.stms, d.crypt, d.shared, d.bufs = nil, nil, nil, nil
+	d.faces.Clear()
+	d.fields.Clear()
 	d.scans[0].valid, d.scans[1].valid = false, false
 	d.broken.Store(false)
 	d.kept.Store(0)

@@ -197,7 +197,7 @@ func (w *walker) object(v val, k kind, r *rec) {
 		}
 		if h.res == 0 {
 			if k == kForm {
-				w.entry("/Resources", w.d.get(w.d.get(w.d.root, "AcroForm"), "DR"), kRes)
+				w.entry("/Resources", w.d.deref(w.d.form()["DR"]), kRes)
 			}
 		} else if hidden := w.d.hiddenProperties(h.val(h.res)); hidden != nil {
 			if data, err := w.d.streamBytes(v); tooLarge(err) {

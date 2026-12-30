@@ -529,14 +529,14 @@ type style struct {
 
 func (d *doc) style(v val) style {
 	t := style{color: "0 ", op: "g"}
-	form := d.get(d.root, "AcroForm")
+	form := d.form()
 	da := d.inherited(v, "DA")
 	if da.isNull() {
-		da = d.get(form, "DA")
+		da = d.deref(form["DA"])
 	}
 	align, ok := d.inherited(v, "Q").integer()
 	if !ok {
-		align, _ = d.get(form, "Q").integer()
+		align, _ = d.deref(form["Q"]).integer()
 	}
 	t.align = align
 	b := d.textIn(da)
@@ -560,13 +560,38 @@ func (d *doc) style(v val) style {
 // inherited returns the value of key in the field v, or in the closest field above
 // that has it.
 func (d *doc) inherited(v val, key string) val {
-	for i := 0; i < 32 && v.isDict(); i++ {
-		if e := d.get(v, key); !e.isNull() {
-			return e
+	e, up := d.get(v, key), v.raw("Parent")
+	for i := 0; i < 32 && e.isNull(); i++ {
+		f := d.field(d.deref(up))
+		if f == nil {
+			break
 		}
-		v = d.get(v, "Parent")
+		e, up = d.deref(f[key]), f["Parent"]
 	}
-	return val{}
+	return e
+}
+
+// form returns the entries of the document's form that matter to its fields.
+func (d *doc) form() map[string]val { return d.field(d.deref(d.field(d.root)["AcroForm"])) }
+
+// field returns the entries of v that matter to the fields below it. They are read once,
+// since there can be thousands of those.
+func (d *doc) field(v val) map[string]val {
+	if !v.isDict() {
+		return nil
+	}
+	if f, ok := d.fields.Load(&v.b[v.i]); ok {
+		return f.(map[string]val)
+	}
+	f := make(map[string]val)
+	for key, e := range v.entries() {
+		switch key := string(decodeName(key)); key {
+		case "AcroForm", "DA", "DR", "FT", "Ff", "I", "MaxLen", "NeedAppearances", "Opt", "Parent", "Q", "TI", "V":
+			f[key] = e
+		}
+	}
+	d.fields.Store(&v.b[v.i], f)
+	return f
 }
 
 // face returns the font called name in the resources of the form or of the old
@@ -574,7 +599,7 @@ func (d *doc) inherited(v val, key string) val {
 func (s *sketch) face(name, text string) *face {
 	d := s.d
 	var f *face
-	for _, res := range [...]val{d.get(d.get(d.root, "AcroForm"), "DR"), d.get(d.get(d.get(s.v, "AP"), "N"), "Resources")} {
+	for _, res := range [...]val{d.deref(d.form()["DR"]), d.get(d.get(d.get(s.v, "AP"), "N"), "Resources")} {
 		font := d.get(res, "Font").raw(name)
 		if f == nil && d.deref(font).isDict() {
 			f = d.face(font)

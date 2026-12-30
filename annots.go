@@ -103,7 +103,7 @@ func (w *walker) annotations(list val, rotate int) (all []drawing) {
 // can say that they all need to be made again. Then those are that show something
 // else than the value of the field, and buttons that show nothing.
 func (d *doc) stale(v, form val) bool {
-	if !d.get(d.get(d.root, "AcroForm"), "NeedAppearances").boolean() {
+	if !d.deref(d.form()["NeedAppearances"]).boolean() {
 		return false
 	}
 	flags, _ := d.inherited(v, "Ff").integer()
@@ -165,7 +165,7 @@ func (d *doc) shownText(form val) (text, codes string, ok bool) {
 			name := string(val{b: b, i: o.prev}.name())
 			font := d.get(d.get(form, "Resources"), "Font").raw(name)
 			if font.isNull() {
-				font = d.get(d.get(d.get(d.root, "AcroForm"), "DR"), "Font").raw(name)
+				font = d.get(d.deref(d.form()["DR"]), "Font").raw(name)
 			}
 			if d.deref(font).isDict() {
 				f = d.face(font)
@@ -242,10 +242,16 @@ func (d *doc) appearance(a *annotation) (form val, exists bool) {
 	}
 	// One of several states is meant: the current one, or that of the field.
 	state := a.as.name()
-	for f, i := a.v, 0; state == nil && f.isDict() && i < 32; f, i = d.get(f, "Parent"), i+1 {
-		if s := d.get(f, "V").name(); s != nil && !v.raw(string(s)).isNull() {
+	value, up := d.get(a.v, "V"), a.v.raw("Parent")
+	for i := 0; i < 32 && state == nil; i++ {
+		if s := value.name(); s != nil && !v.raw(string(s)).isNull() {
 			state = s
 		}
+		f := d.field(d.deref(up))
+		if f == nil {
+			break
+		}
+		value, up = d.deref(f["V"]), f["Parent"]
 	}
 	if state == nil {
 		state = []byte("Off")

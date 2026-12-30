@@ -237,12 +237,27 @@ func (f *face) add(text string) {
 	}
 }
 
-// face reads the font v.
+// face returns the font that font is or refers to, which is read once for all that use it.
 func (d *doc) face(font val) *face {
-	v := d.deref(font)
-	if string(d.get(v, "Subtype").name()) == "Type0" {
-		return d.wideFace(font)
+	var key any = &font.b[font.i]
+	if num := font.ref(); num != 0 {
+		key = num
 	}
+	if f, ok := d.faces.Load(key); ok {
+		return f.(*face)
+	}
+	read := d.simpleFace
+	if string(d.get(d.deref(font), "Subtype").name()) == "Type0" {
+		read = d.wideFace
+	}
+	f := read(font)
+	d.faces.Store(key, f)
+	return f
+}
+
+// simpleFace reads a font whose codes are bytes.
+func (d *doc) simpleFace(font val) *face {
+	v := d.deref(font)
 	f := &face{font: font}
 	name := string(d.get(v, "BaseFont").name())
 	enc := d.get(v, "Encoding")
