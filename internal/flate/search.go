@@ -128,17 +128,19 @@ func (e *Encoder) look(s *search, g *group) {
 	for i := 0; i <= count; i += 64 {
 		n := min(count-i, 64)
 		ways := unsafe.Add(unsafe.Pointer(&g.ways), 2*i)
-		g.seen[i/64] = lookSome(&e.table, unsafe.Add(s.in, g.start+i), uint32(g.start+i), ways, n) | 1<<uint(n)
+		g.seen[i/64] = lookSome(&e.table, s.in, g.start+i, ways, n) | 1<<uint(n)
 	}
 }
 
-// lookSome does so for n positions from at on, up to 64, and returns their bits of seen.
-func lookSome(table *[1 << tableBits]uint32, at unsafe.Pointer, position uint32, ways unsafe.Pointer, n int) uint64 {
+// lookSome does so for n positions, up to 64, and returns their bits of seen. The first one may
+// be the end of the input, to which there must be no pointer, if n is 0.
+func lookSome(table *[1 << tableBits]uint32, in unsafe.Pointer, first int, ways unsafe.Pointer, n int) uint64 {
 	seen := uint64(0)
 	for i := range n {
-		bytes := (*[minMatch]byte)(unsafe.Add(at, i))
+		at := first + i
+		bytes := (*[minMatch]byte)(unsafe.Add(in, at))
 		hash := binary.LittleEndian.Uint32(bytes[:])*hashFactor + uint32(bytes[4])*fifthFactor
-		now := hash<<tableBits&^(frame-1) | (position + uint32(i))
+		now := hash<<tableBits&^(frame-1) | uint32(at)
 		entry := &table[hash>>(32-tableBits)]
 		way := *entry - now
 		*entry = now
