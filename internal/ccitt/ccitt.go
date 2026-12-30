@@ -158,7 +158,7 @@ func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used
 	least, best := d.odd, way
 	for other := range ways {
 		if other != way {
-			if d.decode(out[:len(dst)], src, p, limit, other); d.odd < least {
+			if out, _, _ = d.decode(out[:len(dst)], src, p, limit, other); d.odd < least {
 				least, best = d.odd, other
 			}
 		}
