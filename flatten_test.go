@@ -3,6 +3,8 @@ package flatten
 import (
 	"bytes"
 	"compress/zlib"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -219,10 +221,10 @@ func TestUnconverted(t *testing.T) {
 	}
 }
 
-// TestTooLarge has small documents that would fill the memory or the disk: with what their pages
-// share, with streams that begin one inside the other, with what damaged images share, with a
-// text that a list has over and over, and with what their object streams unpack to.
+// TestTooLarge has small documents that take a lot of memory, time, or space in the result,
+// because much of them unpacks to more, or leads to the same thing over and over.
 func TestTooLarge(t *testing.T) {
+	times := strings.Repeat
 	pack := func(s string) string {
 		var b bytes.Buffer
 		w := zlib.NewWriter(&b)
@@ -230,41 +232,98 @@ func TestTooLarge(t *testing.T) {
 		w.Close()
 		return b.String()
 	}
-	refs := func(first, n int) (s string) {
+	list := func(first, n int) string {
+		s := "["
 		for i := range n {
 			s += fmt.Sprintf("%d 0 R ", first+i)
 		}
-		return s
+		return s + "]"
 	}
-	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 60/Kids[" + refs(5, 60) + "]>>"}
-	pages := func(contents, object4 string, others ...string) []byte { // others have the numbers from 100 on
-		return document(slices.Concat(tree, []string{"[" + contents + "]", object4},
-			slices.Repeat([]string{"<</Type/Page/Contents 3 0 R/Annots 4 0 R>>"}, 60), slices.Repeat([]string{"null"}, 35), others)...)
+	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 60/Kids" + list(3, 60) + ">>"}
+	pages := func(catalog, page string, others ...string) []byte { // others have the numbers from 100 on
+		return document(slices.Concat([]string{tree[0][:len(tree[0])-2] + catalog + ">>", tree[1]},
+			slices.Repeat([]string{"<</Type/Page" + page + ">>"}, 60), slices.Repeat([]string{"null"}, 37), others)...)
 	}
-	nested := []string{streamOf("", strings.Repeat("n", 1<<16))}
+
+	nested := []string{streamOf("", times("n", 1<<16))}
 	for n, head := 1<<16, "<</Length 65536>>\nstream\n"; len(nested) < 800; nested = append(nested, head) {
 		n += len("\nendobj\n100 0 obj\n" + head)
 		head = fmt.Sprintf("<</Length %d>>\nstream\n", n)
 	}
 	slices.Reverse(nested)
-	damaged := streamOf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 4 0 R>>", "x")
-	packed := []byte("%PDF-1.7\n1 0 obj" + tree[0] + "endobj 2 0 obj" + tree[1] + "endobj trailer<</Root 1 0 R>>")
-	for i := range 60 {
-		o := streamOf("/Type/ObjStm/N 1/First 5/Filter/FlateDecode", pack(fmt.Sprintf("%2d 0 <</Type/Page>>%s", 5+i, strings.Repeat(" ", 1<<20-100))))
-		packed = fmt.Appendf(packed, "\n%d 0 obj\n%s\nendobj\n", 100+i, o)
-	}
-	for _, src := range [][]byte{
-		pages(strings.Repeat("4 0 R ", 20000), streamOf("", "n")),
-		pages(refs(100, 800), "null", nested...),
-		pages(refs(100, 200), streamOf("/Filter/FlateDecode", pack(strings.Repeat("s", 1<<16))), slices.Repeat([]string{damaged}, 200)...),
-		pages("", "[100 0 R]", "<</Subtype/Widget/FT/Ch/F 4/Rect[0 0 9 9]/Opt["+strings.Repeat("101 0 R ", 200)+"]>>", "("+strings.Repeat("t", 1000)+")"),
-		packed,
-	} {
-		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages != 60 {
-			t.Errorf("%+v, %v", r, err)
+
+	// A document with everything but the catalog in object streams, from number 100 on.
+	inStreams := func(first int, objects ...string) []byte {
+		b := []byte("%PDF-1.7\n1 0 obj" + tree[0] + "endobj trailer<</Root 1 0 R>>")
+		for i, o := range objects {
+			b = fmt.Appendf(b, "\n%d 0 obj\n%s\nendobj\n", 100+i, streamOf("/Type/ObjStm/N 1/First 5/Filter/FlateDecode", pack(fmt.Sprintf("%2d 0 %s", first+i, o))))
 		}
-		if _, _, err := Append(nil, src, Options{MaxStream: 1 << 20}); err != ErrTooLarge {
-			t.Errorf("%d bytes: %v", len(src), err)
+		return b
+	}
+
+	// A table that has the 4000 members of an object stream at places where they are not.
+	var members, table []byte
+	entry := func(kind, at, index int) {
+		table = binary.BigEndian.AppendUint64(table, uint64(kind)<<56|uint64(at)<<24|uint64(index))
+	}
+	entry(0, 0, 0)
+	head, refs := "", ""
+	for i := range 4000 {
+		head += fmt.Sprintf("%d %d ", 4+i, 2*i)
+		refs += fmt.Sprintf("/G %d 0 R", 4+i)
+	}
+	for i, o := range []string{tree[0], "<</Type/Pages/Kids[" + times("<<>>", 60) + "]/Resources<</ExtGState<<" + refs + ">>>>>>",
+		streamOf(fmt.Sprintf("/Type/ObjStm/N 4000/First %d/Filter/FlateDecode", len(head)), pack(head+times("[]", 4000)))} {
+		entry(1, len(members), 0)
+		members = fmt.Appendf(members, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	for range 4000 {
+		entry(2, 3, 1<<24-1)
+	}
+	members = fmt.Appendf(members, "4004 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF\n",
+		streamOf("/Type/XRef/W[1 4 3]/Size 4004/Root 1 0 R/Filter/FlateDecode", pack(string(table))), len(members))
+
+	symbol, err := hex.DecodeString("000000000001000000002600010000000100000001f8000000c7c000137ebfe81030ffffffffffffffffffffffffff0040")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var images, symbols []string // each with a dictionary of one symbol of 40000 x 100 pixels
+	for i := range 60 {
+		images = append(images, streamOf(fmt.Sprintf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals %d 0 R>>", 161+i), "x"))
+		symbols = append(symbols, streamOf("", string(symbol)))
+	}
+
+	const annots, layers = "/Annots[100 0 R]", "/OCProperties<</OCGs[100 0 R]/D<</OFF[100 0 R]>>>>"
+	const layer, shape = "<</Type/OCG/Name(n)>>", "/F 4/Rect[0 0 9 9]>>"
+	for what, src := range map[string][]byte{
+		"contents":       pages("", "/Contents 101 0 R", streamOf("", "n"), "["+times("100 0 R ", 20000)+"]"),
+		"nested streams": pages("", "/Contents 100 0 R", append([]string{list(101, 800)}, nested...)...),
+		"what damaged images share": pages("", "/Contents 100 0 R", append([]string{list(102, 200), streamOf("/Filter/FlateDecode", pack(times("s", 1<<16)))},
+			slices.Repeat([]string{streamOf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 101 0 R>>", "x")}, 200)...)...),
+		"parameters": pages("", "/Contents 100 0 R", append([]string{list(102, 200), "<<" + times("/P 1", 10000) + ">>"},
+			slices.Repeat([]string{streamOf("/Filter/What/DecodeParms 101 0 R", "x")}, 200)...)...),
+		"symbols":            pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
+		"object streams":     inStreams(2, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>" + times(" ", 1<<20-100)}, 60)...)...),
+		"misplaced members":  members,
+		"nodes":              inStreams(2, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
+		"pages":              inStreams(2, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
+		"hidden annotations": pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
+		"empty annotations":  pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
+		"look-ups":           pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
+		"numbers":            pages("", annots, "<</Subtype/Square/C 101 0 R"+shape, "["+times("0 ", 20000)+"]"),
+		"options":            pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 200)+"]"+shape, "("+times("t", 1000)+")"),
+		"appearances": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/AP<</N 101 0 R>>"+shape,
+			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack(times(" ", 1<<18)))),
+		"codes of a font": pages("/AcroForm<</DR<</Font<</F 101 0 R>>>>>>", annots, "<</Subtype/FreeText/DA(/F 9 Tf)/Contents(t)"+shape,
+			"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 102 0 R>>", streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))),
+		"layers":            pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 100 0 R", 600)+">>>>"),
+		"layers of a layer": pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 102 0 R", 20)+">>>>", "<</Type/OCMD/OCGs 103 0 R>>", "["+times("1 0 R ", 2000)+"]"),
+	} {
+		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages < 60 {
+			t.Errorf("%s: %+v, %v", what, r, err)
+		}
+		if _, r, err := Append(nil, src, Options{MaxStream: 1 << 20}); err != ErrTooLarge {
+			t.Errorf("%s, %d bytes: %+v, %v", what, len(src), r, err)
 		}
 	}
 }
