@@ -7,6 +7,7 @@ import (
 	"image/jpeg"
 	"math"
 	"math/rand/v2"
+	"reflect"
 	"testing"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
@@ -19,7 +20,7 @@ func encode(w, h, comps, strips int, at func(c, x, y int) float32) []byte {
 	e := Encoder{Width: w, Height: h, Components: comps}
 	stride := (w + 7) &^ 7
 	planes := make([][]float32, comps)
-	e.Start(nil)
+	e.Start()
 	r := NewRun()
 	for y := 0; y < h; y += 8 {
 		if y > 0 && y/8%strips == 0 {
@@ -37,7 +38,7 @@ func encode(w, h, comps, strips int, at func(c, x, y int) float32) []byte {
 	}
 	e.Write(r)
 	e.Add(r)
-	return e.Finish(all)
+	return bytes.Join(e.Finish(all), nil)
 }
 
 func all(n int, do func(int)) {
@@ -92,6 +93,30 @@ func TestDecodes(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// TestLarge has the codes settled before the end of the image, in the middle of runs too.
+func TestLarge(t *testing.T) {
+	const w, h = 901, 500
+	r := rand.New(rand.NewPCG(5, 6))
+	noise := make([]float32, 3*w*h)
+	for i := range noise {
+		noise[i] = float32(r.IntN(256) - 128)
+	}
+	at := func(c, x, y int) float32 { return noise[(y*w+x)*3+c] }
+	var want image.Image
+	for _, strips := range []int{h, 1, 3, 16} {
+		im, err := jpeg.Decode(bytes.NewReader(encode(w, h, 3, strips, at)))
+		if err != nil {
+			t.Fatalf("runs of %d strips: %v", strips, err)
+		}
+		if want == nil {
+			want = im
+		}
+		if !reflect.DeepEqual(im, want) {
+			t.Fatalf("runs of %d strips give another image", strips)
 		}
 	}
 }
@@ -168,7 +193,7 @@ func TestStrips(t *testing.T) {
 		var want []byte
 		for _, level := range levels {
 			cpu.AVX2, cpu.AVX512 = level.avx2, level.avx512
-			e.Start(nil)
+			e.Start()
 			for _, planes := range strips {
 				run := NewRun()
 				at := region
@@ -181,7 +206,7 @@ func TestStrips(t *testing.T) {
 				e.Write(run)
 				e.Add(run)
 			}
-			got := e.Finish(all)
+			got := bytes.Join(e.Finish(all), nil)
 			if want == nil {
 				want = got
 			}
@@ -219,7 +244,7 @@ func TestWrite(t *testing.T) {
 			tokens[i] = r.Uint32()&(1<<(s&15)-1)<<16 | table | s
 		}
 		e := Encoder{Width: 8, Height: 8, Components: 3}
-		e.Start(nil)
+		e.Start()
 		for rest := tokens; len(rest) > 0; {
 			run := NewRun()
 			n := 1 + r.IntN(len(rest))
@@ -232,7 +257,7 @@ func TestWrite(t *testing.T) {
 		start := len(e.out)
 		for _, run := range e.waiting {
 			if r.IntN(4) > 0 {
-				run.write(&e)
+				run.finish(&e)
 			}
 		}
 		var want []byte
@@ -257,7 +282,7 @@ func TestWrite(t *testing.T) {
 		for n != 0 {
 			bit(1)
 		}
-		if got := e.Finish(all)[start:]; !bytes.Equal(got, append(want, 0xff, 0xd9)) {
+		if got := bytes.Join(e.Finish(all), nil)[start:]; !bytes.Equal(got, append(want, 0xff, 0xd9)) {
 			t.Fatalf("image %d, vectors %v: %d tokens give something else", n, cpu.AVX512, len(tokens))
 		}
 	}

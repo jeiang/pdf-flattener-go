@@ -157,6 +157,39 @@ func move[T any](s []T, n int) []T {
 // Get is Of for bytes.
 func Get(n int) []byte { return Of[byte](n) }
 
+// Pieces is bytes in slices from the pool. They stay where they are when more come after them.
+type Pieces [][]byte
+
+// Add puts b behind the others and takes its memory over.
+func (p *Pieces) Add(b []byte) {
+	const small = 1 << 12
+	if last := len(*p) - 1; last >= 0 && len(b) <= cap((*p)[last])-len((*p)[last]) {
+		(*p)[last] = append((*p)[last], b...)
+		Put(b)
+		return
+	}
+	if len(b) < small {
+		b = More(b, 4*small) // for others like it, since many pieces are slow to write
+	}
+	*p = append(*p, b)
+}
+
+// Size returns how many bytes there are.
+func (p Pieces) Size() (n int) {
+	for _, b := range p {
+		n += len(b)
+	}
+	return n
+}
+
+// Memory returns how many bytes they take.
+func (p Pieces) Memory() (n int) {
+	for _, b := range p {
+		n += cap(b)
+	}
+	return n
+}
+
 // Slab hands out parts of slices from the pool.
 type Slab[T any] struct {
 	held [][]T // each up to what is handed out

@@ -68,9 +68,9 @@ type job struct {
 	batch  *batch       // that it is part of, or nil
 	done   bool         // likewise, with batch.mu held
 
-	out   []byte // resulting data
-	tail  []byte // dictionary entries that describe it
-	owned bool   // out is a pooled buffer
+	out   pool.Pieces // resulting data
+	tail  []byte      // dictionary entries that describe it
+	owned bool        // out is from the pool
 }
 
 // nsPerByte is about how many nanoseconds it takes to convert a byte behind each filter.
@@ -204,7 +204,7 @@ func (j *job) try(s *scratch, bits *jbig2.Decoder, limit int) bool {
 		}
 		tail = appendRows(tail, columns)
 	case p.begun || len(data) > 64:
-		replace(p.finish(data))
+		j.out = p.finish(data)
 		tail = append(tail, "/Filter/FlateDecode"...)
 		tail = j.d.appendParms(tail, kept)
 	default:
@@ -212,14 +212,19 @@ func (j *job) try(s *scratch, bits *jbig2.Decoder, limit int) bool {
 			data = p.Undo(data)
 		}
 	}
-	if owned {
-		data = pool.Snug(data) // it may have to wait
+	switch {
+	case j.out != nil:
+		replace(nil)
+	case owned:
+		j.out = pool.Pieces{pool.Snug(data)} // it may have to wait
+	default:
+		j.out = pool.Pieces{data}
 	}
 	if j.shared != nil {
 		j.shared.done(j.d)
 	}
-	j.d.spend(len(data) + len(tail))
-	j.out, j.tail, j.owned = data, tail, owned
+	j.d.spend(j.out.Size() + len(tail))
+	j.tail, j.owned = tail, owned
 	return true
 }
 
@@ -418,23 +423,22 @@ func (p *packer) add(data []byte) {
 	}
 	if !p.begun {
 		p.begun = true
-		p.out.Start(pool.Get(len(data)/2 + 1024))
+		p.out.Start()
 	}
 	each(p.s, (len(data)+segment-1)/segment, func(s *scratch) (func(int) flate.Segment, func()) {
 		return func(i int) flate.Segment {
 			part := data[i*segment : min((i+1)*segment, len(data))]
-			return s.enc.Segment(pool.Get(len(part)/2+1024), part)
+			g := s.enc.Segment(pool.Get(len(part)/2+1024), part)
+			g.Data = pool.Snug(g.Data)
+			return g
 		}, func() {}
-	}, func(g flate.Segment) {
-		p.out.Add(g)
-		pool.Put(g.Data)
-	})
+	}, func(g flate.Segment) { p.out.Add(g) })
 }
 
-// finish returns the stream, which ends with data, in a pooled buffer.
-func (p *packer) finish(data []byte) []byte {
+// finish returns the stream, which ends with data.
+func (p *packer) finish(data []byte) pool.Pieces {
 	if !p.begun && len(data) <= segment {
-		return p.s.enc.Zlib(pool.Get(len(data)/2+1024), data)
+		return pool.Pieces{pool.Snug(p.s.enc.Zlib(pool.Get(len(data)/2+1024), data))}
 	}
 	p.add(data)
 	return p.out.Finish()

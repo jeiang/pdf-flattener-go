@@ -125,11 +125,11 @@ func TestDeflateDecodesWithStandardLibrary(t *testing.T) {
 				t.Errorf("%s: own decoder err %v", name, err)
 			}
 			var j Joiner
-			j.Start(nil)
+			j.Start()
 			for part := range slices.Chunk(want, 1+len(want)/3) {
 				j.Add(e.Segment(nil, part))
 			}
-			if own, err := d.Zlib(nil, j.Finish(), 0); err != nil || !bytes.Equal(own, want) {
+			if own, err := d.Zlib(nil, bytes.Join(j.Finish(), nil), 0); err != nil || !bytes.Equal(own, want) {
 				t.Errorf("%s: in segments: err %v", name, err)
 			}
 		}

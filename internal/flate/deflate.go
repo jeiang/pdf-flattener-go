@@ -96,16 +96,19 @@ func (e *Encoder) Segment(dst, src []byte) Segment {
 
 // Joiner makes a zlib stream of segments.
 type Joiner struct {
-	out []byte
+	out pool.Pieces
 	sum uint32
 }
 
-// Start appends the header of the stream to dst, which also receives everything after it.
-func (j *Joiner) Start(dst []byte) { j.out, j.sum = append(dst, 0x78, 0x01), 1 }
+// Start begins with a stream.
+func (j *Joiner) Start() {
+	j.out, j.sum = nil, 1
+	j.out.Add(append(pool.Get(2), 0x78, 0x01))
+}
 
-// Add appends the next segment.
+// Add appends the next segment and takes its memory over.
 func (j *Joiner) Add(s Segment) {
-	j.out = append(pool.More(j.out, len(s.Data)+8), s.Data...)
+	j.out.Add(s.Data)
 	const mod = 65521
 	a, b := uint64(j.sum&0xffff), uint64(j.sum>>16)
 	c, d := uint64(s.sum&0xffff), uint64(s.sum>>16)
@@ -113,9 +116,10 @@ func (j *Joiner) Add(s Segment) {
 	j.sum = uint32(b<<16 | (a+c+mod-1)%mod)
 }
 
-// Finish ends the stream and returns the buffer.
-func (j *Joiner) Finish() []byte {
-	return append(j.out, 3, 0, byte(j.sum>>24), byte(j.sum>>16), byte(j.sum>>8), byte(j.sum))
+// Finish ends the stream and returns it.
+func (j *Joiner) Finish() pool.Pieces {
+	j.out.Add(append(pool.Get(6), 3, 0, byte(j.sum>>24), byte(j.sum>>16), byte(j.sum>>8), byte(j.sum)))
+	return j.out
 }
 
 // blocks writes src as blocks, of which the last one ends the stream if final is set.

@@ -29,7 +29,8 @@ type Encoder struct {
 	Quant         [2][64]uint8 // steps for the first and the other two of three components, row by row
 
 	out     []byte
-	end     packer // the bits that go behind it
+	full    pool.Pieces // what comes before out
+	end     packer      // the bits that go behind it
 	dc      [4]int32
 	scale   [2][64]float32    // by kind, what to multiply the transform's output by, column by column
 	wide    [2][8][16]float32 // the same as stripWide needs it
@@ -92,6 +93,7 @@ const (
 	group      = 32      // how many blocks of each component stripWide takes at a time
 	writeSize  = 1 << 12 // how many tokens are written at a time
 	packedSize = 1 << 14 // more than the bytes they can take
+	pieceSize  = 1 << 18 // of the result
 )
 
 // kind returns which quantization and Huffman tables component c uses.
@@ -102,9 +104,10 @@ func (e *Encoder) kind(c int) int {
 	return 0
 }
 
-// Start appends the headers to dst, which also receives everything after them.
-func (e *Encoder) Start(dst []byte) {
-	e.out, e.dc, e.waiting, e.count = dst, [4]int32{}, e.waiting[:0], 0
+// Start begins with an image.
+func (e *Encoder) Start() {
+	e.full, e.out = nil, pool.Get(min(e.Width*e.Height*e.Components/32+4096, pieceSize))
+	e.dc, e.waiting, e.count = [4]int32{}, e.waiting[:0], 0
 	e.end.reset()
 	e.begun.Store(false)
 	e.out = append(e.out, 0xff, 0xd8)
@@ -223,9 +226,9 @@ func (e *Encoder) Add(r *Run) {
 	}
 }
 
-// Finish ends the image and returns the buffer. It has all call do for every number below
-// n, at the same time if possible.
-func (e *Encoder) Finish(all func(n int, do func(i int))) []byte {
+// Finish ends the image and returns it. It has all call do for every number below n, at the
+// same time if possible.
+func (e *Encoder) Finish(all func(n int, do func(i int))) pool.Pieces {
 	if !e.begun.Load() {
 		e.begin(0)
 		all(len(e.waiting), func(i int) { e.waiting[i].finish(e) })
@@ -234,8 +237,8 @@ func (e *Encoder) Finish(all func(n int, do func(i int))) []byte {
 	if left := 8 - e.end.n; left < 8 {
 		e.stuff(e.end.bits(1<<left-1, left)) // filled up with ones
 	}
-	out := append(e.out, 0xff, 0xd9)
-	e.out = nil
+	out := append(e.full, pool.Snug(append(e.out, 0xff, 0xd9)))
+	e.full, e.out = nil, nil
 	return out
 }
 
@@ -417,7 +420,10 @@ func (p *packer) bits(v uint64, n uint32) []byte {
 
 // stuff appends b with a zero behind each 0xFF, to tell those from markers.
 func (e *Encoder) stuff(b []byte) {
-	e.out = pool.More(e.out, 2*len(b)+2) // with room for the end of the image
+	if n := 2*len(b) + 2; n > cap(e.out)-len(e.out) { // with room for the end of the image
+		e.full = append(e.full, e.out)
+		e.out = pool.Get(max(n, min(e.Width*e.Height*e.Components/8, pieceSize)))
+	}
 	for {
 		i := bytes.IndexByte(b, 0xff) + 1
 		if i == 0 {

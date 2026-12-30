@@ -208,7 +208,7 @@ type chunk struct {
 	base    int // length of what buf held before the chunk
 	splices []splice
 	spliced int
-	pooled  [][]byte
+	pooled  pool.Pieces
 	over    int // bytes that results take beyond the estimate
 }
 
@@ -220,13 +220,7 @@ type splice struct {
 func (c *chunk) size() int { return len(c.buf) - c.base + c.spliced }
 
 // memory returns how many bytes the chunk takes, apart from the input.
-func (c *chunk) memory() int {
-	n := cap(c.buf)
-	for _, b := range c.pooled {
-		n += cap(b)
-	}
-	return n
-}
+func (c *chunk) memory() int { return cap(c.buf) + c.pooled.Memory() }
 
 // recycle gives back the buffers of a chunk whose contents have been used.
 func (c *chunk) recycle() {
@@ -270,40 +264,40 @@ func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch, more fu
 		}
 		buf = append(buf, w.out[pos:r.end]...)
 		if r.stream {
-			data, tail := r.data, []byte(nil)
-			if r.job != nil {
-				expected := r.job.memory()
-				r.job.run(s)
-				data, tail = r.job.out, r.job.tail
-				if n := cap(data) - expected; n > 0 && more != nil {
+			data, tail, owned := pool.Pieces{r.data}, []byte(nil), false
+			if j := r.job; j != nil {
+				expected := j.memory()
+				j.run(s)
+				data, tail, owned = j.out, j.tail, j.owned
+				if n := data.Memory() - expected; n > 0 && more != nil {
 					more(n)
 				}
+				j.out, j.raw = nil, nil
 			}
-			near := inline || len(data) <= inlineData
+			size := data.Size()
+			near := inline || size <= inlineData
 			if !inline {
 				n := objectBytes + len(tail)
 				if near {
-					n += len(data)
+					n += size
 				}
 				buf = pool.More(buf, n)
 			}
 			buf = append(append(buf, tail...), "/Length "...)
-			buf = strconv.AppendUint(buf, uint64(len(data)), 10)
+			buf = strconv.AppendUint(buf, uint64(size), 10)
 			buf = append(buf, streamOpen...)
-			if near {
-				buf = append(buf, data...)
-				if r.job != nil && r.job.owned {
-					pool.Put(data)
+			for _, b := range data {
+				if near {
+					buf = append(buf, b...)
+				} else {
+					c.splices = append(c.splices, splice{len(buf), b})
+					c.spliced += len(b)
 				}
-			} else {
-				c.splices = append(c.splices, splice{len(buf), data})
-				c.spliced += len(data)
-				if r.job != nil && r.job.owned {
-					c.pooled = append(c.pooled, data)
+				if owned && near {
+					pool.Put(b)
+				} else if owned {
+					c.pooled = append(c.pooled, b)
 				}
-			}
-			if r.job != nil {
-				r.job.out, r.job.raw = nil, nil
 			}
 			buf = append(buf, streamClose...)
 		}
@@ -324,8 +318,10 @@ func (e *engine) extraNumber(i int, k uint32) uint32 {
 func (c *chunk) buffers(list [][]byte) [][]byte {
 	pos := c.base
 	for _, s := range c.splices {
-		list = append(list, c.buf[pos:s.at], s.data)
-		pos = s.at
+		if s.at > pos {
+			list = append(list, c.buf[pos:s.at])
+		}
+		list, pos = append(list, s.data), s.at
 	}
 	return append(list, c.buf[pos:])
 }

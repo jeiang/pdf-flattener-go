@@ -155,7 +155,7 @@ func measure(data, original []byte, qualities []float64, low float64) (samples i
 			e.Quant = matched(im, form, q, low)
 		}
 		start := time.Now()
-		e.Start(nil)
+		e.Start()
 		run := enc.NewRun()
 		for _, s := range strips {
 			e.Strip(run, s, stride)
@@ -168,7 +168,7 @@ func measure(data, original []byte, qualities []float64, low float64) (samples i
 			}
 		})
 		took := time.Since(start)
-		back, err := jpeg.Decode(bytes.NewReader(out))
+		back, err := jpeg.Decode(bytes.NewReader(bytes.Join(out, nil)))
 		if err != nil {
 			panic(err)
 		}
@@ -176,7 +176,7 @@ func measure(data, original []byte, qualities []float64, low float64) (samples i
 		if original != nil {
 			distance = base - distance
 		}
-		rs = append(rs, result{len(out), distance, took})
+		rs = append(rs, result{out.Size(), distance, took})
 	}
 	return w * h * n, rs
 }
