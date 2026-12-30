@@ -6,23 +6,23 @@ The result is what a "print to PDF" driver gives: a fixed set of pages. Text sta
 stay lines; nothing is turned into pixels. Everything that is not on the page goes away, and what is
 left uses only filters that every reader has.
 
-| in the input                                                                                                                              | in the output                                                                                                                          |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| page content, fonts, images, patterns, shadings, transparency                                                                             | kept                                                                                                                                   |
-| resource dictionaries                                                                                                                     | the seven kinds of entries that content can refer to: `XObject`, `Font`, `ColorSpace`, `Pattern`, `Shading`, `ExtGState`, `Properties` |
-| MediaBox, CropBox, Rotate, UserUnit, transparency group of a page                                                                         | kept; inherited ones are written into each page                                                                                        |
-| output intents with their color profile                                                                                                   | kept, because they decide what device colors look like                                                                                 |
-| annotations and form fields                                                                                                               | drawn into the page if they print, then dropped                                                                                        |
-| annotations without an appearance                                                                                                         | drawn from their dictionary: shapes, lines, ink, markup, stamps, free text, links with a border, field values                          |
-| layers                                                                                                                                    | content of hidden ones is cut out, the rest stays without the layer                                                                    |
-| Info, XMP metadata, ID, tags, outlines, names, page labels, JavaScript, actions, embedded files, thumbnails, private data of applications | dropped                                                                                                                                |
-| encryption                                                                                                                                | removed (needs the password if there is one to open the file)                                                                          |
-| object streams, cross-reference streams, incremental updates                                                                              | one classic table, one revision                                                                                                        |
-| LZW, ASCII85, ASCIIHex, RunLength, Brotli                                                                                                 | Flate                                                                                                                                  |
-| CCITT, JBIG2                                                                                                                              | Flate behind PNG row filters                                                                                                           |
-| JPEG 2000                                                                                                                                 | Flate if it was lossless, baseline JPEG otherwise                                                                                      |
-| Flate, JPEG (DCT)                                                                                                                         | the same bytes                                                                                                                         |
-| filters that nobody here knows, data that cannot be decoded, or that takes more than `MaxStream`                                          | left as it is, see [below](#damaged-files)                                                                                             |
+| in the input                                                                                                                              | in the output                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| page content, fonts, images, patterns, shadings, transparency                                                                             | kept                                                                                                                                                |
+| resource dictionaries                                                                                                                     | the seven kinds of entries that content can refer to: `XObject`, `Font`, `ColorSpace`, `Pattern`, `Shading`, `ExtGState`, `Properties`              |
+| MediaBox, CropBox, Rotate, UserUnit, transparency group of a page                                                                         | kept; inherited ones are written into each page                                                                                                     |
+| output intents with their color profile                                                                                                   | kept, because they decide what device colors look like                                                                                              |
+| annotations and form fields                                                                                                               | drawn into the page if they print, then dropped                                                                                                     |
+| annotations without an appearance                                                                                                         | drawn from their dictionary: shapes, lines, ink, markup, stamps, free text, links with a border, field values                                       |
+| layers                                                                                                                                    | content of hidden ones is cut out, the rest stays without the layer                                                                                 |
+| Info, XMP metadata, ID, tags, outlines, names, page labels, JavaScript, actions, embedded files, thumbnails, private data of applications | dropped                                                                                                                                             |
+| encryption                                                                                                                                | removed (needs the password if there is one to open the file)                                                                                       |
+| object streams, cross-reference streams, incremental updates                                                                              | one classic table, one revision                                                                                                                     |
+| LZW, ASCII85, ASCIIHex, RunLength, Brotli                                                                                                 | Flate                                                                                                                                               |
+| CCITT, JBIG2                                                                                                                              | Flate behind PNG row filters                                                                                                                        |
+| JPEG 2000                                                                                                                                 | Flate if it was lossless or if JPEG cannot hold it (palettes, masks, two components, more than 65,535 pixels along a side), baseline JPEG otherwise |
+| Flate, JPEG (DCT)                                                                                                                         | the same bytes                                                                                                                                      |
+| filters that nobody here knows, data that cannot be decoded, or that takes more than `MaxStream`                                          | left as it is, see [below](#damaged-files)                                                                                                          |
 
 The output is PDF 1.7 with a classic cross-reference table. It depends only on the input and the
 options, not on the number of workers, and has no dates or random IDs in it.
@@ -33,11 +33,11 @@ By default the result is what the document prints as: an annotation without the 
 and a layer follows the print settings. `Options.Screen` gives what a viewer shows instead.
 
 If a document says that viewers must make the appearances of its fields again (`NeedAppearances`),
-text and choice fields whose appearance shows something else than their value are drawn again, and
-buttons whose appearance is missing, empty, or without a bounding box. Appearances that are right
-stay as they are, because they usually look better than new ones. Text that no font at hand can
-show, such as Arabic in a field without an appearance, is left out and counted in
-`Report.Incomplete`.
+these are drawn again: text fields and combo boxes whose appearance shows something else than their
+value, list boxes that show nothing, and buttons whose appearance is missing, empty, or without a
+bounding box. Appearances that are right stay as they are, because they usually look better than new
+ones. Text that no font at hand can show, such as Arabic in a field without an appearance, is left
+out and counted in `Report.Incomplete`.
 
 Each annotation becomes a form that the page draws after its content, in a graphics state of its
 own. The call ends with an empty clip and an empty path (`0 0 m W n`): MuPDF otherwise carries the
@@ -114,7 +114,7 @@ There are four levels:
 The cuts are the same for any number of workers, so the output is, too.
 
 Goroutines that wait for each other inside an image yield instead of going to sleep, because waking
-a thread takes 50 to 100 us, as long as some whole slabs.
+a thread takes 50 to 100 us. Converting a whole slab can take less.
 
 ## Codecs
 
@@ -229,11 +229,12 @@ is possible.
 
 - **Panics** in a goroutine end as an error of that document. So do **faults** when a mapped input
   file is cut short by someone else (`ErrChanged`).
-- **Bombs**: a stream or image may decode to at most `Options.MaxStream` bytes, 1 GiB by default.
-  Larger ones are not cut but stay as they are, and `Report.Unconverted` counts them. For images,
-  the size that they claim is compared with the limit before any memory is allocated. So a low limit
-  never changes a result without a word, which `TestVariants` checks
-  ([testing.md](testing.md#low-limits)). Two decoders need rules of their own:
+- **Bombs**: a stream or image may decode to at most `Options.MaxStream` bytes, 1 GiB by default and
+  1 TiB at most. Larger ones are not cut but stay as they are, and `Report.Unconverted` counts them.
+  For images, the size that they claim is compared with the limit before any memory is allocated. So
+  a low limit never changes a result without a word, but for one case that is described below.
+  `TestVariants` checks that ([testing.md](testing.md#low-limits)). Two decoders need rules of their
+  own:
   - _JBIG2_ puts an image together from regions and symbols, which can be larger than the image and
     many. All of them together may take `MaxStream`, or four times as much as long as that is at
     most 256 MB. Of a region that goes straight to the page, only the rows on the page are decoded.
@@ -241,15 +242,15 @@ is possible.
     of them, twice a page at 1200 dpi.
   - _JPEG 2000_ images are converted a few rows at a time, so they may have more samples than
     `MaxStream`, up to 256 for each byte of their data. A lossless one with more samples than
-    `MaxStream` becomes a JPEG with the finest tables, because on the way to Flate all samples are
-    in memory. Each row of a tile and each resolution of a tile counts like the samples that take as
-    long.
+    `MaxStream` becomes a JPEG with the finest tables, which `Report` does not count, because on the
+    way to Flate all samples are in memory. Each row of a tile and each resolution of a tile counts
+    like the samples that take as long.
 - **Small things that many share**: pages can share an array of a million contents, and streams can
   begin one inside the other. So everything that a document keeps in memory, adds to the result, or
   has looked up again counts against one more limit (`doc.hold`), which is `MaxStream` plus 64 times
   the size of the file. What only takes time counts like a byte for every one or two nanoseconds.
   Beyond the limit the document fails with `ErrTooLarge`. Real ones are far from it: half count 1.01
-  times their size, 99.9% less than 12.2 times.
+  times their size, 99.9% less than 12 times, and none more than 13% of what the default allows.
 - **What the document consists of**, its object streams and cross-reference streams, cannot stay as
   it is. Only the limit for the whole document counts for them. If an object stream needs more, the
   document fails; a table that needs more is treated like a damaged one.
@@ -268,11 +269,11 @@ is possible.
 
 ## Files
 
-`File` reads an input below 1 MB and maps a larger one. The result goes to a new file in the
-directory of the target, which then gets its name. So the target is always complete, also if both
-are the same file. A target that is a symbolic link is replaced itself. Permission bits of an
-existing target are kept. There is no `fsync`: after a crash of the machine the file can be missing,
-but not after one of the program.
+On Linux, `File` reads an input below 1 MiB, maps a larger one, and writes with `writev`. Elsewhere
+it uses package os. The result goes to a new file in the directory of the target, which then gets
+its name. So the target is always complete, also if both are the same file. A target that is a
+symbolic link is replaced itself. Permission bits of an existing target are kept. There is no
+`fsync`: after a crash of the machine the file can be missing, but not after one of the program.
 
 ## Limits
 

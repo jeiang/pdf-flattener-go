@@ -67,7 +67,7 @@ Median times of a loop that only moves data (`bench/iostrategy`), in GB/s. "tmpf
 
   Those two were the only real ones: in the other documents of at least 20 KB, all lookups together
   go through at most eight times the size of the file, and for all corpora through 0.77 GB in files
-  of 40.8 GB. A round of Common Crawl makes 4.5 million allocations instead of 7.1 million, but
+  of 46.8 GB. A round of Common Crawl makes 4.5 million allocations instead of 7.1 million, but
   takes as long as before.
 
 - **Garbage collection** (kept in the command, not in the library): with `GOGC=400` 869 small
@@ -182,15 +182,16 @@ lists the bytes that are not zero, and codes the zeros between them as matches o
 Test sets: bi-gov, 1504 decoded images from govdocs, 321.2 MB; bi-cc, 1020 from Common Crawl, 395.2
 MB.
 
-|                                         | bi-gov MB      | ms         | bi-cc MB       | ms   |
-| --------------------------------------- | -------------- | ---------- | -------------- | ---- |
-| general encoder                         | 33.039         | 340        | 35.348         | 363  |
-| Up, then general encoder                | 34.873         |            | 36.759         |      |
-| Up, runs of at least 4 to 8 zeros       | 29.19 to 28.50 | 267        | 30.58 to 29.76 |      |
-| no filter, runs of 4                    | 34.053         | 196        | 36.284         | 217  |
-| rows, pure Go                           | 28.805         | 217 to 228 | 30.042         |      |
-| rows, AVX2                              | 28.805         | 79.5       | 30.042         | 81.1 |
-| a code table for each 64 KB part (kept) | 28.727         | 70.4       | 29.986         | 69.1 |
+|                                                         | bi-gov MB      | ms         | bi-cc MB       | ms   |
+| ------------------------------------------------------- | -------------- | ---------- | -------------- | ---- |
+| general encoder                                         | 33.039         | 340        | 35.348         | 363  |
+| Up, then general encoder                                | 34.873         |            | 36.759         |      |
+| Up, runs of at least 4 to 8 zeros                       | 29.19 to 28.50 | 267        | 30.58 to 29.76 |      |
+| no filter, runs of 4                                    | 34.053         | 196        | 36.284         | 217  |
+| rows, pure Go                                           | 28.805         | 217 to 228 | 30.042         |      |
+| rows, AVX2                                              | 28.805         | 79.5       | 30.042         | 81.1 |
+| a code table for each 64 KB part (kept)                 | 28.727         | 70.4       | 29.986         | 69.1 |
+| parts like halftones left to the general encoder (kept) | 28.679         | 75.1       |                |      |
 
 Details that were measured:
 
@@ -271,8 +272,9 @@ the writer.
   4.0%, 1,024 1.8%, 2,048 0.84%, 4,096 0.41%, 8,192 0.20%. Samples in runs of 64 instead of 32 bytes
   are worse (1.07 instead of 0.84%), of 16 a little better (0.75%).
 
-govdocs went from 4.38 s to 4.16 s by the writer and the first round of work on the tables, and by
-the second one as said in section 3.2.
+govdocs went from 4.38 s to 4.16 s by the writer and the first round of work on the tables. LZW and
+run lengths ([section 8](#8-brotli-lzw-and-run-lengths)) came next and took it to 4.06 s. The second
+round is part of the step to 3.82 s in section 3.2.
 
 ## 4. CCITT fax
 
@@ -465,7 +467,8 @@ that would have been wrong pay for it.
 - 440,000 random images, in every arrangement and with every combination of parameters, come out
   exactly.
 
-About 1,350 images of the corpora are Group 3, against 99,374 of Group 4. Three documents changed.
+Of all images in the files of the corpora, shown or not, 1,362 are Group 3 and 99,985 are Group 4,
+64,014 of these in the stress corpus. Three documents changed.
 
 ## 5. The arithmetic decoder (MQ)
 
@@ -476,7 +479,7 @@ state that the last one leaves.
 
 - **State as an index with tables for both outcomes, looked up before the decision is known**
   (kept): the look-up is out of the dependency chain. By itself, in Go, the new state encoding was
-  slower (3929 instead of 3789 ms for jb-text), and only paid off in assembly.
+  slower (3929 instead of 3789 ms for the text set of section 6.1), and only paid off in assembly.
 - **A branch on renormalization, but none on which symbol came** (kept): 17.8% of decisions
   renormalize and 7.3% are the less probable symbol. The fast path has 3 cycles of latency. A
   misprediction costs about 21 cycles and the slow path 15 to 20.
@@ -549,7 +552,7 @@ In ms:
 - **Runs**: where the context is all white, the decoder only has to find out how many decisions pass
   until its interval gets too small. A run of at least 16 such pixels is worth the detour. Tried 11,
   13, 16, 19: 2930, 2921, 2898, 2886 ms for text and 205, 210, 201, 214 for black. The stress set
-  skips 9.78 of its 20.9 billion pixels that way.
+  skips 9.78 billion of its 20.9 billion pixels that way.
 - **Rows narrow enough for registers** (dropped): no change.
 - **Straight from the bitmap to the encoder** (kept): the page is the region if one covers it, and
   the encoder reads the decoder's big-endian words. Filling, clearing, combining, and converting
@@ -998,7 +1001,8 @@ same.
 
 ## 8. Brotli, LZW, and run lengths
 
-**Brotli**, MB/s of output for the packs of section 3.1, one thread:
+**Brotli**, MB/s of output for the packs of section 3.1, one thread. Where there are two numbers,
+the first is for govdocs and the second for the tests of pdf.js, otherwise it is for govdocs:
 
 | encoder setting | this library | reference decoder, -O3 -march=native |
 | --------------- | ------------ | ------------------------------------ |
@@ -1086,7 +1090,8 @@ it ran again. Profiles of blocking do not show the second one, because it is not
 the goroutine is ready and has no thread. Only the trace of the scheduler did: 177 ms in five rounds
 over one document.
 
-What was done, in ms for each document with eight workers:
+What was done, in ms for each document with eight workers. Documents with seven digits are from
+Common Crawl, the two others from govdocs:
 
 |                                                                          | 3333423 | 7777319 | 1111719 | 6666055 | 2222951 | 0000591 | 333466   | 444149   |
 | ------------------------------------------------------------------------ | ------- | ------- | ------- | ------- | ------- | ------- | -------- | -------- |
@@ -1199,7 +1204,7 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
 - **A profile of allocations ends at the last collection.** With few collections it left out most of
   what the program had allocated. The benchmark now collects before it writes the profile.
 - **A sample of documents misses what is in few of them.** Pages had been compared for every 20th
-  document, and nothing was left to explain. Looking at every difference in all 47,524 found ten
+  document, and nothing was left to explain. Looking at every difference in all 47,525 found ten
   more mistakes, most of them in 2 to 50 documents
   ([testing.md](testing.md#what-looking-at-pages-found)).
 - **A random sample was none.** 4,000 documents were to be drawn by lot, and the same ones each
@@ -1210,6 +1215,17 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
   Two builds are only comparable if that is out of the way: `-ldflags=-funcalign=64` shows whether
   it is. One of the last commits took 1.1% longer for govdocs, with the same number of operations,
   in a loop that had not changed. Two commits later that was gone.
+- **A process starts with the memory of the one that started it.** The largest size that Linux
+  reports for a process includes what its parent held in that moment. Measured from Python, half of
+  all documents seemed to need 16 MB, and none less than 14.5. Started by a small program, they need
+  7.5 and 5 MB.
+- **What was left out does not complain.** One harness split names at spaces and missed nearly all
+  of the veraPDF corpus. A file of 6.0 GB was taken for an archive because of its name,
+  `poppler-44085-1.xz-0.pdf`, and is a document of 2,000 pages. Both showed only when the totals of
+  different runs did not agree.
+- **A clock in a test also measures the machine.** A fuzz test called every image a failure that
+  took more than 3 seconds. On a laptop with 24 busy threads for 11 cores, it found one that takes
+  0.35 seconds. The clocks are at 20 seconds now.
 - **`perf` loses samples at high rates**, and not the same share in each run. Shares within one run
   can be compared, sums of samples across runs cannot.
 - **A set of thousands of images is not a document.** The decoder for 16 fax images in step looked
@@ -1389,9 +1405,10 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
 
 ## 12. Not done
 
-Each of these is worth 2% of the CPU time of Common Crawl or less, by measurement or by an upper
-bound. For govdocs, 16 fax images in step might bring more. The version that exists saves 1.6%, and
-one with two more ideas, if they worked, 4% (section 4.3).
+Each of these is expected to save 2% of the CPU time of Common Crawl or less. Some of the numbers
+are measured, some are upper bounds, and some are estimates from profiles. For govdocs, 16 fax
+images in step might bring more. The version that exists saves 1.6%, and one with two more ideas, if
+they worked, 4% (section 4.3).
 
 | idea                                                                                                                         | expected for Common Crawl                     |
 | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |

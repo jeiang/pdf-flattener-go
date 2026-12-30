@@ -27,9 +27,10 @@ type Options struct {
 
 	// MaxStream bounds the bytes a single stream or image may decode to, against
 	// inputs that unpack to far more than they are worth. Those that would take more
-	// stay as they are. While it is converted, one can need four times as much memory.
-	// A document that takes more than this plus 64 times its size in all, for what is
-	// kept in memory and in the result, fails with ErrTooLarge. 0 means 1 GiB.
+	// stay as they are, only lossless JPEG 2000 images become JPEG instead. While it
+	// is converted, one can need four times as much memory. A document that takes more
+	// than this plus 64 times its size in all, for what is kept in memory and in the
+	// result, fails with ErrTooLarge. 0 means 1 GiB.
 	MaxStream int
 }
 

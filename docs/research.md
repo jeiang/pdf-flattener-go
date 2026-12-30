@@ -123,9 +123,9 @@ What follows from that: scans dominate the work, not text.
 
 ## 5. Corpora
 
-`scripts/fetch-corpus.sh DIR` downloads them: 47,524 PDF files with 40.8 GB, and about 8 GB in
-archives and other files. Nothing of them is in this repository except files that carry a license
-for it, in `testdata` directories.
+`scripts/fetch-corpus.sh DIR` downloads them: 47,525 PDF files with 46.8 GB, and 1.6 GB in other
+files. Nothing of them is in this repository except files that carry a license for it, in `testdata`
+directories.
 
 | name                                                             | source                                                                    | what for                                                    |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------- |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads the public test corpora into the directory given as the first argument.
-# Needs: curl, git, unzip, tar. About 60 GB when complete; finished parts are skipped.
+# Needs: curl, git, unzip, tar. About 48 GB when complete; finished parts are skipped.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

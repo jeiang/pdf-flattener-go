@@ -15,7 +15,7 @@ The programs that everything is compared with come from the development shell
 `nix develop .#verify`.
 
 ```sh
-scripts/fetch-corpus.sh CORPORA            # 46 GB
+scripts/fetch-corpus.sh CORPORA            # 48 GB
 scripts/benchmark.sh CORPORA OUT           # this library: corpora, cores, files, counters, profiles
 scripts/compare-tools.sh CORPORA           # qpdf, MuPDF, Poppler, pdfcpu, Ghostscript
 go run ./bench/corpus -h                   # flatten and check whole directories with other PDF software

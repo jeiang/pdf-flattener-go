@@ -40,13 +40,13 @@ Documents that need no conversion only cost their structure: 657 of them (48 MB,
 What limits it is section 5: all cores are busy, 99% of that in user mode, and the loops that take
 most of the time run close to what the processor can do with their instructions.
 
-**The last commit that changes code, `ebc5108`, is as fast.** What came after `8c9d616` are
+**The last commit that changes code, `84848db`, is as fast.** What came after `8c9d616` are
 corrections. Side by side, medians of six runs of each, in turn:
 
 |              | govdocs, s | user, s | Common Crawl, s | user, s |
 | ------------ | ---------- | ------- | --------------- | ------- |
-| 8c9d616      | 0.463      | 3.68    | 4.07            | 32.23   |
-| the last one | 0.464      | 3.68    | 4.06            | 32.18   |
+| 8c9d616      | 0.464      | 3.68    | 4.07            | 32.23   |
+| the last one | 0.463      | 3.69    | 4.06            | 32.17   |
 
 ## 2. This library
 
@@ -113,8 +113,8 @@ in between. It shows what the kernel and the file system need.
 ### 2.4 Memory and start-up
 
 The command on each of the 9642 documents by itself, eight goroutines: the most memory that the
-process ever held is 16 MB in the median, 18 MB for 90%, 99 MB for 99%, and 325 MB for 99.9% of
-them. The largest needed 704 MB (200 JBIG2 scans of 8400 x 6900 pixels, of which each goroutine
+process ever held is 7.5 MB in the median, 18 MB for 90%, 97 MB for 99%, and 325 MB for 99.9% of
+them. The largest needed 727 MB (200 JBIG2 scans of 8400 x 6900 pixels, of which each goroutine
 decodes several at a time). Pages of a mapped input count, too.
 
 From start to end, a process takes 0.73 ms for a document with one page. `true` takes 0.70 ms.
@@ -188,15 +188,15 @@ OpenSSL, and RC4 1.4 times as fast.
 
 If time were lost to waiting, to locks, or to the operating system, it would show here:
 
-|                                                                              | govdocs | Common Crawl |
-| ---------------------------------------------------------------------------- | ------- | ------------ |
-| CPU time divided by elapsed time, of 8                                       | 8.0     | 8.0          |
-| share of it in user mode                                                     | 99.2%   | 98.1%        |
-| share of that in the Go runtime, garbage collection included, but not copies | 1.1%    | 1.4%         |
-| share of that in assembly                                                    | 78.8%   | 68.6%        |
+|                                                                                                   | govdocs | Common Crawl |
+| ------------------------------------------------------------------------------------------------- | ------- | ------------ |
+| CPU time divided by elapsed time, of 8                                                            | 8.0     | 8.0          |
+| share of it in user mode                                                                          | 99.2%   | 98.1%        |
+| share of that in the Go runtime, with garbage collection, but without copying and clearing memory | 1.1%    | 1.4%         |
+| share of that in assembly, with copying and clearing memory                                       | 78.8%   | 68.6%        |
 
-From file to file, the kernel's part is what the floor of section 2.3 needs, too: opening, mapping,
-and writing files.
+The last two are sums over `functions-*.tsv` in [data](data). From file to file, the kernel's part
+is what the floor of section 2.3 needs, too: opening, mapping, and writing files.
 
 ### 5.2 What the cores do
 
@@ -264,12 +264,13 @@ The rest are some hundred functions. The largest without a known limit:
 
 ### 5.4 What is left
 
-Nothing that a profile or a counter shows as a single obstacle. Ideas that would still bring
-something, each with what it is expected to bring, are in
-[experiments.md](experiments.md#12-not-done). By measurement or by an upper bound none of them
-brings more than 2% of either corpus, except that decoding fax images in step might bring up to 4%
-of govdocs if two untested ideas worked. Bigger steps would need fewer instructions for the same
-decisions, that is, other algorithms or another processor.
+No profile and no counter shows a single obstacle anymore. Ideas that would still bring something
+are in [experiments.md](experiments.md#12-not-done). Each is expected to save 2% of the CPU time of
+Common Crawl or less. Some of these numbers are measured, some are upper bounds, some are estimates,
+and for one idea there is none. For govdocs, decoding fax images in step might save up to 4%, if two
+untested ideas worked. If all loops ran at the limits of section 5.3, which real data does not
+allow, 13% would be saved. Bigger steps would need fewer instructions for the same decisions, that
+is, other algorithms or another processor.
 
 ## 6. From the first version to this one
 

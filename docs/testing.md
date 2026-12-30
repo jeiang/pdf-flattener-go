@@ -4,11 +4,11 @@ How it was checked that the library is right, what that found, and what is not c
 named here are in `bench/`, corpora in [research.md](research.md#5-corpora).
 
 The runs of section 4 took hours and were made with `8c9d616`, the version whose speed is in
-[benchmarks.md](benchmarks.md). What came after it changes the results of 33 of all 47,525 files
-(47,524 PDF files and one archive that a corpus contains): 31 are the subject of
-[section 5](#5-what-a-review-found), and in two a number has its 17th digit right now. Tests, race
-detector, fuzzing, and the searches of [section 6](#6-documents-made-to-do-harm) were repeated with
-`ebc5108`, the last commit that changes code.
+[benchmarks.md](benchmarks.md). What came after it changes the results of 33 of all 47,525
+documents: 31 are the subject of [section 5](#5-what-a-review-found), and in two a number has its
+17th digit right now. Tests, race detector, fuzzing, and the searches of
+[section 6](#6-documents-made-to-do-harm) were repeated with `84848db`, the last commit that changes
+code.
 
 ## 1. Tests in the repository
 
@@ -21,7 +21,7 @@ or break the contract of the package. Plain wiring has none.
 | CCITT                                  | four files written by libtiff; 3000 random images from an encoder in the test, as they are and damaged; the way that skips pixels, in Go, with AVX2, and with AVX-512, against the one that does not; Group 3 rows with codes and zeros between them in every arrangement, under right and wrong parameters                                                                                           |
 | arithmetic decoder                     | the test sequence of T.88 annex H, and a decoder that follows the flow charts of the standard word by word, stuffed bits included                                                                                                                                                                                                                                                                     |
 | JBIG2                                  | 116 files of the SerenityOS suite, which must all give the same image; the fast generic decoder, for one image and for 16 in step, against one that goes pixel by pixel, and so the one for refinement; images that end, stop, or fail while others go on; several goroutines at once                                                                                                                 |
-| JPEG 2000                              | 57 files of the conformance suite T.803 if they are there; every kernel in assembly against its version in Go; 16 random code-blocks of all shapes, styles, and lengths in step against one by one; several readers of an image against one                                                                                                                                                           |
+| JPEG 2000                              | 20 files of the conformance suite T.803; every kernel in assembly against its version in Go; 16 random code-blocks of all shapes, styles, and lengths in step against one by one; several readers of an image against one                                                                                                                                                                             |
 | JPEG encoder                           | Go's standard library reads what was written, at most 3 levels off with the finest tables; strips joined in any division give the same bytes; codes written 64 at a time against those written in pairs, with coefficients of every size                                                                                                                                                              |
 | Brotli                                 | files with every kind of block, and a digest of the built-in dictionary                                                                                                                                                                                                                                                                                                                               |
 | LZW, ASCII85, hexadecimal, run lengths | encoders in the test                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -68,13 +68,13 @@ All tests also pass with Go's race detector, on both architectures. So did 460 r
 one, two, and eight goroutines for each: 169 with JBIG2, 97 with JPEG 2000, 45 with CCITT, 31 with
 LZW, 83 encrypted, and 100 with annotations.
 
-That was not enough. A later run took all 44,816 documents up to 3 MB, with a build that gives
-several goroutines even to files of 2 KB, which otherwise get one. It found that the decoder for 16
-JBIG2 images went back to its pool before its last cleanup. Another goroutine that took it in that
-moment lost its images, and its document failed. Without the detector, 9 of 210 million calls
-crashed that way with 32 goroutines, and none of 1,750 million since. The last version has passed
-six such runs, with 2, 4, 8, and 16 goroutines, for paper and for the screen, with a low limit, and
-with files up to 100 MB. All of them give the same bytes as one goroutine.
+That was not enough. A later run took all 44,816 files up to 3 MB, with a build that gives several
+goroutines even to files of 2 KB, which otherwise get one. It found that the decoder for 16 JBIG2
+images went back to its pool before its last cleanup. Another goroutine that took it in that moment
+lost its images, and its document failed. Without the detector, 9 of 210 million calls crashed that
+way with 32 goroutines, and none of 1,750 million since. The last version has passed six such runs,
+with 2, 4, 8, and 16 goroutines, for paper and for the screen, with a low limit, and with files up
+to 100 MB. All of them give the same bytes as one goroutine.
 
 The detector switches on Go's check of pointer arithmetic, too, and that found one more mistake.
 When nothing was left to look up, the match search of the DEFLATE encoder formed a pointer to the
@@ -168,11 +168,11 @@ directory, or a place to write.
 
 ### Every document of the corpora
 
-All 47,524 PDF files of the corpora, 40.8 GB:
+All 47,525 PDF files of the corpora, 46.8 GB:
 
 |                                                          | documents |
 | -------------------------------------------------------- | --------- |
-| flattened                                                | 47,108    |
+| flattened                                                | 47,109    |
 | refused: no pages                                        | 168       |
 | refused: password needed                                 | 158       |
 | refused: not a PDF                                       | 78        |
@@ -196,20 +196,20 @@ Each page is drawn from the input and from the result, by the same program at 40
 are compared. A pixel differs if one of its colors is off by more than 8 of 255. A page with more
 than 0.2% of such pixels is looked at.
 
-MuPDF drew all 47,108 results and their originals, 1.87 million pages:
+MuPDF drew all 47,109 results and their originals, 1.87 million pages:
 
 |                                             | documents |
 | ------------------------------------------- | --------- |
-| no pixel differs by more than 8 of 255      | 45,381    |
+| no pixel differs by more than 8 of 255      | 45,390    |
 | less than 0.2% of the pixels of any page do | 469       |
 | more do on some page                        | 928       |
 | another size of a page                      | 73        |
 | another number of pages                     | 235       |
-| not finished within two minutes             | 22        |
+| not finished within two minutes             | 14        |
 
 Poppler and Ghostscript drew the 5,176 documents that come from the tests of other projects, the
-1,094 of the rest that are in the last four rows for MuPDF, and a random sample of 4,000 from the
-other 40,838.
+1,094 of the rest that MuPDF showed another way or did not finish in its first run, and a random
+sample of 4,000 from the others.
 
 The sample, 65,386 pages, is there to show what MuPDF alone may have missed. Poppler sees more than
 0.2% of a page change in 46 of its documents, Ghostscript in 16. All of them were looked at. In 19
@@ -218,8 +218,8 @@ of the 46 the reason is a layer, a field, or a note that only the screen shows: 
 pixel elsewhere, or the ends of a highlight, which Poppler makes round. Ghostscript mostly leaves
 out fields and pictures of the original that the two others draw, opens the windows of comments, and
 prints layers that say they are not to be printed. No mistake of the result was among them. So of
-the 40,838, less than 0.075% have one that MuPDF does not see but the two others would, with a
-confidence of 95%. That could still be 30 documents.
+the 40,800 that the sample stands for, less than 0.075% have one that MuPDF does not see but the two
+others would, with a confidence of 95%. That could still be 30 documents.
 
 Another number of pages mostly means that a program cannot open the damaged original, but the
 result: MuPDF in 208 documents, Poppler in 148, and Ghostscript in 269. In 42 documents a program
@@ -284,7 +284,7 @@ of tile-parts in JPEG 2000, which fuzzing had asked for, changed none.
 
 ### What this taught
 
-Three things: a sample does not find what is in 3 of 47,524 documents. A difference is only
+Three things: a sample does not find what is in 3 of 47,525 documents. A difference is only
 explained once the two pictures have been seen. And a program that agrees with the result proves
 nothing if it shares the mistake, so the original was always looked at in all three.
 
@@ -301,7 +301,9 @@ Pages that look right:
 ### Files beyond 4 GiB
 
 A document of 5.45 GB, 13 images of 400 MB with object offsets beyond 2^32, comes out with all data
-and offsets right, through `File` and through standard input and output.
+and offsets right, through `File` and through standard input and output. The corpora have one of 6.0
+GB. It takes 0.6 s, qpdf finds nothing wrong with the result, and MuPDF draws all of its 2,000 pages
+as before.
 
 ### Every buffer beside forbidden memory
 
@@ -315,17 +317,17 @@ mappings.)
 ### Flattening twice
 
 A result that is flattened again must stay the same, because nothing is left to change. That holds
-for 46,907 of 47,102 documents, compared object by object. In 194 of the others something is missing
-in the input. It is written as `null`, and the second pass drops the entry. The last one has a space
-more in an array.
+for 46,907 of the 47,102 documents that need no password, compared object by object. In 194 of the
+others something is missing in the input. It is written as `null`, and the second pass drops the
+entry. The last one has a space more in an array.
 
 ### Comparison across versions
 
 After each change, results were compared with those of the version before, by their bytes where the
 change should have none, otherwise object by object with all streams decoded: 6630 documents. That
 found, for example, a wrong last bit in some JPEG files, which no viewer shows and no test had
-covered. For the corrections in the table above, the results of all 47,524 documents were compared,
-so that each only changed what it was meant to.
+covered. For the corrections in the table above, the results of all documents were compared, so that
+each only changed what it was meant to.
 
 ## 5. What a review found
 
@@ -349,8 +351,8 @@ results differ from those of the version before. In all three programs they show
 shows, or more.
 
 Why nothing had shown them: the test for unknown filters expected the wrong name. The fuzzer
-compares results with each other, and all of them were cut at the same place. And no image in the
-corpora is larger than the limit.
+compares results with each other, and all of them were cut at the same place. And no image of the
+corpora that any program shows is larger than the limit.
 
 **Is what stays really usable?** To find out, a build that converts no JBIG2, CCITT, LZW, or JPEG
 2000 at all flattened the 909 documents below 1.5 MB that have such data. Its results were drawn
@@ -394,12 +396,12 @@ one limit now: `MaxStream` plus 64 times the size of the file. Beyond it, the do
 `ErrTooLarge`. (That more than 1 GiB of memory is in use then has two reasons: buffers double when
 they grow, and the command lets the garbage collector run seldom.)
 
-Is that too strict for honest documents? Of the 47,502 that a harness ran one by one, half count
-1.01 times their size, 99% less than 4.6 times, and 99.9% less than 12.2 times. With the default,
-none of the corpora is refused, nor with a `MaxStream` of 10 MB. With 1 MB one is, with 100 KB four
-are, and even with a `MaxStream` of 1 byte only 19. Those that share a lot, with their 1,000 fields
-below one parent or a form dictionary of 334 KB, became faster on the way
-([experiments.md](experiments.md#2-finding-and-copying-objects)).
+Is that too strict for honest documents? Of the corpora, half count 1.01 times their size, 99% less
+than 4.6 times, and 99.9% less than 12 times. The one that comes closest to the default limit
+reaches 13% of it. With the default, none of the corpora is refused, nor with a `MaxStream` of 10
+MB. With 1 MB one is, with 100 KB four are, and even with a `MaxStream` of 1 byte only 19. Those
+that share a lot, with their 1,000 fields below one parent or a form dictionary of 334 KB, became
+faster on the way ([experiments.md](experiments.md#2-finding-and-copying-objects)).
 
 ### Hostile variants of real documents
 
@@ -415,18 +417,19 @@ next 6 million had two JBIG2 images of 1.4 KB that took 23 and 40 seconds. They 
 a way that has every pixel decoded by itself. Such pixels have a limit of their own now, and the two
 take 0.03 and 1.6 s.
 
-`TestVariants` made 1,622,200 more from the 40,555 documents up to 1 MB. 12,423 were refused, and
-none of the others took longer than 1.4 s. It found one mistake: when a document is refused, the
-report said how many streams had not been converted so far, which depended on the number of
-goroutines. Now it is empty.
+`TestVariants` made 4.9 million more, 1,622,200 with each of three seeds, from the 40,555 documents
+up to 1 MB. 37,326 were refused, and the slowest took 4.5 s for the five times that each is
+flattened. It found one mistake: when a document is refused, the report said how many streams had
+not been converted so far, which depended on the number of goroutines. Now it is empty.
 
 ### Low limits
 
 No document of the corpora has a stream beyond 1 GiB that any program shows. So all these searches
 ran with a limit that never mattered, and what happens at the limit was tested with a few streams
-made by hand. Then all 41,473 documents up to 3 MB were flattened with limits of 30 KB to 2 MB as
-well, 165,892 times, and each result was compared with the normal one. `Report.Unconverted` has to
-count what is different. It did not always:
+made by hand. Then 41,473 documents up to 3 MB were flattened with limits of 30 KB to 2 MB as well,
+165,892 times, and each result was compared with the normal one. (The harness split names at spaces,
+so it missed 2,922 more, nearly all of the veraPDF corpus. `TestVariants` has them.)
+`Report.Unconverted` has to count what is different. It did not always:
 
 | what was cut or left out without a word                                | results                                                                 |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -462,8 +465,7 @@ that. So there are two more kinds of changes, for all documents up to 60 KB:
   18,491 documents, all with an end. With the version that had the hang, the test finds it at once.
 - **Growth**: the elements of up to three lists or texts are repeated thousands of times, which
   makes work visible that grows with the square or cube of the size. 147,928 variants of the same
-  documents. The slowest took 6.6 s for the five or six times that each is flattened, with all cores
-  busy.
+  documents. The slowest took 6.6 s for the five times that each is flattened, with all cores busy.
 
 | what growth found                                                           | size   | before                | now                      |
 | --------------------------------------------------------------------------- | ------ | --------------------- | ------------------------ |
