@@ -478,8 +478,7 @@ func TestFile(t *testing.T) {
 	}
 }
 
-// FuzzBytes looks for documents that make it fail in a way that is not foreseen, that come
-// out differently depending on the goroutines, or whose result is not a sound document.
+// FuzzBytes looks for documents that do not pass verify.
 func FuzzBytes(f *testing.F) {
 	names, _ := filepath.Glob("testdata/encrypted/*.pdf")
 	for _, name := range names {
@@ -498,26 +497,6 @@ func FuzzBytes(f *testing.F) {
 		"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>",
 		streamOf("/Subtype/Image/ColorSpace[/ICCBased 5 0 R]/Filter/JPXDecode", string(jpx)), streamOf("/N -1", "")), "")
 	f.Fuzz(func(t *testing.T, src []byte, password string) {
-		o := Options{Password: password, Workers: 1, MaxStream: 1 << 20}
-		out, r, err := Append(nil, src, o)
-		if err != nil {
-			if strings.Contains(err.Error(), "internal") {
-				t.Fatal(err)
-			}
-			return
-		}
-		objects(t, out)
-		var b bytes.Buffer
-		o.Workers = 3
-		if _, err := Write(&b, src, o); err != nil || !bytes.Equal(b.Bytes(), out) {
-			t.Fatalf("3 workers write something else: %v", err)
-		}
-		again, r2, err := Append(nil, out, o)
-		if err != nil || r2.Pages != r.Pages || r2.Rebuilt {
-			t.Fatalf("%v: %+v became %+v", err, r, r2)
-		}
-		if third, _, err := Append(nil, again, o); err != nil || !slices.Equal(objects(t, third), objects(t, again)) {
-			t.Fatalf("does not stay the same: %v", err)
-		}
+		verify(t, src, Options{Password: password, Workers: 3, MaxStream: 1 << 20})
 	})
 }
