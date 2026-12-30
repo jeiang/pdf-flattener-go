@@ -231,7 +231,7 @@ func (d *doc) step(f filter, data []byte, v val) []byte {
 }
 
 func tooLarge(err error) bool {
-	return err == flate.ErrTooLarge || err == codec.ErrTooLarge || err == brotli.ErrTooLarge
+	return err == flate.ErrTooLarge || err == codec.ErrTooLarge || err == brotli.ErrTooLarge || err == jbig2.ErrTooLarge
 }
 
 func (d *doc) intOr(v val, key string, otherwise int) int {

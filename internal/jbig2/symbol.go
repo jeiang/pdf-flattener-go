@@ -229,7 +229,10 @@ func (d *Decoder) collective(w, h int, r *bitReader, sizes *huffman) (*Bitmap, e
 	size, ok := sizes.read(r)
 	data := r.rest()
 	b, err := d.bitmap(w, h)
-	if err != nil || !ok || size < 0 {
+	if err != nil {
+		return nil, err
+	}
+	if !ok || size < 0 {
 		return nil, errCorrupt
 	}
 	if size == 0 {

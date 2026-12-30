@@ -237,8 +237,8 @@ func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, 
 		c = jbig2Decoders.Get().(*jbig2.Decoder)
 		defer jbig2Decoders.Put(c)
 	}
-	b, w, h, _ := d.bitmap(c, parms, data, v)
-	if b == nil {
+	b, w, h, err := d.bitmap(c, parms, data, v)
+	if b == nil || tooLarge(err) {
 		return nil, 0
 	}
 	size := (w + 7) / 8

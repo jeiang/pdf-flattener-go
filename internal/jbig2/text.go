@@ -92,7 +92,7 @@ func (d *Decoder) text(b *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textC
 				break // the end of the strip is missing
 			}
 			if d.work -= 16; d.work < 0 {
-				return errTooLarge
+				return ErrTooLarge
 			}
 			at := strip
 			if t.logStrips > 0 {
@@ -181,7 +181,10 @@ func (d *Decoder) refinedInstance(sym *Bitmap, t *text, m *mq.Decoder, r *bitRea
 		dy, _ = integer(m, &c.rdy)
 	}
 	b, err := d.bitmap(sym.W+dw, sym.H+dh)
-	if err != nil || abs(dx) > maxSide || abs(dy) > maxSide {
+	if err != nil {
+		return nil, err
+	}
+	if abs(dx) > maxSide || abs(dy) > maxSide {
 		return nil, errCorrupt
 	}
 	dx += dw >> 1

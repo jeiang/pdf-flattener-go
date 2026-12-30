@@ -107,6 +107,9 @@ func (d *Decoder) genericRows(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) 
 	}
 	repeat := uint(0)
 	if len(away) > 0 || g.skip != nil {
+		if !d.slowly(b) {
+			return 0
+		}
 		clear(b.pix)
 		for y := range b.H {
 			if g.typical {

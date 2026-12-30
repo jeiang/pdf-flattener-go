@@ -13,13 +13,16 @@ import (
 )
 
 var (
-	errCorrupt  = errors.New("jbig2: corrupt data")
-	errTooLarge = errors.New("jbig2: image exceeds the limit")
+	errCorrupt = errors.New("jbig2: corrupt data")
+
+	// ErrTooLarge reports an image that takes more memory or time than the limit allows.
+	ErrTooLarge = errors.New("jbig2: image exceeds the limit")
 )
 
 const (
 	maxSide = 1 << 26 // pixels along one side of a bitmap, and the reach of coordinates
 	maxWork = 1 << 28 // words drawn for one image, some hundred times a large page
+	maxSlow = 1 << 28 // pixels decoded one at a time, twice a page at 1200 dpi
 	maxIdle = 1 << 12 // empty parts, which cost next to no data
 )
 
@@ -144,6 +147,7 @@ type result struct {
 type Globals struct {
 	Memory  int // about how many bytes they take
 	results map[uint32]*result
+	err     error
 }
 
 // Decoder decodes one image after another, or one set of globals. The zero value is ready.
@@ -163,6 +167,7 @@ type image struct {
 	used    int     // rows of a growing page that are complete
 	budget  int     // words that may still be allocated
 	work    int     // words that may still be drawn, against small symbols used absurdly often
+	slow    int     // pixels that may still be decoded one at a time
 	pixel   uint    // default pixel value
 	err     error
 }
@@ -216,9 +221,19 @@ func (s *slab[T]) reset(most int) {
 }
 
 func (d *Decoder) warn(err error) {
-	if d.err == nil {
+	if d.err == nil || err == ErrTooLarge {
 		d.err = err
 	}
+}
+
+// slowly counts the pixels of b as decoded one at a time, which takes ten times as long as
+// the usual way. It returns false if that would be too many.
+func (d *Decoder) slowly(b *Bitmap) bool {
+	if d.slow -= b.W * b.H; d.slow < 0 {
+		d.warn(ErrTooLarge)
+		return false
+	}
+	return true
 }
 
 func (d *Decoder) result(num uint32) *result {
@@ -261,7 +276,7 @@ func (d *Decoder) outline(w, h int) (*Bitmap, error) {
 	}
 	stride := (w + 63) / 64
 	if stride*h > d.budget {
-		return nil, errTooLarge
+		return nil, ErrTooLarge
 	}
 	d.budget -= stride * h
 	b := &d.bitmaps.take(1, 256)[0]
@@ -340,17 +355,21 @@ func (d *Decoder) canvas(b *Bitmap, v uint) *Bitmap {
 // ParseGlobals decodes the segments of a JBIG2Globals stream. limit bounds the
 // memory for decoded data in bytes.
 func ParseGlobals(data []byte, limit int) *Globals {
-	d := &Decoder{image: image{budget: limit / 8, work: min(limit, maxWork)}}
+	d := &Decoder{image: image{budget: limit / 8, work: min(limit, maxWork), slow: maxSlow}}
 	d.run(data)
-	return &Globals{limit - 8*d.budget, d.results}
+	return &Globals{limit - 8*d.budget, d.results, d.err}
 }
 
 // Decode decodes the image in data. An image without page information takes the size
 // w by h. After an error the image holds what could be decoded; it is nil when that
-// is nothing. It can be used until the next call.
+// is nothing. It can be used until the next call. All bitmaps on the way to it may take
+// four times limit together, in bytes.
 func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
 	d.release()
-	d.image = image{globals: g, budget: limit / 8, work: min(limit, maxWork), w: w, h: h}
+	d.image = image{globals: g, budget: limit / 2, work: min(limit, maxWork), slow: maxSlow, w: w, h: h}
+	if g != nil {
+		d.err = g.err
+	}
 	defer func() { d.image = image{} }()
 	d.run(data)
 	if d.page == nil {
@@ -376,7 +395,7 @@ func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, err
 // parts.
 func (d *Decoder) draw(b, src *Bitmap, x, y int, o op) error {
 	if d.work -= len(src.pix) + 16; d.work < 0 {
-		return errTooLarge
+		return ErrTooLarge
 	}
 	if b.pix == nil && src.covers(b, x, y) && o != opAnd && o != opXnor {
 		b.pix, b.shared = src.pix, true

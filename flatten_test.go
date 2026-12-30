@@ -197,9 +197,13 @@ func TestConversions(t *testing.T) {
 
 // TestUnconverted has a stream that has to stay as it is, and one that only it refers to.
 func TestUnconverted(t *testing.T) {
+	// A page of 8 x 8 pixels, and a part of it that has 65536 x 256.
+	const large = "\x00\x00\x00\x01\x30\x00\x01\x00\x00\x00\x13" + "\x00\x00\x00\x08\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" +
+		"\x00\x00\x00\x02\x26\x00\x01\x00\x00\x00\x12" + "\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
 	for _, c := range []struct{ dict, data, want string }{
 		{"/Filter[/AHx/Unknown]/DecodeParms[null<</A 1/B/N/C false/D 5 0 R>>]", "61 73>", "/Filter/Unknown/DecodeParms<</A 1/B /N/C false>>>>\nas"},
 		{"/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>", " and damaged", "/Filter/JBIG2Decode/DecodeParms<<>>>>\nshared and damaged"},
+		{"/Width 8/Height 8/Filter/JBIG2Decode", large, "/Width 8/Height 8/Filter/JBIG2Decode/DecodeParms<<>>>>\n" + large},
 		{"/Filter/RunLengthDecode", strings.Repeat("\x81a", 9), "/Filter/RunLengthDecode/DecodeParms<<>>>>\n" + strings.Repeat("\x81a", 9)},
 		{"/Filter[" + strings.Repeat("/AHx", 9) + "]", "61>", "/Filter[/Unknown" + strings.Repeat("/AHx", 7) + "]/DecodeParms[" + strings.Repeat("<<>>", 8) + "]>>\n61>"},
 		{"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>", "fax",

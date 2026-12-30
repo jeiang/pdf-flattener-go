@@ -48,10 +48,18 @@ func TestSuiteDecodesToOneImage(t *testing.T) {
 			t.Errorf("%s: differs in %d of %d bytes", name, differences(got, want), len(want))
 		}
 	}
-	// What is cut short must not lead beyond its end.
 	region := guard.New(1 << 20)
 	for _, name := range files {
 		data, _ := os.ReadFile(name)
+		// A limit decides whether there is an image, but not what it shows.
+		for limit := 1000; limit < 1<<20; limit += limit / 8 {
+			b, err := d.Decode(data, nil, 399, 400, limit)
+			if err != ErrTooLarge && (err != nil || !bytes.Equal(b.Append(nil, 399, 400), want)) {
+				t.Errorf("%s: another image with a limit of %d: %v", name, limit, err)
+				break
+			}
+		}
+		// What is cut short must not lead beyond its end.
 		for n := len(data); n > 0; n -= 1 + n/23 {
 			d.Decode(region.Put(data[:n]), nil, 399, 400, 1<<24)
 		}
