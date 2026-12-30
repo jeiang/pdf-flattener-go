@@ -2,6 +2,8 @@
 // driver would: what a page draws is kept as it is, everything interactive or
 // descriptive is dropped, and image and stream encodings are reduced to the two
 // every reader has, Flate and DCT.
+//
+// Several goroutines can use it at the same time. The input is neither changed nor kept.
 package flatten
 
 import (
