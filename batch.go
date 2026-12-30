@@ -22,8 +22,6 @@ type batch struct {
 }
 
 const (
-	batchImages = 256      // whose results may have to wait
-	batchBytes  = 8 << 20  // of their data
 	leastBitmap = 1 << 15  // bytes
 	mostBitmaps = 16 << 20 // bytes that a worker with several images has for their bitmaps
 )
@@ -40,16 +38,17 @@ func (j *job) bitmap() int {
 	return w / 8 * h
 }
 
-// makeBatches puts the images in batches.
-func makeBatches(images []*job) {
+// makeBatches puts the images in batches for so many workers. The results of a batch have to wait
+// for one another, so what they take limits its size.
+func makeBatches(images []*job, workers int) {
 	if few := jbig2.Enough(); few == 0 || len(images) < few {
 		return
 	}
 	size := 0
 	for _, j := range images {
-		size += len(j.raw)
+		size += 2*len(j.raw) + j.bitmap()/32
 	}
-	n := max((len(images)+batchImages-1)/batchImages, min(size/batchBytes+1, len(images)))
+	n := min(size/(roomPer*workers)+1, len(images))
 	for i := range n {
 		b := &batch{images: images[i*len(images)/n : (i+1)*len(images)/n]}
 		b.change.L = &b.mu

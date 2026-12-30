@@ -371,11 +371,11 @@ func (e *engine) split() (parts []part, workers int) {
 			spliced = 0
 		}
 	}
-	makeBatches(images)
 	workers = min(e.limit, 1+all/workerCost)
 	if !divides {
 		workers = min(workers, len(parts))
 	}
+	makeBatches(images, workers)
 	return parts, workers
 }
 
