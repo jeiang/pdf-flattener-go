@@ -13,6 +13,7 @@ import (
 // stream finishes the record of a stream object whose dictionary was just copied.
 func (w *walker) stream(raw []byte, h *held, k kind, r *rec) {
 	d := w.d
+	w.made += len(raw)
 	c := d.filterChain(h.val(h.filter), h.val(h.parms))
 	if c.n > 0 && c.f[c.n-1].id == filterJPX {
 		w.jpxImage(h.v, raw, c, k, r)
@@ -112,6 +113,7 @@ func (j *job) run(s *scratch) {
 
 // convert does so for a stream. bits decodes a JBIG2 image, unless it is nil.
 func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
+	defer func() { j.d.hold(len(j.out) + len(j.tail)) }()
 	c := &j.chain
 	data, owned := j.d.decrypt(j.raw, j.v, c)
 	replace := func(b []byte) {

@@ -384,14 +384,15 @@ func (w *walker) contentRefs(v val) {
 	}
 }
 
-// pageContent returns the decoded content streams of a page as one, unless some exceed the limit.
+// pageContent returns the decoded content streams of a page as one, unless that exceeds the limit.
 func (d *doc) pageContent(v val) (all []byte, ok bool) {
 	ok = true
 	add := func(e val) {
-		if s := d.deref(e); s.isDict() {
+		if s := d.deref(e); ok && s.isDict() {
 			data, err := d.streamBytes(s)
-			ok = ok && !tooLarge(err)
-			all = append(append(all, data...), '\n')
+			if ok = !tooLarge(err) && len(all)+len(data) < d.limit; ok {
+				all = append(append(all, data...), '\n')
+			}
 			putBuf(data)
 		}
 	}

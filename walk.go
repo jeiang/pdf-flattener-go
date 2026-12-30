@@ -65,7 +65,7 @@ type walker struct {
 	gen  uint16
 	jpx  jpxKeys // for the dictionary of a JPEG 2000 image that will be decoded
 	lost int     // drawn annotations with text that is not complete
-	made int     // bytes of stream data that is not in the input
+	made int     // bytes of stream data, in the input or not
 	held int     // bytes that the document knows of
 }
 

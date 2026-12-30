@@ -18,8 +18,9 @@ var (
 	ErrPassword = errors.New("flatten: password required")
 	// ErrEncryption reports an encryption scheme this package does not know.
 	ErrEncryption = errors.New("flatten: unsupported encryption")
-	// ErrTooLarge reports a document that needs far more memory than its size and MaxStream
-	// justify, or a result beyond the 10 GB a classic cross-reference table can address.
+	// ErrTooLarge reports a document that needs far more memory or leads to a far larger result
+	// than its size and MaxStream justify, or a result beyond the 10 GB that a classic
+	// cross-reference table can address.
 	ErrTooLarge = errors.New("flatten: document too large")
 	// ErrChanged reports that the input became shorter while it was read.
 	ErrChanged = errors.New("flatten: input changed while it was read")
@@ -92,8 +93,8 @@ func (d *doc) keep(b []byte) []byte {
 	return b
 }
 
-// hold counts n more bytes that stay in memory until the document is finished, and gives up
-// once that is too much for a document of its size.
+// hold counts n more bytes that stay in memory until the document is finished or go into the
+// result, and gives up once that is too much for a document of its size.
 func (d *doc) hold(n int) {
 	if d.held.Add(int64(n)) > int64(d.limit+64*len(d.data)) {
 		panic(ErrTooLarge)
@@ -623,10 +624,11 @@ func (d *doc) forget() {
 	d.trailer, d.root = val{}, val{}
 	clear(d.xref)
 	d.xref = d.xref[:0]
-	d.stms, d.crypt, d.shared = nil, nil, nil
+	d.stms, d.crypt, d.shared, d.bufs = nil, nil, nil, nil
 	d.scan.valid = false
 	d.broken.Store(false)
 	d.kept.Store(0)
+	d.held.Store(0)
 }
 
 // rebuild makes a new table by scanning the whole file for objects.

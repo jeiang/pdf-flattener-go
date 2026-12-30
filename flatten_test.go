@@ -215,27 +215,46 @@ func TestUnconverted(t *testing.T) {
 	}
 }
 
-// TestTooLarge has small documents that would fill the memory: with what their pages share, and
-// with what their object streams unpack to.
+// TestTooLarge has small documents that would fill the memory or the disk: with what their pages
+// share, with streams that begin one inside the other, with what damaged images share, and with
+// what their object streams unpack to.
 func TestTooLarge(t *testing.T) {
-	kids, pages, streams := "", []string{}, []string{}
-	for i := range 60 {
-		kids += fmt.Sprintf("%d 0 R ", 5+i)
-		pages = append(pages, "<</Type/Page/Contents 3 0 R>>")
+	pack := func(s string) string {
 		var b bytes.Buffer
 		w := zlib.NewWriter(&b)
-		fmt.Fprintf(w, "%d 0 <</Type/Page>>%s", 5+i, strings.Repeat(" ", 1<<20-100))
+		io.WriteString(w, s)
 		w.Close()
-		streams = append(streams, streamOf(fmt.Sprintf("/Type/ObjStm/N 1/First %d/Filter/FlateDecode", len(strconv.Itoa(5+i))+3), b.String()))
+		return b.String()
 	}
-	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 60/Kids[" + kids + "]>>"}
-	shared := document(slices.Concat(tree, []string{"[" + strings.Repeat("4 0 R ", 20000) + "]", streamOf("", "n")}, pages)...)
-	b := []byte("%PDF-1.7\n")
-	for i, o := range slices.Concat(tree, streams) {
-		b = fmt.Appendf(b, "%d 0 obj\n%s\nendobj\n", i+1+i/2*300, o)
+	refs := func(first, n int) (s string) {
+		for i := range n {
+			s += fmt.Sprintf("%d 0 R ", first+i)
+		}
+		return s
 	}
-	packed := fmt.Appendf(b, "trailer<</Root 1 0 R>>")
-	for _, src := range [][]byte{shared, packed} {
+	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 60/Kids[" + refs(5, 60) + "]>>"}
+	pages := func(contents, object4 string, others ...string) []byte { // others have the numbers from 100 on
+		return document(slices.Concat(tree, []string{"[" + contents + "]", object4},
+			slices.Repeat([]string{"<</Type/Page/Contents 3 0 R>>"}, 60), slices.Repeat([]string{"null"}, 35), others)...)
+	}
+	nested := []string{streamOf("", strings.Repeat("n", 1<<16))}
+	for n, head := 1<<16, "<</Length 65536>>\nstream\n"; len(nested) < 800; nested = append(nested, head) {
+		n += len("\nendobj\n100 0 obj\n" + head)
+		head = fmt.Sprintf("<</Length %d>>\nstream\n", n)
+	}
+	slices.Reverse(nested)
+	damaged := streamOf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 4 0 R>>", "x")
+	packed := []byte("%PDF-1.7\n1 0 obj" + tree[0] + "endobj 2 0 obj" + tree[1] + "endobj trailer<</Root 1 0 R>>")
+	for i := range 60 {
+		o := streamOf("/Type/ObjStm/N 1/First 5/Filter/FlateDecode", pack(fmt.Sprintf("%2d 0 <</Type/Page>>%s", 5+i, strings.Repeat(" ", 1<<20-100))))
+		packed = fmt.Appendf(packed, "\n%d 0 obj\n%s\nendobj\n", 100+i, o)
+	}
+	for _, src := range [][]byte{
+		pages(strings.Repeat("4 0 R ", 20000), streamOf("", "n")),
+		pages(refs(100, 800), "null", nested...),
+		pages(refs(100, 200), streamOf("/Filter/FlateDecode", pack(strings.Repeat("s", 1<<16))), slices.Repeat([]string{damaged}, 200)...),
+		packed,
+	} {
 		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages != 60 {
 			t.Errorf("%+v, %v", r, err)
 		}

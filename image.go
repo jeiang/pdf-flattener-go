@@ -273,6 +273,7 @@ func (p *picture) deliver(j *job, s *scratch) {
 	}
 	j.tail = append(j.tail, c.tail...)
 	j.out, j.owned = c.data, true
+	j.d.hold(len(j.out))
 	c.data = nil
 }
 
