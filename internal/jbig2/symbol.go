@@ -24,7 +24,8 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 		return nil, errCorrupt
 	}
 
-	var known []*Bitmap // input symbols, then those of this dictionary
+	known := d.known[:0] // input symbols, then those of this dictionary
+	defer func() { d.forget(known) }()
 	var tables []*huffman
 	var last *result
 	for _, ref := range s.refs {

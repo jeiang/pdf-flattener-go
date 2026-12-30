@@ -6,6 +6,7 @@ import (
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // Contexts gather the template's pixels in reading order: rows from top to bottom,
@@ -470,12 +471,11 @@ func (b *Bitmap) slowRow(y int, m *mq.Decoder, cx []uint8, l *layout, away []mov
 // mmr decodes a region coded like Group 4 fax into b and returns the bytes used.
 func (d *Decoder) mmr(b *Bitmap, src []byte) (int, error) {
 	stride := (b.W + 7) / 8
-	d.fax = d.fax[:0]
-	out, used, err := d.ccitt.Decode(d.fax, src, ccitt.Params{K: -1, Columns: b.W, Rows: b.H, BlackIs1: true}, len(b.pix)*8)
+	out, used, err := d.ccitt.Decode(nil, src, ccitt.Params{K: -1, Columns: b.W, Rows: b.H, BlackIs1: true}, len(b.pix)*8)
+	defer pool.Put(out)
 	if len(out) < stride*b.H {
 		return used, errCorrupt
 	}
-	d.fax = out
 	b.load(out, stride)
 	return used, err
 }

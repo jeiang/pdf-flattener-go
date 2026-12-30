@@ -3,6 +3,8 @@ package ccitt
 import (
 	"strings"
 	"sync"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 const (
@@ -220,13 +222,14 @@ func (d *Decoder) listFirst() {
 		white = ^white
 	}
 	d.put(d.at-1, tagSub)
-	last := uint8(0)
-	for i, v := range d.emit(nil, d.width-1, white) {
+	last, row := uint8(0), d.emit(nil, d.width-1, white)
+	for i, v := range row {
 		if v != last {
 			d.put(d.at+i, v-last)
 			last = v
 		}
 	}
+	pool.Put(row)
 }
 
 // tables hold what the vector code looks up, for one value of black.

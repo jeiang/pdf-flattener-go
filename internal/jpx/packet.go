@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"math/bits"
 	"slices"
+	"sync"
 	"sync/atomic"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 const (
@@ -21,6 +24,7 @@ type block struct {
 	lblock      uint8
 	missing     uint8 // bit planes above the first coded one
 	included    bool
+	_           [4]uint8 // up to a size that the pool takes
 }
 
 // piece is what one packet adds to one codeword segment.
@@ -59,6 +63,7 @@ type band struct {
 	step           float32
 	rows           []atomic.Pointer[blockRow] // decoded and still needed, by position
 	dropped        int                        // rows before this one are not
+	busy           bool                       // some of these were not complete
 }
 
 type resolution struct {
@@ -83,11 +88,41 @@ type tile struct {
 	x0, y0, x1, y1 int
 	p              *params
 	comps          []tileComp
+	rows           []atomic.Pointer[blockRow] // of all sub-bands
 	data           []byte
+	joined         bool // data is a copy
 	blocks         []block
 	pieces         []piece
 	nodes          []node
 	truncated      bool // packets are missing or cut short
+
+	// Decoding.mu protects these.
+	helpers int  // readers that look for something to decode in it
+	over    bool // it can be recycled once there are none
+}
+
+var tiles = sync.Pool{New: func() any { return new(tile) }}
+
+// recycle takes the memory back, which nothing may use afterwards.
+func (t *tile) recycle() {
+	pool.Put(t.blocks)
+	pool.Put(t.pieces)
+	pool.Put(t.nodes)
+	if t.joined {
+		pool.Put(t.data)
+	}
+	*t = tile{comps: t.comps, rows: t.rows}
+	for i := range t.comps {
+		t.comps[i].compParams = nil
+	}
+	tiles.Put(t)
+}
+
+func grow[T any](s []T, n int) []T {
+	if n > cap(s) {
+		return make([]T, n)
+	}
+	return s[:n]
 }
 
 // Squared scaling of the low-pass filter of the 9-7 transform. It is folded into
@@ -97,19 +132,18 @@ const scale97 = 1.230174104914001
 // layout computes where everything in tile number n lies (Annex B).
 func (cs *codestream) layout(n int, p *params) (*tile, error) {
 	col, row := n%cs.across, n/cs.across
-	t := &tile{
-		p:  p,
-		x0: max(cs.tx0+col*cs.tw, cs.x0), y0: max(cs.ty0+row*cs.th, cs.y0),
-		x1: min(cs.tx0+(col+1)*cs.tw, cs.x1), y1: min(cs.ty0+(row+1)*cs.th, cs.y1),
-	}
-	t.comps = make([]tileComp, len(cs.comps))
+	t := tiles.Get().(*tile)
+	t.p = p
+	t.x0, t.y0 = max(cs.tx0+col*cs.tw, cs.x0), max(cs.ty0+row*cs.th, cs.y0)
+	t.x1, t.y1 = min(cs.tx0+(col+1)*cs.tw, cs.x1), min(cs.ty0+(row+1)*cs.th, cs.y1)
+	t.comps = grow(t.comps, len(cs.comps))
 	total := 0
 	for i := range t.comps {
 		c, sc := &t.comps[i], cs.comps[i]
 		c.compParams, c.mixed = &p.comps[i], p.mct
 		c.x0, c.y0 = ceilDiv(t.x0, sc.dx), ceilDiv(t.y0, sc.dy)
 		c.x1, c.y1 = ceilDiv(t.x1, sc.dx), ceilDiv(t.y1, sc.dy)
-		c.res = make([]resolution, c.levels+1)
+		c.res = grow(c.res, c.levels+1)
 		for r := range c.res {
 			if err := c.layout(r, sc.Depth); err != nil {
 				return nil, err
@@ -138,8 +172,10 @@ func (cs *codestream) layout(n int, p *params) (*tile, error) {
 		}
 	})
 	total = min(total, usualBlocks)
-	t.blocks, t.pieces, t.nodes = make([]block, 0, total), make([]piece, 0, total), make([]node, 0, 3*total)
-	rows := make([]atomic.Pointer[blockRow], n)
+	t.blocks, t.pieces, t.nodes = pool.Of[block](total), pool.Of[piece](total), pool.Of[node](3*total)
+	t.rows = grow(t.rows, n)
+	clear(t.rows)
+	rows := t.rows
 	t.eachBand(func(c, r int, b *band) {
 		n := count(c, r, b)
 		b.rows, rows = rows[:n:n], rows[n:]
@@ -149,6 +185,7 @@ func (cs *codestream) layout(n int, p *params) (*tile, error) {
 
 func (c *tileComp) layout(r, depth int) error {
 	res := &c.res[r]
+	*res = resolution{bands: res.bands, precincts: res.precincts}
 	n := uint(c.levels - r)
 	res.x0, res.y0, res.x1, res.y1 = ceilShift(c.x0, n), ceilShift(c.y0, n), ceilShift(c.x1, n), ceilShift(c.y1, n)
 	res.ppx, res.ppy = uint(c.precincts[r]&15), uint(c.precincts[r]>>4)
@@ -157,16 +194,19 @@ func (c *tileComp) layout(r, depth int) error {
 		res.nx = ceilShift(res.x1, res.ppx) - res.px
 		res.ny = ceilShift(res.y1, res.ppy) - res.py
 	}
-	nb, orients := n+1, []uint8{1, 2, 3}
+	nb, bands := n+1, 3
 	shrink := uint(1) // precincts are given at twice the scale of the bands
 	if r == 0 {
-		nb, orients, shrink = n, []uint8{0}, 0
+		nb, bands, shrink = n, 1, 0
 	}
 	res.cbw, res.cbh = min(uint(c.cbw), res.ppx-shrink), min(uint(c.cbh), res.ppy-shrink)
-	res.bands = make([]band, len(orients))
-	for i, o := range orients {
-		b := &res.bands[i]
-		b.orient = o
+	res.bands = grow(res.bands, bands)
+	for i := range res.bands {
+		b, o := &res.bands[i], uint8(i+1)
+		if r == 0 {
+			o = 0
+		}
+		*b = band{orient: o}
 		var dx, dy int
 		if nb > 0 {
 			dx, dy = int(o&1)<<(nb-1), int(o>>1)<<(nb-1)
@@ -228,14 +268,14 @@ func (t *tile) open(res *resolution, k int) (*precinct, error) {
 			return nil, ErrTooLarge
 		}
 		*g = grid{cx: int32(cx), cy: int32(cy), nx: int32(nx), ny: int32(ny), blocks: int32(len(t.blocks))}
-		t.blocks = slices.Grow(t.blocks, nx*ny)
+		t.blocks = pool.More(t.blocks, nx*ny)
 		for range nx * ny {
 			t.blocks = append(t.blocks, block{first: -1, last: -1, lblock: 3})
 		}
 		size := treeSize(nx, ny)
 		g.inclusion = int32(len(t.nodes))
 		g.missing = g.inclusion + int32(size)
-		t.nodes = append(t.nodes, make([]node, 2*size)...)
+		t.nodes = append(pool.More(t.nodes, 2*size), make([]node, 2*size)...)
 	}
 	return p, nil
 }
@@ -433,7 +473,7 @@ func (t *tile) contributions(c *tileComp, g *grid, layer int, h *headerBits) boo
 		for passes > 0 {
 			n := min(passes, segmentPasses(c.style, int(b.passes)))
 			at := int32(len(t.pieces))
-			t.pieces = append(t.pieces, piece{
+			t.pieces = append(pool.More(t.pieces, 1), piece{
 				size: uint32(h.bits(int(b.lblock) + bits.Len(uint(n)) - 1)), next: -1, passes: uint8(n),
 			})
 			if b.last >= 0 {
@@ -467,7 +507,8 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 			if left -= res.nx * res.ny; left < 0 {
 				return ErrTooLarge
 			}
-			res.precincts = make([]precinct, res.nx*res.ny)
+			res.precincts = grow(res.precincts, res.nx*res.ny)
+			clear(res.precincts)
 		}
 	}
 	if len(t.data) == 0 {

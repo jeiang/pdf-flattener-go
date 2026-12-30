@@ -2,7 +2,6 @@ package jbig2
 
 import (
 	"errors"
-	"sync"
 
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
 )
@@ -16,12 +15,11 @@ func Together(most int, next func() func(*Decoder)) {
 		together(most, next)
 		return
 	}
-	d := decoders.Get().(*Decoder)
+	d := NewDecoder()
 	for f := next(); f != nil; f = next() {
 		f(d)
 	}
-	d.release()
-	decoders.Put(d)
+	d.Close()
 }
 
 // Enough returns from how many images on it is worthwhile to decode them together, and 0 if
@@ -32,8 +30,6 @@ func Enough() int {
 	}
 	return 0
 }
-
-var decoders = sync.Pool{New: func() any { return new(Decoder) }}
 
 var errStopped = errors.New("jbig2: stopped by a panic elsewhere")
 
@@ -54,10 +50,10 @@ const (
 	laneArea  = 1 << 16   // fewest in a region
 )
 
-// held estimates how many bytes the large bitmaps of the image take, when the region is done
-// that it is waiting for.
+// held estimates how many bytes the bitmaps of the image take, when the region is done that it
+// is waiting for.
 func (d *Decoder) held() int {
-	n := 0
+	n := d.words.Memory()
 	for _, p := range d.pages {
 		n += 8 * cap(p)
 	}

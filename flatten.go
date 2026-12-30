@@ -10,6 +10,8 @@ import (
 	"io"
 	"runtime"
 	"sync"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // Options adjusts flattening. The zero value is ready to use.
@@ -92,6 +94,7 @@ var walkerPool = sync.Pool{New: func() any { return new(walker) }}
 
 // run flattens src and has finish put the result where it belongs.
 func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
+	defer pool.Use()()
 	src = src[:len(src):len(src)]
 	limit := o.MaxStream
 	if limit <= 0 {

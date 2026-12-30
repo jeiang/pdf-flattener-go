@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"sync"
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
@@ -151,6 +152,7 @@ type Globals struct {
 	Work    int // like that of a Decoder
 	results map[uint32]*result
 	err     error
+	from    *Decoder // has the memory of the bitmaps
 }
 
 // Decoder decodes one image after another, or one set of globals. The zero value is ready.
@@ -159,6 +161,17 @@ type Decoder struct {
 	image
 	buffers
 	yield func(*region) bool // has a region decoded, nil if that is not possible
+}
+
+var decoders = sync.Pool{New: func() any { return new(Decoder) }}
+
+// NewDecoder returns a decoder, which may have been in use before.
+func NewDecoder() *Decoder { return decoders.Get().(*Decoder) }
+
+// Close ends the use of the decoder and of its last image.
+func (d *Decoder) Close() {
+	d.release()
+	decoders.Put(d)
 }
 
 // image is the state that belongs to one image.
@@ -189,14 +202,14 @@ type early struct {
 
 // buffers is memory that the next image uses again.
 type buffers struct {
-	words    slab[uint64]
-	pages    [][]uint64 // of large bitmaps
+	words    pool.Slab[uint64] // of small bitmaps
+	pages    [][]uint64        // of large ones
 	list     flate.List
-	bitmaps  slab[Bitmap]
+	bitmaps  slab
+	known    []*Bitmap // symbols that a segment may use
 	blank    []uint64
 	lines    lines
 	refining *refining
-	fax      []byte
 	ccitt    ccitt.Decoder
 	bits     []byte // what the arithmetic decoder reads
 	gb       []uint8
@@ -204,36 +217,36 @@ type buffers struct {
 	tc       textContexts
 }
 
-// slab hands out parts of the chunks that it holds.
-type slab[T any] struct {
-	chunks [][]T
-	at, n  int // the chunk in use, and how much of it is taken
+// slab hands out bitmaps.
+type slab struct {
+	chunks []*[256]Bitmap
+	n      int // how many are taken
 }
 
-// take returns n elements that may hold anything. New chunks have room for size.
-func (s *slab[T]) take(n, size int) []T {
-	for ; s.at < len(s.chunks); s.at, s.n = s.at+1, 0 {
-		if c := s.chunks[s.at]; n <= len(c)-s.n {
-			s.n += n
-			return c[s.n-n : s.n : s.n]
-		}
+func (s *slab) take() *Bitmap {
+	const size = len(s.chunks[0])
+	i := s.n / size
+	if i == len(s.chunks) {
+		s.chunks = append(s.chunks, new([size]Bitmap))
 	}
-	s.chunks = append(s.chunks, make([]T, max(n, size)))
-	s.n = n
-	return s.chunks[s.at][:n:n]
+	s.n++
+	return &s.chunks[i][(s.n-1)%size]
 }
 
-// reset takes everything back, and lets go of more than most elements.
-func (s *slab[T]) reset(most int) {
-	held := 0
-	for i, c := range s.chunks {
-		if held += len(c); held > most {
-			clear(s.chunks[i:])
-			s.chunks = s.chunks[:i]
-			break
-		}
+// reset takes all back, and lets go of most if they are many.
+func (s *slab) reset() {
+	const kept = 2
+	if len(s.chunks) > kept {
+		clear(s.chunks[kept:])
+		s.chunks = s.chunks[:kept]
 	}
-	s.at, s.n = 0, 0
+	s.n = 0
+}
+
+// forget has the next segment use the memory of a list again.
+func (d *Decoder) forget(symbols []*Bitmap) {
+	clear(symbols)
+	d.known = symbols[:0]
 }
 
 func (d *Decoder) warn(err error) {
@@ -304,7 +317,7 @@ func (d *Decoder) outline(w, h int) (*Bitmap, error) {
 		return nil, ErrTooLarge
 	}
 	d.budget -= stride * h
-	b := &d.bitmaps.take(1, 256)[0]
+	b := d.bitmaps.take()
 	*b = Bitmap{W: w, H: h, stride: stride}
 	return b, nil
 }
@@ -321,16 +334,14 @@ func (d *Decoder) bitmap(w, h int) (*Bitmap, error) {
 // large is how many words a bitmap has at least for memory of its own.
 const large = 1 << 14
 
-var pages pool.Of[uint64]
-
 // alloc gives a bitmap memory, in which there may be anything.
 func (d *Decoder) alloc(b *Bitmap) { b.pix, b.shared = d.memory(b.stride*b.H), false }
 
 func (d *Decoder) memory(n int) []uint64 {
 	if n < large {
-		return d.words.take(n, 1<<12)
+		return d.words.Take(n, 1<<12)
 	}
-	p := pages.Get(n)
+	p := pool.Of[uint64](n)
 	d.pages = append(d.pages, p)
 	return p[:n]
 }
@@ -349,7 +360,7 @@ func (d *Decoder) free(b *Bitmap) {
 	}
 	for i, p := range d.pages {
 		if &p[:1][0] == &b.pix[0] {
-			pages.Put(p)
+			pool.Put(p)
 			d.pages = slices.Delete(d.pages, i, i+1)
 			return
 		}
@@ -358,11 +369,10 @@ func (d *Decoder) free(b *Bitmap) {
 
 // release takes the memory of all bitmaps back.
 func (d *Decoder) release() {
-	const kept = 1 << 15
-	d.words.reset(kept)
-	d.bitmaps.reset(kept / 64)
+	d.words.Free()
+	d.bitmaps.reset()
 	for _, p := range d.pages {
-		pages.Put(p)
+		pool.Put(p)
 	}
 	clear(d.pages)
 	d.pages = d.pages[:0]
@@ -393,11 +403,17 @@ func (d *Decoder) canvas(b *Bitmap, v uint) *Bitmap {
 // ParseGlobals decodes the segments of a JBIG2Globals stream. limit bounds the
 // memory for decoded data in bytes.
 func ParseGlobals(data []byte, limit int) *Globals {
-	d := &Decoder{image: image{budget: limit / 8, work: min(limit, maxWork), slow: maxSlow}}
+	d := NewDecoder()
+	d.image = image{budget: limit / 8, work: min(limit, maxWork), slow: maxSlow}
 	start := d.image
 	d.run(data)
-	return &Globals{limit - 8*d.budget, d.toil(&start), d.results, d.err}
+	g := &Globals{limit - 8*d.budget, d.toil(&start), d.results, d.err, d}
+	d.image = image{}
+	return g
 }
+
+// Close ends the use of the globals and of the images that were decoded with them.
+func (g *Globals) Close() { g.from.Close() }
 
 // Decode decodes the image in data. An image without page information takes the size
 // w by h. After an error the image holds what could be decoded; it is nil when that
@@ -726,6 +742,8 @@ func (d *Decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
 		return errCorrupt
 	}
 	var tables []*huffman
+	t.symbols = d.known[:0]
+	defer func() { d.forget(t.symbols) }()
 	for _, ref := range refs {
 		switch r := d.result(ref); {
 		case r == nil:

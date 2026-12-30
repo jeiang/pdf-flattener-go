@@ -13,6 +13,7 @@ import (
 
 	"github.com/jeiang/pdf-flattener-go/internal/cpu"
 	"github.com/jeiang/pdf-flattener-go/internal/guard"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 var tiffcp = flag.String("tiffcp", "", "tiffcp binary from libtiff, to write testdata again")
@@ -305,6 +306,15 @@ func TestBetweenRows(t *testing.T) {
 					if got, _, err := d.Decode(nil, w.out, p, 1<<30); err != nil || !bytes.Equal(got, want) {
 						t.Errorf("seed %d, %+v, between rows %s: %v, first difference at %d of %d", seed, p, b.name, err, firstDiff(got, want), len(want))
 					}
+					if !strings.Contains(b.name, "code") {
+						continue // without which nothing marks the end
+					}
+					p.Rows = 0 // the output grows then, in each attempt anew
+					got, _, err := d.Decode(pool.Get(0), w.out, p, 1<<30)
+					if err != nil || !bytes.HasPrefix(want, got) {
+						t.Errorf("seed %d, %+v, between rows %s: %v, first difference at %d", seed, p, b.name, err, firstDiff(got, want))
+					}
+					pool.Put(got)
 				}
 			}
 		}

@@ -1,6 +1,7 @@
 package flatten
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"strconv"
@@ -17,7 +18,8 @@ import (
 type picture struct {
 	once    sync.Once
 	im      *jpx.Image
-	limit   int // for samples held in memory
+	open    func() (im *jpx.Image, data []byte) // has im anew if its data is not in memory, or nil
+	limit   int                                 // for samples held in memory
 	colors  []jpx.Source
 	alpha   []jpx.Source // the one that becomes a soft mask, if any
 	exact   bool         // samples are looked up or compared, so none may change
@@ -35,24 +37,10 @@ type coded struct{ data, tail []byte }
 // jpxImage finishes the record of the JPEG 2000 image v, whose dictionary is
 // written anew: much of what it needs to say is inside the image.
 func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
-	d, whole := w.d, c
-	data, _ := d.decrypt(raw, v, &c)
-	for c.n > 1 {
-		out := d.step(c.f[0], data, v, false, nil)
-		if out == nil {
-			break
-		}
-		data = d.unpredict(c.f[0], out)
-		c.drop(1)
-	}
-	var im *jpx.Image
-	err := jpx.ErrFormat
-	if c.n == 1 {
-		// Rows are converted as they are decoded, so what counts is the time that takes.
-		im, err = jpx.Parse(data, max(d.limit, 256*len(data)))
-	}
-	if err != nil {
-		r.job = &job{d: d, v: v, raw: raw, chain: whole}
+	d := w.d
+	im, data, owned := d.parseJPX(raw, v, c)
+	if im == nil {
+		r.job = &job{d: d, v: v, raw: raw, chain: c}
 		return
 	}
 	w.made += len(data) + im.Memory
@@ -61,6 +49,15 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 	space := v.raw("ColorSpace")
 	n, indexed := d.colorants(space)
 	p := &picture{im: im, limit: d.limit, mask: d.get(v, "ImageMask").boolean()}
+	icc := im.Color.ICC
+	if owned {
+		icc = bytes.Clone(icc)
+		pool.Put(data)
+		p.open = func() (*jpx.Image, []byte) {
+			im, data, _ := d.parseJPX(raw, v, c)
+			return im, data
+		}
+	}
 	if indexed || p.mask {
 		n = 1
 		p.colors = []jpx.Source{{}}
@@ -114,7 +111,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		if table != nil {
 			w.out = append(w.out, "[/Indexed"...)
 		}
-		switch icc := im.Color.ICC; {
+		switch {
 		case !space.isNull():
 			w.value(space.b, space.i, kAny, 1)
 		case iccColorants(icc) == n:
@@ -152,7 +149,36 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		w.need = true
 		w.extra(&job{d: d, pic: p, soft: true, tail: head})
 	}
-	r.job = &job{d: d, raw: data, pic: p}
+	r.job = &job{d: d, raw: raw, pic: p}
+}
+
+// parseJPX undoes the filters in front of the one for JPEG 2000 and parses what is behind them.
+// The image is nil if that is not possible. With owned, it depends on data, a pooled buffer.
+func (d *doc) parseJPX(raw []byte, v val, c chain) (im *jpx.Image, data []byte, owned bool) {
+	data, owned = d.decrypt(raw, v, &c)
+	for c.n > 1 {
+		out := d.step(c.f[0], data, v, false, nil)
+		if out == nil {
+			break
+		}
+		if owned {
+			pool.Put(data)
+		}
+		data, owned = d.unpredict(c.f[0], out), true
+		c.drop(1)
+	}
+	err := jpx.ErrFormat
+	if c.n == 1 {
+		// Rows are converted as they are decoded, so what counts is the time that takes.
+		im, err = jpx.Parse(data, max(d.limit, 256*len(data)))
+	}
+	if err != nil && owned {
+		pool.Put(data)
+	}
+	if err != nil {
+		return nil, nil, false
+	}
+	return im, data, owned
 }
 
 // extra writes a reference to a new object. Its dictionary is the job's tail.
@@ -264,6 +290,11 @@ func (p *picture) palette() (table []byte) {
 // deliver converts the image and hands the part that j is for to it.
 func (p *picture) deliver(j *job, s *scratch) {
 	p.once.Do(func() {
+		if p.open != nil {
+			im, data := p.open()
+			defer pool.Put(data)
+			p.im = im
+		}
 		if p.exact || !p.inOrder() || max(p.im.Width, p.im.Height) > jpeg.MaxSize || !p.toJPEG(s) {
 			p.toFlate(s)
 		}

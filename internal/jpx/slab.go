@@ -49,8 +49,6 @@ type blockRow struct {
 	ready  atomic.Bool  // there are none and the rows are complete
 }
 
-var coefficients pool.Of[int32]
-
 // Rows without a block to decode: gone takes the place of those that are not needed any
 // more, and blank of those that have no data, unless they are longer than zeros.
 var (
@@ -157,11 +155,11 @@ func (b *band) blockRow(k int, v *bandRows) *blockRow {
 	}
 	rows := v.end - v.top
 	r := &blockRow{rows: rows, stride: v.stride, half: v.half}
-	r.buf = coefficients.Get(v.stride * ((rows + 3) &^ 3))
+	r.buf = pool.Of[int32](v.stride * ((rows + 3) &^ 3))
 	r.buf = r.buf[:cap(r.buf)]
 	r.left.Store(int32(v.blocks))
 	if !b.rows[k].CompareAndSwap(nil, r) {
-		coefficients.Put(r.buf)
+		pool.Put(r.buf)
 		return b.rows[k].Load()
 	}
 	return r
@@ -181,8 +179,12 @@ func (r *blockRow) decoded() {
 // drop frees the rows of code-blocks in b before number k.
 func (b *band) drop(k int) {
 	for ; b.dropped < min(k, len(b.rows)); b.dropped++ {
-		if r := b.rows[b.dropped].Swap(gone); r != nil && r != blank && r.ready.Load() {
-			coefficients.Put(r.buf)
+		switch r := b.rows[b.dropped].Swap(gone); {
+		case r == nil || r == blank:
+		case r.ready.Load():
+			pool.Put(r.buf)
+		default:
+			b.busy = true
 		}
 	}
 }
@@ -203,13 +205,16 @@ func (d *Decoding) finish(i int) {
 		low := int(d.low.Load())
 		return low < len(d.finished) && d.finished[low].Load()
 	}
-	// Who fails to get the lock leaves the slab to the one that has it.
-	for done() && d.mu.TryLock() {
+	if !done() {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if done() {
 		for done() {
 			d.low.Add(1)
 		}
 		d.free()
-		d.mu.Unlock()
 	}
 }
 
@@ -224,7 +229,14 @@ func (d *Decoding) free() {
 	for ; d.gone < down; d.gone++ {
 		for n := d.gone * cs.across; n < (d.gone+1)*cs.across; n++ {
 			if t := d.tiles[n].t.Swap(nil); t != nil {
-				t.eachBand(func(_, _ int, b *band) { b.drop(len(b.rows)) })
+				busy := false
+				t.eachBand(func(_, _ int, b *band) {
+					b.drop(len(b.rows))
+					busy = busy || b.busy
+				})
+				if t.over = !busy; t.over && t.helpers == 0 {
+					t.recycle()
+				}
 			}
 		}
 	}
@@ -323,7 +335,7 @@ func (im *Image) compRow(i int, c *tileComp, y int) int {
 // Reader decodes slabs, one at a time.
 type Reader struct {
 	dec   *Decoding
-	d     *decoder
+	d     decoder
 	strip Strip
 	lefts []int // first columns of the tiles, and of what would be right of them
 	slab  int
@@ -340,17 +352,18 @@ type Reader struct {
 	ahead place
 }
 
+var readers = sync.Pool{New: func() any { return new(Reader) }}
+
 // Reader returns a new reader.
 func (d *Decoding) Reader() *Reader {
 	im, cs := d.im, d.im.cs
-	r := &Reader{dec: d, d: decoders.Get().(*decoder), open: make([]*tile, cs.across), comps: make([][]row, cs.across), n: -1}
+	r := readers.Get().(*Reader)
+	r.dec, r.n = d, -1
 	d.readers.Add(1)
-	r.jobs = r.d.jobs
-	r.strip.Stride = (im.Width + 7) &^ 7
-	n := d.height * r.strip.Stride
-	r.d.strip = slices.Grow(r.d.strip[:0], n*len(cs.comps))
-	for i := range cs.comps {
-		p := r.d.strip[i*n : (i+1)*n]
+	r.open, r.comps, r.lefts = grow(r.open, cs.across), grow(r.comps, cs.across), r.lefts[:0]
+	r.strip = Strip{Stride: (im.Width + 7) &^ 7, Planes: r.strip.Planes[:0], Floats: r.strip.Floats[:0]}
+	for range cs.comps {
+		p := pool.Of[int32](d.height * r.strip.Stride)[:d.height*r.strip.Stride]
 		r.strip.Planes, r.strip.Floats = append(r.strip.Planes, p), append(r.strip.Floats, floats(p))
 	}
 	for col := range cs.across + 1 {
@@ -362,10 +375,21 @@ func (d *Decoding) Reader() *Reader {
 // Close ends the use of the reader and of its strips.
 func (r *Reader) Close() {
 	r.dec.readers.Add(-1)
-	clear(r.jobs[:cap(r.jobs)]) // for the pool not to hold tiles
-	r.d.jobs = r.jobs[:0]
-	decoders.Put(r.d)
-	r.d = nil
+	r.d.slab.Free()
+	for _, p := range r.strip.Planes {
+		pool.Put(p)
+	}
+	// What is kept must not hold on to tiles.
+	clear(r.open)
+	clear(r.comps)
+	clear(r.rows[:cap(r.rows)])
+	clear(r.bands[:cap(r.bands)])
+	clear(r.synth[:cap(r.synth)])
+	clear(r.jobs[:cap(r.jobs)])
+	clear(r.strip.Planes)
+	clear(r.strip.Floats)
+	r.dec = nil
+	readers.Put(r)
 }
 
 // Slab calls emit with the strips of slab i. Going on with the next one is a bit faster
@@ -423,7 +447,12 @@ func (r *Reader) Help() {
 	for n := range d.tiles {
 		d.read(n)
 		await(&d.tiles[n].ready)
+		d.mu.Lock()
 		t := d.tiles[n].t.Load()
+		if t != nil {
+			t.helpers++
+		}
+		d.mu.Unlock()
 		if t == nil {
 			continue
 		}
@@ -450,13 +479,19 @@ func (r *Reader) Help() {
 				}
 			}
 		})
+		d.mu.Lock()
+		if t.helpers--; t.over && t.helpers == 0 {
+			t.recycle()
+		}
+		d.mu.Unlock()
 	}
 	r.d.decode(r.jobs)
 }
 
 // begin prepares the tiles of row n to yield the rows of the image from y on.
 func (r *Reader) begin(n, y int) {
-	r.n, r.d.used, r.ahead = n, 0, place{slab: r.slab}
+	r.d.slab.Free()
+	r.n, r.ahead = n, place{slab: r.slab}
 	im := r.dec.im
 	tiles := r.dec.tiles[n*len(r.open):]
 	for col := range r.open {
@@ -538,7 +573,7 @@ func (r *Reader) source(t *tile, i, from int) (src source) {
 			x0: res.x0, x1: res.x1, y1: res.y1, out: out,
 		})
 		s := &r.synth[len(r.synth)-1]
-		s.start(r.reach[k].in, r.d)
+		s.start(r.reach[k].in, &r.d)
 		src = s
 	}
 	return src

@@ -2,9 +2,9 @@
 package jpx
 
 import (
-	"bytes"
 	"math"
-	"sync"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // Image is a parsed JPEG 2000 image whose samples are still encoded.
@@ -80,26 +80,12 @@ type Strip struct {
 type decoder struct {
 	t1   coder
 	many manyBlocks
-	data []byte  // a codeword segment
-	slab []int32 // what ints hands out
-	used int
-
-	strip []int32 // for a reader
-	jobs  []job
+	data []byte // a codeword segment
+	slab pool.Slab[int32]
 }
 
-var decoders = sync.Pool{New: func() any { return new(decoder) }}
-
-// ints returns n values, which are not cleared.
-func (d *decoder) ints(n int) []int32 {
-	if d.used+n > len(d.slab) {
-		d.slab = make([]int32, max(n, 2*len(d.slab), 1<<16))
-		d.used = 0
-	}
-	b := d.slab[d.used : d.used+n : d.used+n]
-	d.used += n
-	return b
-}
+// ints returns n values, which are not cleared, for use until the slab is freed.
+func (d *decoder) ints(n int) []int32 { return d.slab.Take(n, 1<<14) }
 
 // decode does the jobs.
 func (d *decoder) decode(jobs []job) {
@@ -158,7 +144,14 @@ func (cs *codestream) read(n int) (*tile, error) {
 	case 1:
 		t.data = parts.bodies[0]
 	default:
-		t.data = bytes.Join(parts.bodies, nil)
+		n := 0
+		for _, b := range parts.bodies {
+			n += len(b)
+		}
+		t.data, t.joined = pool.Get(n), true
+		for _, b := range parts.bodies {
+			t.data = append(t.data, b...)
+		}
 	}
 	if uint64(len(t.data)) > math.MaxUint32 {
 		return nil, ErrTooLarge

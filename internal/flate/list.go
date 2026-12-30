@@ -13,8 +13,6 @@ type List struct {
 	rows  int
 }
 
-var positions pool.Of[uint32]
-
 // Start makes it an empty list for rows of stride bytes.
 func (l *List) Start(stride int) {
 	l.Free()
@@ -25,7 +23,7 @@ func (l *List) Start(stride int) {
 func (l *List) Free() {
 	l.cut()
 	for _, p := range l.parts {
-		positions.Put(p.Pos)
+		pool.Put(p.Pos)
 		pool.Put(p.Val)
 	}
 	clear(l.parts)
@@ -83,11 +81,11 @@ func (l *List) room(n int) {
 		return
 	}
 	need = max(need, min(2*len(r.pos), partLimit+n+slack))
-	pos, val := positions.Get(need)[:need], pool.Get(need)[:need]
+	pos, val := pool.Of[uint32](need)[:need], pool.Get(need)[:need]
 	copy(pos, r.pos[:l.n])
 	copy(val, r.val[:l.n])
 	if r.pos != nil {
-		positions.Put(r.pos)
+		pool.Put(r.pos)
 		pool.Put(r.val)
 	}
 	r.pos, r.val = pos, val

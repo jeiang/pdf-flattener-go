@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"math/bits"
 	"unsafe"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 const (
@@ -336,12 +338,13 @@ func (r *rowScanner) begin(row []uint64) {
 
 func (e *Encoder) scanned(dst []byte, stride int) (out []byte, ok bool) {
 	r := &e.rows
-	if n := partLimit + stride + 1 + slack; len(r.pos) < n {
-		r.pos, r.val = make([]uint32, n), make([]uint8, n)
-	}
+	n := min(partLimit, r.count*(stride+1)) + stride + 1 + slack
+	r.pos, r.val = pool.Of[uint32](n)[:n], pool.Get(n)[:n]
 	r.stride, r.y = stride, 0
 	out, ok = e.Sparse(dst, stride+1, r.next)
-	r.rows, r.words = nil, nil
+	pool.Put(r.pos)
+	pool.Put(r.val)
+	r.rows, r.words, r.pos, r.val = nil, nil, nil, nil
 	return out, ok
 }
 

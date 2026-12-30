@@ -268,8 +268,8 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 // recodeJBIG2 does so for a JBIG2 image. c may be nil.
 func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, v val) (out []byte, columns int) {
 	if c == nil {
-		c = jbig2Decoders.Get().(*jbig2.Decoder)
-		defer jbig2Decoders.Put(c)
+		c = jbig2.NewDecoder()
+		defer c.Close()
 	}
 	b, w, h, err := d.bitmap(c, parms, data, v)
 	if b == nil || tooLarge(err) {

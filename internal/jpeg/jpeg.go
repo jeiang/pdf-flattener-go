@@ -62,10 +62,7 @@ type Run struct {
 	end     packer // the bits that go behind them
 }
 
-var (
-	runs   = sync.Pool{New: func() any { return new(Run) }}
-	tokens pool.Of[uint32]
-)
+var runs = sync.Pool{New: func() any { return new(Run) }}
 
 // NewRun returns an empty run. The encoder that it is added to disposes of it.
 func NewRun() *Run {
@@ -137,7 +134,7 @@ func (e *Encoder) Start(dst []byte) {
 // stride apart and filled up to the next multiple of eight samples.
 func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 	fresh := len(r.tokens) == 0
-	r.tokens = tokens.More(r.tokens, ((e.Width+7)/8*len(planes)+1)*(64+1))
+	r.tokens = pool.More(r.tokens, ((e.Width+7)/8*len(planes)+1)*(64+1))
 	if e.stripWide(r, planes, stride) {
 		return
 	}
@@ -189,7 +186,7 @@ func (r *Run) write(e *Encoder) {
 		r.bits = append(pool.More(r.bits, packedSize), r.end.tokens(some, e)...)
 	}
 	rest := append(r.head[:0], r.tokens[:r.alone]...)
-	tokens.Put(r.tokens)
+	pool.Put(r.tokens)
 	r.tokens = rest
 }
 
@@ -337,7 +334,7 @@ func (e *Encoder) flush() {
 		}
 		e.stuff(e.end.bits(r.end.acc, r.end.n))
 		if pool.Put(r.bits); !r.written {
-			tokens.Put(r.tokens)
+			pool.Put(r.tokens)
 		}
 		runs.Put(r)
 	}

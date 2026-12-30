@@ -282,7 +282,6 @@ func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
 
 var (
 	faxDecoders    = sync.Pool{New: func() any { return new(ccitt.Decoder) }}
-	jbig2Decoders  = sync.Pool{New: func() any { return new(jbig2.Decoder) }}
 	brotliDecoders = sync.Pool{New: func() any { return new(brotli.Decoder) }}
 )
 
@@ -342,22 +341,23 @@ func (s *sharedJBIG2) globals(d *doc, parms val) *jbig2.Globals {
 	return s.g
 }
 
-// done is to be called after each of the images that sharedBy was told of.
+// done is to be called after each of the images that sharedBy was told of. Nobody else may use
+// the globals.
 func (s *sharedJBIG2) done(d *doc) {
 	d.mu.Lock()
-	s.left--
-	last := s.left == 0
-	d.mu.Unlock()
-	if last {
-		s.mu.Lock()
+	defer d.mu.Unlock()
+	if s.left--; s.left == 0 && s.g != nil {
+		s.g.Close()
 		s.g = nil
-		s.mu.Unlock()
 	}
 }
 
 func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
-	c := jbig2Decoders.Get().(*jbig2.Decoder)
-	defer jbig2Decoders.Put(c)
+	if s := d.sharedBy(parms, 1); s != nil {
+		defer s.done(d)
+	}
+	c := jbig2.NewDecoder()
+	defer c.Close()
 	b, w, h, err := d.bitmap(c, parms, data, v)
 	if b == nil {
 		return nil, err
