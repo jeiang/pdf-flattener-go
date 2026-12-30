@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures what docs/benchmarks.md says about this library alone. Needs Linux, Go, perf, GNU
+# Measures what docs/benchmarks.md says about this library alone. Needs Linux, systemd, Go, perf, GNU
 # time, the corpora of fetch-corpus.sh, 15 GB in /dev/shm, and a machine that does nothing else.
 set -euo pipefail
 
@@ -11,7 +11,7 @@ out=$(realpath "$2")
 shift 2
 parts=("$@")
 if [ ${#parts[@]} -eq 0 ]; then
-  parts=(corpora cores alone lists files counters memory profile peaks)
+  parts=(corpora cores alone lists files counters memory profile peaks limits)
 fi
 lists=$repo/docs/data
 speed=$out/speed
@@ -90,14 +90,36 @@ part_profile() {
 }
 
 part_peaks() { # the most memory that the command holds for each document
+  local w f
   (cd "$repo" && go build -o "$out/pdfflatten" ./cmd/pdfflatten)
-  rm -f "$out/peaks.tsv"
-  for f in ccmain/*/*.pdf govdocs/*/*.pdf; do
-    command time -q -a -o "$out/peaks.tsv" -f "%M	%x	$f" "$out/pdfflatten" "$f" /dev/shm/peaks.pdf >/dev/null 2>&1 || true
+  for w in 1 2 "$n"; do
+    rm -f "$out/peaks-$w.tsv"
+    for f in ccmain/*/*.pdf govdocs/*/*.pdf; do
+      command time -q -a -o "$out/peaks-$w.tsv" -f "%M	%x	$(stat -c %s "$f")	$f" \
+        "$out/pdfflatten" -workers "$w" "$f" /dev/shm/peaks.pdf >/dev/null 2>&1 || true
+    done
+    rm /dev/shm/peaks.pdf
+    # The pages of a mapped input count, but the system can take them back.
+    awk -F'\t' -v OFS='\t' '$2 == 0 { print $1 - ($3 < 2 ^ 20 ? 0 : $3 / 1024), $1, $4 }' "$out/peaks-$w.tsv" |
+      sort -rn >"$out/own-$w.tsv"
+    title "$w goroutines: place, KB without the input, KB with it, document: the first 20 and every hundredth"
+    awk -v OFS='\t' 'NR <= 20 || NR % 100 == 0 { print NR, $0 } END { print NR " documents" }' "$out/own-$w.tsv"
   done
-  rm /dev/shm/peaks.pdf
-  title "place, KB, exit status, document: the first 50 and every hundredth"
-  sort -rn "$out/peaks.tsv" | awk -F'\t' -v OFS='\t' '$2 == 0 { n++; if (n <= 50 || n % 100 == 0) print n, $0 } END { print n " documents" }'
+}
+
+part_limits() { # after peaks: how many of the 200 that hold most fail with so little in a control group
+  local w mb f failed
+  for w in 1 2 "$n"; do
+    for mb in 64 96 128 192 256; do
+      failed=0
+      while read -r f; do
+        systemd-run --user --scope -q -p "MemoryMax=${mb}M" -p MemorySwapMax=0 \
+          "$out/pdfflatten" -workers "$w" "$f" "$out/limited.pdf" </dev/null >/dev/null 2>&1 || failed=$((failed + 1))
+      done < <(head -200 "$out/own-$n.tsv" | cut -f3)
+      echo "$w goroutines, $mb MB: $failed of 200 fail"
+    done
+  done
+  rm -f "$out/limited.pdf" "$out"/.flatten-* # those who were killed leave the latter
 }
 
 for part in "${parts[@]}"; do
