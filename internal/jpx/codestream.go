@@ -452,13 +452,14 @@ func (cs *codestream) splitPacked() [][]byte {
 	return parts
 }
 
-// affords reports whether the limit allows for all tiles to have as many resolutions as p says.
-func (cs *codestream) affords(p *params) bool {
+// levels returns how many samples take as long as the resolutions of all tiles, if these have
+// as many as p says.
+func (cs *codestream) levels(p *params) int {
 	n := 0
 	for i := range p.comps {
 		n += p.comps[i].levels + 1
 	}
-	return n*len(cs.tiles) <= cs.limit/levelCost
+	return n * len(cs.tiles) * levelCost
 }
 
 // tileParams returns the parameters of tile t and its packed packet headers, if any.
@@ -490,7 +491,7 @@ func (cs *codestream) tileParams(t *tileParts) (*params, []byte, error) {
 			}
 		}
 	}
-	if own && !cs.affords(p) {
+	if own && cs.levels(p) > cs.limit {
 		return nil, nil, ErrTooLarge
 	}
 	if own && p.volumes == nil {

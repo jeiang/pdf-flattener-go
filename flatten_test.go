@@ -297,15 +297,22 @@ func TestTooLarge(t *testing.T) {
 	}
 	tables = fmt.Appendf(tables, "startxref\n%d\n%%%%EOF\n", at)
 
-	symbol, err := hex.DecodeString("000000000001000000002600010000000100000001f8000000c7c000137ebfe81030ffffffffffffffffffffffffff0040")
-	if err != nil {
-		t.Fatal(err)
+	bin := func(s string) string {
+		b, err := hex.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
+	symbol := bin("000000000001000000002600010000000100000001f8000000c7c000137ebfe81030ffffffffffffffffffffffffff0040")
 	var images, symbols []string // each with a dictionary of one symbol of 40000 x 100 pixels
 	for i := range 60 {
 		images = append(images, streamOf(fmt.Sprintf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals %d 0 R>>", 161+i), "x"))
-		symbols = append(symbols, streamOf("", string(symbol)))
+		symbols = append(symbols, streamOf("", symbol))
 	}
+	// 1024 x 1024 white pixels, with one of the template away from its usual place
+	white := bin("000000003000010000001300000400000004000000000000000000000000" +
+		"0000000126000100000023000004000000040000000000000000000000" + "04fffdff02fefefeac01ff7fff7fffffac")
 
 	const annots, layers = "/Annots[100 0 R]", "/OCProperties<</OCGs[100 0 R]/D<</OFF[100 0 R]>>>>"
 	const layer, shape = "<</Type/OCG/Name(n)>>", "/F 4/Rect[0 0 9 9]>>"
@@ -316,7 +323,10 @@ func TestTooLarge(t *testing.T) {
 			slices.Repeat([]string{streamOf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 101 0 R>>", "x")}, 200)...)...),
 		"parameters": pages("", "/Contents 100 0 R", append([]string{list(102, 200), "<<" + times("/P 1", 10000) + ">>"},
 			slices.Repeat([]string{streamOf("/Filter/What/DecodeParms 101 0 R", "x")}, 200)...)...),
-		"symbols":            pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
+		"symbols":              pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
+		"pixels one at a time": pages("", "/Contents 100 0 R", append([]string{list(101, 60)}, slices.Repeat([]string{streamOf("/Filter/JBIG2Decode", white)}, 60)...)...),
+		"what filters leave nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 100)},
+			slices.Repeat([]string{streamOf("/Filter[/FlateDecode/FlateDecode/ASCIIHexDecode]", pack(pack(times(" ", 1<<20))))}, 100)...)...),
 		"object streams":     inStreams(1<<20, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...),
 		"misplaced members":  members,
 		"tables":             tables,

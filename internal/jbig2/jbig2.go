@@ -147,12 +147,14 @@ type result struct {
 // Globals holds segments that several images share. It is not modified by decoding.
 type Globals struct {
 	Memory  int // about how many bytes they take
+	Work    int // like that of a Decoder
 	results map[uint32]*result
 	err     error
 }
 
 // Decoder decodes one image after another, or one set of globals. The zero value is ready.
 type Decoder struct {
+	Work int // about how many nanoseconds the last image took
 	image
 	buffers
 	yield func(*region) bool // has a region decoded, nil if that is not possible
@@ -169,6 +171,7 @@ type image struct {
 	budget  int     // words that may still be allocated
 	work    int     // words that may still be drawn, against small symbols used absurdly often
 	slow    int     // pixels that may still be decoded one at a time
+	time    int     // about how many nanoseconds the rest took
 	pixel   uint    // default pixel value
 	err     error
 }
@@ -236,6 +239,15 @@ func (d *Decoder) slowly(b *Bitmap) bool {
 	}
 	return true
 }
+
+// toil returns about how many nanoseconds the image has taken since start.
+func (d *Decoder) toil(start *image) int {
+	return d.time + start.budget - d.budget + start.work - d.work + 8*(start.slow-max(d.slow, 0))
+}
+
+// usually counts the pixels of b as decoded in the usual way. Most take less than a tenth of
+// a nanosecond, but those that are hard to skip up to two.
+func (d *Decoder) usually(b *Bitmap) { d.time += b.W * b.H / 4 }
 
 func (d *Decoder) result(num uint32) *result {
 	if r := d.results[num]; r != nil {
@@ -357,8 +369,9 @@ func (d *Decoder) canvas(b *Bitmap, v uint) *Bitmap {
 // memory for decoded data in bytes.
 func ParseGlobals(data []byte, limit int) *Globals {
 	d := &Decoder{image: image{budget: limit / 8, work: min(limit, maxWork), slow: maxSlow}}
+	start := d.image
 	d.run(data)
-	return &Globals{limit - 8*d.budget, d.results, d.err}
+	return &Globals{limit - 8*d.budget, d.toil(&start), d.results, d.err}
 }
 
 // Decode decodes the image in data. An image without page information takes the size
@@ -371,7 +384,8 @@ func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, err
 	if g != nil {
 		d.err = g.err
 	}
-	defer func() { d.image = image{} }()
+	start := d.image
+	defer func() { d.Work, d.image = d.toil(&start), image{} }()
 	d.run(data)
 	if d.page == nil {
 		if d.err == nil {
@@ -415,6 +429,7 @@ func (d *Decoder) run(data []byte) {
 			break
 		}
 		data = rest
+		d.time += 1000
 		if err := d.segment(&s); err != nil {
 			d.warn(err)
 		}

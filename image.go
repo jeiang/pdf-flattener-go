@@ -55,6 +55,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		return
 	}
 	w.made += len(data) + im.Memory
+	d.toil(im.Work)
 
 	space := v.raw("ColorSpace")
 	n, indexed := d.colorants(space)

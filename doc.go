@@ -106,6 +106,10 @@ func (d *doc) hold(n int) {
 	}
 }
 
+// toil counts n nanoseconds that go into the data of a stream. They weigh less, because real
+// images take up to some microseconds for each byte.
+func (d *doc) toil(n int) { d.hold(n / 128) }
+
 func (d *doc) budget() int { return d.limit + 64*len(d.data) }
 
 // structure returns the same file seen without object streams, to read those that it consists
@@ -378,9 +382,10 @@ func eightDigits(b []byte, i int) (int, bool) {
 
 // readXrefStream adds the entries of the cross-reference stream whose dictionary is v.
 func (d *doc) readXrefStream(v val) bool {
-	data, err := d.structure().streamBytes(v)
+	s := d.structure()
+	data, err := s.streamBytes(v)
 	defer putBuf(data)
-	d.hold(len(data) / 2) // for the time this takes
+	d.hold(int(s.held.Load()) / 2) // for the time this takes
 	if err != nil && len(data) == 0 || tooLarge(err) {
 		return false // which leads to a search for the objects themselves
 	}

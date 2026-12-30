@@ -193,7 +193,8 @@ func (d *doc) predictor(parms val) codec.Predictor {
 
 // decodeOne applies one filter of the stream v, leaving any prediction in place.
 // The result is a pooled buffer.
-func (d *doc) decodeOne(f filter, data []byte, v val) ([]byte, error) {
+func (d *doc) decodeOne(f filter, data []byte, v val) (out []byte, err error) {
+	defer func() { d.toil(4 * len(out)) }() // another filter or the limit can leave nothing of it
 	switch f.id {
 	case filterCCITT:
 		return d.decodeCCITT(f.parms, data, v)
@@ -317,12 +318,14 @@ func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.
 				s.g = jbig2.ParseGlobals(b, d.limit)
 				putBuf(b)
 				d.hold(s.g.Memory)
+				d.toil(s.g.Work)
 			}
 		})
 		globals = s.g
 	}
 	w, h = d.intOr(v, "Width", 0), d.intOr(v, "Height", 0)
 	b, err = c.Decode(data, globals, w, h, d.limit)
+	d.toil(c.Work)
 	if b != nil && (w <= 0 || h <= 0) {
 		w, h = b.W, b.H
 	}

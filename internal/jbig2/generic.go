@@ -91,6 +91,7 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	if b.W == 0 || b.H == 0 {
 		return
 	}
+	d.usually(b)
 	rows := d.genericRows(b, m, cx, g)
 	clear(b.pix[rows*b.stride:])
 }
