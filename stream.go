@@ -130,6 +130,7 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 	}
 	var kept filter // the last filter, whose prediction the data still carries
 	columns := 0
+	p := packer{s: s, d: j.d}
 	for !c.passthrough() {
 		f := c.f[0]
 		var out []byte
@@ -138,8 +139,10 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 			out, packed = j.d.recodeCCITT(s, f.parms, data, j.v)
 		} else if f.id == filterJBIG2 && c.n == 1 {
 			out, packed = j.d.recodeJBIG2(s, bits, f.parms, data, j.v)
+		} else if c.n > 1 || f.id == filterRun && j.d.bilevel(j.v) {
+			out = j.d.step(f, data, j.v, c.n == 1, nil)
 		} else {
-			out = j.d.step(f, data, j.v)
+			out = j.d.step(f, data, j.v, true, p.drain)
 		}
 		if out == nil {
 			break
@@ -179,8 +182,8 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 			columns = 0
 		}
 		j.tail = appendRows(j.tail, columns)
-	case len(data) > 64:
-		replace(s.deflate(data))
+	case p.begun || len(data) > 64:
+		replace(p.finish(data))
 		j.tail = append(j.tail, "/Filter/FlateDecode"...)
 		j.tail = j.d.appendParms(j.tail, kept)
 	default:
@@ -189,6 +192,11 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 		}
 	}
 	j.out, j.owned = data, owned
+}
+
+// bilevel reports whether the samples of the image v take one bit each.
+func (d *doc) bilevel(v val) bool {
+	return d.intOr(v, "BitsPerComponent", 0) == 1 || d.get(v, "ImageMask").boolean()
 }
 
 // leastRows is the size from which an image with two colors is compressed row by row.
@@ -283,7 +291,7 @@ func (d *doc) twoColors(f filter, v val, size int) int {
 	if w <= 0 || h <= 0 || (w+7)/8 > size/h || (w+7)/8*h != size {
 		return 0
 	}
-	if f.id != filterJBIG2 && d.intOr(v, "BitsPerComponent", 0) != 1 && !d.get(v, "ImageMask").boolean() {
+	if f.id != filterJBIG2 && !d.bilevel(v) {
 		return 0
 	}
 	return w
@@ -353,25 +361,52 @@ type scratch struct {
 	crew *crew // the other workers, nil if there are none
 }
 
-// segment is the size of the pieces in which large data is compressed, each on its own.
-const segment = 1 << 16
+const (
+	segment = 1 << 16 // size of the parts in which large data is compressed, each on its own
+	piece   = 1 << 20 // size of what is in memory at a time of data that can be decoded in pieces
+)
 
-// deflate returns data as a zlib stream in a pooled buffer.
-func (s *scratch) deflate(data []byte) []byte {
-	out := pool.Get(len(data)/2 + 1024)
-	if len(data) <= segment {
-		return s.enc.Zlib(out, data)
+// packer makes a zlib stream of data that may come in pieces.
+type packer struct {
+	s     *scratch
+	d     *doc
+	out   flate.Joiner
+	begun bool // there are segments
+}
+
+// drain compresses what it can of the first free bytes of b and moves the rest to the front.
+func (p *packer) drain(b []byte, free int) []byte {
+	n := free &^ (segment - 1)
+	p.d.toil(4 * n)
+	p.add(b[:n])
+	return b[:copy(b, b[n:])]
+}
+
+// add compresses data, which consists of whole segments except at the end of the stream.
+func (p *packer) add(data []byte) {
+	if len(data) == 0 {
+		return
 	}
-	var j flate.Joiner
-	j.Start(out)
-	each(s, (len(data)+segment-1)/segment, func(s *scratch) (func(int) flate.Segment, func()) {
+	if !p.begun {
+		p.begun = true
+		p.out.Start(pool.Get(len(data)/2 + 1024))
+	}
+	each(p.s, (len(data)+segment-1)/segment, func(s *scratch) (func(int) flate.Segment, func()) {
 		return func(i int) flate.Segment {
 			part := data[i*segment : min((i+1)*segment, len(data))]
 			return s.enc.Segment(pool.Get(len(part)/2+1024), part)
 		}, func() {}
-	}, func(p flate.Segment) {
-		j.Add(p)
-		pool.Put(p.Data)
+	}, func(g flate.Segment) {
+		p.out.Add(g)
+		pool.Put(g.Data)
 	})
-	return j.Finish()
+}
+
+// finish returns the stream, which ends with data, in a pooled buffer.
+func (p *packer) finish(data []byte) []byte {
+	if !p.begun && len(data) <= segment {
+		return p.s.enc.Zlib(pool.Get(len(data)/2+1024), data)
+	}
+	p.add(data)
+	return p.out.Finish()
 }

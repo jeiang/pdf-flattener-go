@@ -88,22 +88,58 @@ func encodeLZW(b []byte, late int, again bool) (out []byte) {
 func TestDecoders(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	in, out := guard.New(1<<18), guard.New(1<<17)
-	early := func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, true, limit) }
-	late := func(dst, src []byte, limit int) ([]byte, error) { return LZW(dst, src, false, limit) }
+	type decode = func(dst, src []byte, limit int, drain Drain) ([]byte, error)
+	early := func(dst, src []byte, limit int, drain Drain) ([]byte, error) {
+		return LZW(dst, src, true, limit, drain)
+	}
+	late := func(dst, src []byte, limit int, drain Drain) ([]byte, error) {
+		return LZW(dst, src, false, limit, drain)
+	}
+	whole := func(f decode) func(dst, src []byte, limit int) ([]byte, error) {
+		return func(dst, src []byte, limit int) ([]byte, error) { return f(dst, src, limit, nil) }
+	}
+	pieces := func(f decode) func(dst, src []byte, limit int) ([]byte, error) {
+		return func(dst, src []byte, limit int) ([]byte, error) {
+			var all []byte
+			rest, err := f(dst, src, limit, func(out []byte, free int) []byte {
+				n := r.IntN(free + 1)
+				all = append(all, out[:n]...)
+				return out[:copy(out, out[n:])]
+			})
+			return append(all, rest...), err
+		}
+	}
+	runs := func(b []byte) (out []byte) {
+		for len(b) > 0 {
+			n := 1
+			for n < 128 && n < len(b) && b[n] == b[0] {
+				n++
+			}
+			if n > 1 {
+				out, b = append(out, byte(257-n), b[0]), b[n:]
+				continue
+			}
+			n = min(len(b), 1+r.IntN(128))
+			out, b = append(append(out, byte(n-1)), b[:n]...), b[n:]
+		}
+		return append(out, 128)
+	}
 	decoders := map[string]struct {
 		encode func([]byte) []byte
 		decode func(dst, src []byte, limit int) ([]byte, error)
 	}{
-		"LZW":             {func(b []byte) []byte { return encodeLZW(b, 0, true) }, early},
-		"LZW, full":       {func(b []byte) []byte { return encodeLZW(b, 0, false) }, early},
-		"LZW, late, full": {func(b []byte) []byte { return encodeLZW(b, 1, false) }, late},
+		"LZW":               {func(b []byte) []byte { return encodeLZW(b, 0, true) }, whole(early)},
+		"LZW, pieces":       {func(b []byte) []byte { return encodeLZW(b, 0, true) }, pieces(early)},
+		"LZW, full":         {func(b []byte) []byte { return encodeLZW(b, 0, false) }, whole(early)},
+		"LZW, full, pieces": {func(b []byte) []byte { return encodeLZW(b, 0, false) }, pieces(early)},
+		"LZW, late, full":   {func(b []byte) []byte { return encodeLZW(b, 1, false) }, whole(late)},
 		"LZW, late": {func(b []byte) []byte {
 			var w bytes.Buffer
 			e := lzw.NewWriter(&w, lzw.MSB, 8)
 			e.Write(b)
 			e.Close()
 			return w.Bytes()
-		}, late},
+		}, whole(late)},
 		"ASCII85": {func(b []byte) []byte {
 			var w bytes.Buffer
 			e := ascii85.NewEncoder(&w)
@@ -113,31 +149,19 @@ func TestDecoders(t *testing.T) {
 		}, func(dst, src []byte, _ int) ([]byte, error) { return ASCII85(dst, src) }},
 		"hexadecimal": {func(b []byte) []byte { return append(hex.AppendEncode(nil, b), '>') },
 			func(dst, src []byte, _ int) ([]byte, error) { return Hex(dst, src) }},
-		"run lengths": {func(b []byte) (out []byte) {
-			for len(b) > 0 {
-				n := 1
-				for n < 128 && n < len(b) && b[n] == b[0] {
-					n++
-				}
-				if n > 1 {
-					out, b = append(out, byte(257-n), b[0]), b[n:]
-					continue
-				}
-				n = min(len(b), 1+r.IntN(128))
-				out, b = append(append(out, byte(n-1)), b[:n]...), b[n:]
-			}
-			return append(out, 128)
-		}, RunLength},
+		"run lengths":         {runs, whole(RunLength)},
+		"run lengths, pieces": {runs, pieces(RunLength)},
 	}
 	for name, d := range decoders {
 		for i := range 300 {
 			want := text(r, r.IntN(1<<(1+i%16)))
 			src := d.encode(want)
-			got, err := d.decode(out.Put(make([]byte, len(want)))[:0], in.Put(src), 1<<20)
+			// With an odd size, the pool does not take the memory for its own.
+			got, err := d.decode(out.Put(make([]byte, len(want)|1))[:0], in.Put(src), 1<<20)
 			if err != nil || !bytes.Equal(got, want) {
 				t.Fatalf("%s: %d bytes come back as %d: %v", name, len(want), len(got), err)
 			}
-			got, _ = d.decode(out.Put(make([]byte, r.IntN(len(want)+1)))[:0], in.Put(src[:r.IntN(len(src))]), 1<<20)
+			got, _ = d.decode(out.Put(make([]byte, r.IntN(len(want)+1)|1))[:0], in.Put(src[:r.IntN(len(src))]), 1<<20)
 			if len(got) > len(want) && name != "ASCII85" && name != "hexadecimal" || !bytes.HasPrefix(want, got[:min(len(got), max(0, len(want)-4), max(0, len(got)-4))]) {
 				t.Fatalf("%s: input cut short gives %d other bytes", name, len(got))
 			}

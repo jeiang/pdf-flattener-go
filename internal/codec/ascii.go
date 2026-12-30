@@ -2,7 +2,8 @@ package codec
 
 import (
 	"encoding/binary"
-	"slices"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 func space(c byte) bool {
@@ -118,10 +119,11 @@ func Hex(dst, src []byte) ([]byte, error) {
 	}
 }
 
-// RunLength appends the decoded form of src to dst, up to limit bytes of it.
-func RunLength(dst, src []byte, limit int) ([]byte, error) {
+// RunLength appends the decoded form of src to dst, up to limit bytes of it, or what drain
+// leaves of that.
+func RunLength(dst, src []byte, limit int, drain Drain) ([]byte, error) {
 	const longest, step = 128, 16
-	start := len(dst)
+	start := len(dst) // where the output begins, or would without drain
 	for i := 0; i < len(src); {
 		c := int(src[i])
 		i++
@@ -130,10 +132,15 @@ func RunLength(dst, src []byte, limit int) ([]byte, error) {
 		}
 		n := len(dst)
 		if n-start > limit {
-			return dst[:start+limit], ErrTooLarge
+			return dst[:max(start+limit, 0)], ErrTooLarge
 		}
 		if cap(dst)-n < longest {
-			dst = slices.Grow(dst, max(n, longest))
+			if drain != nil {
+				dst = drain(dst, n)
+				start -= n - len(dst)
+				n = len(dst)
+			}
+			dst = pool.More(dst, longest)
 		}
 		out := dst[n : n+longest]
 		if c < 128 {

@@ -38,7 +38,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 	d, whole := w.d, c
 	data, _ := d.decrypt(raw, v, &c)
 	for c.n > 1 {
-		out := d.step(c.f[0], data, v)
+		out := d.step(c.f[0], data, v, false, nil)
 		if out == nil {
 			break
 		}

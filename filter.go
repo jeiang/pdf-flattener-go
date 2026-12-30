@@ -192,10 +192,18 @@ func (d *doc) predictor(parms val) codec.Predictor {
 	}
 }
 
-// decodeOne applies one filter of the stream v, leaving any prediction in place.
-// The result is a pooled buffer.
-func (d *doc) decodeOne(f filter, data []byte, v val) (out []byte, err error) {
+// decodeOne applies one filter of the stream v, leaving any prediction in place. The result is
+// a pooled buffer. last says that no other filter follows. drain can be nil, or take what LZW
+// and RunLength data decodes to before all of it is there.
+func (d *doc) decodeOne(f filter, data []byte, v val, last bool, drain codec.Drain) (out []byte, err error) {
 	defer func() { d.toil(4 * len(out)) }() // another filter or the limit can leave nothing of it
+	size := 4*len(data) + 512
+	if !last {
+		size = 5*len(data)/4 + 512 // of what is compressed itself
+	}
+	if drain != nil {
+		size = min(size, piece)
+	}
 	switch f.id {
 	case filterCCITT:
 		return d.decodeCCITT(f.parms, data, v)
@@ -204,27 +212,27 @@ func (d *doc) decodeOne(f filter, data []byte, v val) (out []byte, err error) {
 	case filterFlate:
 		z := decoders.Get().(*flate.Decoder)
 		defer decoders.Put(z)
-		return z.Zlib(pool.Get(4*len(data)+512), data, d.limit)
+		return z.Zlib(pool.Get(size), data, d.limit)
 	case filterBrotli:
 		b := brotliDecoders.Get().(*brotli.Decoder)
 		defer brotliDecoders.Put(b)
-		return b.Decode(pool.Get(4*len(data)+512), data, d.limit)
+		return b.Decode(pool.Get(size), data, d.limit)
 	case filterLZW:
 		early, ok := d.get(f.parms, "EarlyChange").integer()
-		return codec.LZW(pool.Get(4*len(data)+64), data, !ok || early != 0, d.limit)
+		return codec.LZW(pool.Get(size), data, !ok || early != 0, d.limit, drain)
 	case filterA85:
 		return codec.ASCII85(pool.Get(len(data)+8), data)
 	case filterHex:
 		return codec.Hex(pool.Get(len(data)/2+8), data)
 	case filterRun:
-		return codec.RunLength(pool.Get(2*len(data)+128), data, d.limit)
+		return codec.RunLength(pool.Get(size), data, d.limit, drain)
 	}
 	return nil, errFilter
 }
 
 // step does so, but returns nil if the result exceeds the limit.
-func (d *doc) step(f filter, data []byte, v val) []byte {
-	out, err := d.decodeOne(f, data, v)
+func (d *doc) step(f filter, data []byte, v val, last bool, drain codec.Drain) []byte {
+	out, err := d.decodeOne(f, data, v, last, drain)
 	if tooLarge(err) {
 		pool.Put(out)
 		return nil
@@ -345,7 +353,7 @@ func (d *doc) decodeAll(data []byte, c *chain, v val) ([]byte, error) {
 	}
 	var firstErr error
 	for i, f := range c.list() {
-		out, err := d.decodeOne(f, data, v)
+		out, err := d.decodeOne(f, data, v, i == c.n-1, nil)
 		if i > 0 {
 			pool.Put(data)
 		}

@@ -7,12 +7,19 @@ import (
 	"errors"
 	"math/bits"
 	"unsafe"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 var (
 	ErrCorrupt  = errors.New("codec: corrupt data")
 	ErrTooLarge = errors.New("codec: decoded data exceeds the limit")
 )
+
+// Drain takes output away from a decoder that has no room for more, so that it does not have
+// to keep all of it. It returns out without some of the first free bytes, those that the
+// decoder does not need any more. A decoder without one gets a larger buffer.
+type Drain func(out []byte, free int) []byte
 
 const (
 	lzwClear = 256
@@ -95,8 +102,9 @@ func (z *lzwDecoder) run(src []byte, p unsafe.Pointer, room int) {
 }
 
 // LZW appends the decoded form of src to dst, up to limit bytes of it. early is
-// the filter's EarlyChange. On error it returns what was decoded before the fault.
-func LZW(dst, src []byte, early bool, limit int) ([]byte, error) {
+// the filter's EarlyChange. On error it returns what was decoded before the fault, or what
+// drain left of that.
+func LZW(dst, src []byte, early bool, limit int, drain Drain) ([]byte, error) {
 	change := 0
 	if early {
 		change = 1
@@ -104,8 +112,8 @@ func LZW(dst, src []byte, early bool, limit int) ([]byte, error) {
 	var z lzwDecoder
 	z.starts[lzwEnd] = word
 	z.clear(change)
-	start := len(dst)
-	out, base := dst[:cap(dst)], start // where the output of the last clear code begins
+	start := len(dst)                  // where the output begins, or would without drain
+	out, base := dst[:cap(dst)], start // where that of the last clear code does
 	for {
 		if room := min(len(out)-slack, start+limit-slack) - base; room >= z.op {
 			z.run(src, unsafe.Pointer(&out[base]), room)
@@ -140,18 +148,23 @@ func LZW(dst, src []byte, early bool, limit int) ([]byte, error) {
 		}
 		op := base + z.op
 		z.starts[lzwFirst+z.k] = uint32(z.op)
-		from, count := base+int(z.starts[code]), int(z.starts[code+1]-z.starts[code])+1
+		count := int(z.starts[code+1]-z.starts[code]) + 1
 		if op-start+count > limit {
 			return out[:op], ErrTooLarge
 		}
 		if len(out)-op < count {
-			bigger := make([]byte, max(2*len(out), op+count, 4*len(src))+slack)
-			copy(bigger, out[:op])
-			out = bigger
+			if out = out[:op]; drain != nil {
+				out = drain(out, base)
+				gone := op - len(out)
+				start, base, op = start-gone, base-gone, op-gone
+			}
+			out = pool.More(out, count+slack)
+			out = out[:cap(out)]
 		}
 		if code < lzwClear {
 			out[op] = byte(code)
 		} else {
+			from := base + int(z.starts[code])
 			for i := range count {
 				out[op+i] = out[from+i]
 			}
