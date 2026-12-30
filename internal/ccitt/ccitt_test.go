@@ -525,6 +525,7 @@ func FuzzDecode(f *testing.F) {
 		f.Add(b[:600], int8(0), uint16(64), uint16(0), true, false)
 		f.Add(b[:600], int8(4), uint16(9), uint16(0), false, true)
 	}
+	f.Add(bytes.Repeat([]byte{0xff}, 600), int8(-1), uint16(2710), uint16(0), true, false) // more rows than the limit allows
 	var d Decoder
 	region := guard.New(1 << 24)
 	f.Fuzz(func(t *testing.T, src []byte, k int8, columns, rows uint16, black, align bool) {

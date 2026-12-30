@@ -255,7 +255,7 @@ func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte,
 		}
 	}
 	if p.Rows == 0 && rows == most {
-		return dst, d.pos, ErrTooLarge
+		return dst[:len(dst)-stride], d.pos, ErrTooLarge
 	}
 	d.odd += min(with, without) // all rows end alike
 	if missing := p.Rows - rows; missing > 0 {
