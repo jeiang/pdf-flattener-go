@@ -1,0 +1,147 @@
+## speed -n 3 -j 8 -workers 8 -cpuprofile govdocs.prof govdocs
+1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
+0.4617 s, 2428 MB/s in, 3641 documents/s, 102127 pages/s
+per round: user 3.6694 s, kernel 0.0518 s, 388864 allocations, 762.3 MB allocated, 1 collections in all
+File: speed
+Build ID: a06f2de715641f8efab8b43c42b5893d6892c8a5
+Type: cpu
+Time: 2026-12-29 21:20:49 AST
+Duration: 1.41s, Total samples = 11.17s (793.54%)
+Showing nodes accounting for 9.60s, 85.94% of 11.17s total
+Dropped 248 nodes (cum <= 0.06s)
+Showing top 60 nodes out of 180
+      flat  flat%   sum%        cum   cum%
+     3.07s 27.48% 27.48%      3.07s 27.48%  github.com/jeiang/pdf-flattener-go/internal/ccitt.rowsAVX2
+     1.84s 16.47% 43.96%      1.84s 16.47%  github.com/jeiang/pdf-flattener-go/internal/jbig2.decode16
+     0.45s  4.03% 47.99%      0.45s  4.03%  github.com/jeiang/pdf-flattener-go/internal/flate.writeAVX512
+     0.38s  3.40% 51.39%      0.38s  3.40%  github.com/jeiang/pdf-flattener-go/internal/jbig2.laneRow
+     0.37s  3.31% 54.70%      0.37s  3.31%  github.com/jeiang/pdf-flattener-go/internal/jpx.cleanup16
+     0.37s  3.31% 58.01%      0.37s  3.31%  runtime.memmove
+     0.32s  2.86% 60.88%      0.32s  2.86%  github.com/jeiang/pdf-flattener-go/internal/ccitt.spansAVX512
+     0.32s  2.86% 63.74%      0.32s  2.86%  github.com/jeiang/pdf-flattener-go/internal/jpx.significance16
+     0.28s  2.51% 66.25%      0.28s  2.51%  github.com/jeiang/pdf-flattener-go/internal/flate.searchAVX2
+     0.27s  2.42% 68.67%      0.27s  2.42%  github.com/jeiang/pdf-flattener-go/internal/mq.pixels4AVX2
+     0.16s  1.43% 70.10%      0.16s  1.43%  github.com/jeiang/pdf-flattener-go/internal/jpeg.pairsAVX512
+     0.16s  1.43% 71.53%      0.16s  1.43%  github.com/jeiang/pdf-flattener-go/internal/rc4.groups
+     0.13s  1.16% 72.69%      0.13s  1.16%  github.com/jeiang/pdf-flattener-go/internal/jpx.across97AVX512
+     0.12s  1.07% 73.77%      0.16s  1.43%  github.com/jeiang/pdf-flattener-go/internal/ccitt.(*Decoder).row2D
+     0.11s  0.98% 74.75%      0.11s  0.98%  github.com/jeiang/pdf-flattener-go/internal/jpeg.tokensAVX512
+     0.11s  0.98% 75.74%      0.11s  0.98%  runtime.memclrNoHeapPointers
+     0.10s   0.9% 76.63%      0.10s   0.9%  github.com/jeiang/pdf-flattener-go.skipSpace (inline)
+     0.09s  0.81% 77.44%      0.09s  0.81%  github.com/jeiang/pdf-flattener-go/internal/flate.scanWordsAVX2
+     0.09s  0.81% 78.25%      0.09s  0.81%  github.com/jeiang/pdf-flattener-go/internal/jbig2.surveyAVX2
+     0.08s  0.72% 78.96%      0.09s  0.81%  github.com/jeiang/pdf-flattener-go/internal/codec.(*lzwDecoder).run
+     0.08s  0.72% 79.68%      0.08s  0.72%  github.com/jeiang/pdf-flattener-go/internal/jpx.refinement16
+     0.07s  0.63% 80.30%      0.07s  0.63%  github.com/jeiang/pdf-flattener-go/internal/flate.tokensAVX512
+     0.06s  0.54% 80.84%      0.06s  0.54%  github.com/jeiang/pdf-flattener-go/internal/flate.tallyAVX512
+     0.05s  0.45% 81.29%      0.07s  0.63%  github.com/jeiang/pdf-flattener-go.skipUntilClose
+     0.05s  0.45% 81.74%      0.16s  1.43%  github.com/jeiang/pdf-flattener-go/internal/flate.(*Encoder).write
+     0.05s  0.45% 82.18%      0.48s  4.30%  github.com/jeiang/pdf-flattener-go/internal/jbig2.(*engine).proceed
+     0.03s  0.27% 82.45%      0.06s  0.54%  github.com/jeiang/pdf-flattener-go.(*walker).array
+     0.03s  0.27% 82.72%      0.19s  1.70%  github.com/jeiang/pdf-flattener-go.(*walker).dict
+     0.03s  0.27% 82.99%      0.09s  0.81%  github.com/jeiang/pdf-flattener-go/internal/flate.(*sparseEncoder).count
+     0.03s  0.27% 83.26%      0.08s  0.72%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*manyBlocks).start
+     0.03s  0.27% 83.53%      0.16s  1.43%  github.com/jeiang/pdf-flattener-go/internal/jpx.across97Wide
+     0.02s  0.18% 83.71%      0.26s  2.33%  github.com/jeiang/pdf-flattener-go.(*walker).copyObject
+     0.02s  0.18% 83.89%      0.22s  1.97%  github.com/jeiang/pdf-flattener-go.(*walker).page
+     0.02s  0.18% 84.06%      0.07s  0.63%  github.com/jeiang/pdf-flattener-go/internal/flate.(*header).plan
+     0.02s  0.18% 84.24%      0.32s  2.86%  github.com/jeiang/pdf-flattener-go/internal/jbig2.(*lines).decode
+     0.02s  0.18% 84.42%      1.39s 12.44%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*row).advance
+     0.01s  0.09% 84.51%      9.69s 86.75%  github.com/jeiang/pdf-flattener-go.(*crew).run
+     0.01s  0.09% 84.60%      0.17s  1.52%  github.com/jeiang/pdf-flattener-go.(*doc).decrypt
+     0.01s  0.09% 84.69%      3.28s 29.36%  github.com/jeiang/pdf-flattener-go.(*engine).parallel.func2
+     0.01s  0.09% 84.78%      9.64s 86.30%  github.com/jeiang/pdf-flattener-go.(*engine).render
+     0.01s  0.09% 84.87%      0.16s  1.43%  github.com/jeiang/pdf-flattener-go.(*walker).value
+     0.01s  0.09% 84.96%      0.07s  0.63%  github.com/jeiang/pdf-flattener-go.settle
+     0.01s  0.09% 85.05%      0.06s  0.54%  github.com/jeiang/pdf-flattener-go.val.entries.func1
+     0.01s  0.09% 85.14%      3.08s 27.57%  github.com/jeiang/pdf-flattener-go/internal/ccitt.(*Decoder).rowsWide
+     0.01s  0.09% 85.23%      0.15s  1.34%  github.com/jeiang/pdf-flattener-go/internal/ccitt.(*Decoder).search
+     0.01s  0.09% 85.32%      0.14s  1.25%  github.com/jeiang/pdf-flattener-go/internal/ccitt.(*Decoder).try
+     0.01s  0.09% 85.41%      0.30s  2.69%  github.com/jeiang/pdf-flattener-go/internal/flate.(*Encoder).Zlib
+     0.01s  0.09% 85.50%      1.85s 16.56%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*Reader).Slab
+     0.01s  0.09% 85.59%      0.07s  0.63%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*Reader).look
+     0.01s  0.09% 85.68%      1.10s  9.85%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*bandRows).next
+     0.01s  0.09% 85.77%      1.35s 12.09%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*synth).across
+     0.01s  0.09% 85.85%      0.29s  2.60%  github.com/jeiang/pdf-flattener-go/internal/mq.(*Decoder).Pixels
+     0.01s  0.09% 85.94%      0.28s  2.51%  github.com/jeiang/pdf-flattener-go/internal/mq.(*Decoder).pixelsWide
+         0     0% 85.94%      2.43s 21.75%  github.com/jeiang/pdf-flattener-go.(*batch).convert
+         0     0% 85.94%      2.43s 21.75%  github.com/jeiang/pdf-flattener-go.(*batch).convert.func1
+         0     0% 85.94%      2.43s 21.75%  github.com/jeiang/pdf-flattener-go.(*batch).some
+         0     0% 85.94%      0.55s  4.92%  github.com/jeiang/pdf-flattener-go.(*batch).some.func1.1
+         0     0% 85.94%      0.08s  0.72%  github.com/jeiang/pdf-flattener-go.(*crew).join
+         0     0% 85.94%      9.59s 85.85%  github.com/jeiang/pdf-flattener-go.(*crew).run.func1
+         0     0% 85.94%      2.01s 17.99%  github.com/jeiang/pdf-flattener-go.(*crew).share
+
+## speed -n 3 -j 8 -workers 8 -cpuprofile ccmain.prof ccmain
+7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
+4.1261 s, 2952 MB/s in, 1929 documents/s, 27467 pages/s
+per round: user 32.4054 s, kernel 0.4704 s, 7062359 allocations, 6999.4 MB allocated, 1 collections in all
+File: speed
+Build ID: a06f2de715641f8efab8b43c42b5893d6892c8a5
+Type: cpu
+Time: 2026-12-29 21:20:56 AST
+Duration: 12.68s, Total samples = 98.60s (777.64%)
+Showing nodes accounting for 80.16s, 81.30% of 98.60s total
+Dropped 625 nodes (cum <= 0.49s)
+Showing top 60 nodes out of 227
+      flat  flat%   sum%        cum   cum%
+     9.18s  9.31%  9.31%      9.18s  9.31%  github.com/jeiang/pdf-flattener-go/internal/jpx.cleanup16
+     6.07s  6.16% 15.47%      6.07s  6.16%  github.com/jeiang/pdf-flattener-go/internal/jpx.significance16
+     5.96s  6.04% 21.51%      5.96s  6.04%  github.com/jeiang/pdf-flattener-go/internal/mq.pixels4AVX2
+     5.75s  5.83% 27.34%      5.75s  5.83%  github.com/jeiang/pdf-flattener-go/internal/jbig2.decode16
+     5.05s  5.12% 32.46%      5.05s  5.12%  github.com/jeiang/pdf-flattener-go/internal/ccitt.rowsAVX2
+     4.69s  4.76% 37.22%      4.69s  4.76%  runtime.memmove
+     3.06s  3.10% 40.32%      3.06s  3.10%  github.com/jeiang/pdf-flattener-go/internal/jpeg.pairsAVX512
+     2.86s  2.90% 43.23%      2.86s  2.90%  github.com/jeiang/pdf-flattener-go/internal/jpx.across97AVX512
+     2.14s  2.17% 45.40%      2.14s  2.17%  github.com/jeiang/pdf-flattener-go/internal/jpeg.tokensAVX512
+     2.10s  2.13% 47.53%      2.10s  2.13%  github.com/jeiang/pdf-flattener-go/internal/mq.pixels2AVX2
+     1.85s  1.88% 49.40%      1.85s  1.88%  github.com/jeiang/pdf-flattener-go/internal/flate.searchAVX2
+     1.84s  1.87% 51.27%      1.84s  1.87%  github.com/jeiang/pdf-flattener-go/internal/jpx.refinement16
+     1.74s  1.76% 53.03%      1.74s  1.76%  github.com/jeiang/pdf-flattener-go/internal/jbig2.laneRow
+     1.74s  1.76% 54.80%      1.74s  1.76%  github.com/jeiang/pdf-flattener-go/internal/mq.refinedBMI2
+     1.68s  1.70% 56.50%      1.86s  1.89%  github.com/jeiang/pdf-flattener-go/internal/flate.loopGo
+     1.51s  1.53% 58.03%      1.51s  1.53%  runtime.memclrNoHeapPointers
+     1.31s  1.33% 59.36%      1.31s  1.33%  github.com/jeiang/pdf-flattener-go/internal/jpx.lift97TwiceAVX512
+     1.30s  1.32% 60.68%      1.30s  1.32%  github.com/jeiang/pdf-flattener-go/internal/flate.scanWordsAVX2
+     1.17s  1.19% 61.87%      1.17s  1.19%  github.com/jeiang/pdf-flattener-go/internal/flate.writeAVX512
+     1.07s  1.09% 62.95%      1.07s  1.09%  github.com/jeiang/pdf-flattener-go/internal/jpx.laneFloats
+     0.99s  1.00% 63.96%      1.11s  1.13%  github.com/jeiang/pdf-flattener-go/internal/mq.(*Decoder).Slow
+     0.84s  0.85% 64.81%      0.84s  0.85%  github.com/jeiang/pdf-flattener-go/internal/jpeg.writeAVX512
+     0.83s  0.84% 65.65%      0.83s  0.84%  github.com/jeiang/pdf-flattener-go/internal/jpeg.(*Run).count
+     0.81s  0.82% 66.47%      0.81s  0.82%  github.com/jeiang/pdf-flattener-go/internal/jpx.afterSignificance
+     0.79s   0.8% 67.27%      0.92s  0.93%  github.com/jeiang/pdf-flattener-go/internal/mq.(*Bits).Add
+     0.76s  0.77% 68.04%      0.76s  0.77%  github.com/jeiang/pdf-flattener-go/internal/ccitt.spansAVX512
+     0.76s  0.77% 68.81%      1.42s  1.44%  github.com/jeiang/pdf-flattener-go/internal/jbig2.integer
+     0.72s  0.73% 69.54%      0.72s  0.73%  github.com/jeiang/pdf-flattener-go/internal/jbig2.surveyAVX2
+     0.71s  0.72% 70.26%      6.63s  6.72%  github.com/jeiang/pdf-flattener-go/internal/jbig2.(*lines).decode
+     0.66s  0.67% 70.93%      0.66s  0.67%  github.com/jeiang/pdf-flattener-go/internal/jpx.across53AVX2
+     0.65s  0.66% 71.59%      0.65s  0.66%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*half).extend (inline)
+     0.58s  0.59% 72.18%      0.61s  0.62%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*headerBits).tag
+     0.54s  0.55% 72.73%      0.54s  0.55%  github.com/jeiang/pdf-flattener-go.skipSpace
+     0.53s  0.54% 73.27%      0.53s  0.54%  github.com/jeiang/pdf-flattener-go.(*rows).pack
+     0.53s  0.54% 73.80%      1.95s  1.98%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*manyBlocks).start
+     0.52s  0.53% 74.33%      0.69s   0.7%  github.com/jeiang/pdf-flattener-go/internal/ccitt.(*Decoder).run
+     0.52s  0.53% 74.86%      0.52s  0.53%  github.com/jeiang/pdf-flattener-go/internal/jpx.beforeSignificance
+     0.50s  0.51% 75.37%         1s  1.01%  github.com/jeiang/pdf-flattener-go/internal/jbig2.symbolID
+     0.47s  0.48% 75.84%      0.58s  0.59%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*Image).compRow (inline)
+     0.44s  0.45% 76.29%      0.77s  0.78%  github.com/jeiang/pdf-flattener-go/internal/jbig2.(*Bitmap).combine
+     0.41s  0.42% 76.70%     32.34s 32.80%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*synth).advance
+     0.34s  0.34% 77.05%      2.46s  2.49%  github.com/jeiang/pdf-flattener-go/internal/jbig2.(*engine).proceed
+     0.32s  0.32% 77.37%      1.14s  1.16%  github.com/jeiang/pdf-flattener-go/internal/ccitt.(*Decoder).row1D
+     0.31s  0.31% 77.69%     30.85s 31.29%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*synth).across
+     0.29s  0.29% 77.98%     43.14s 43.75%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*Reader).Slab
+     0.29s  0.29% 78.28%      1.38s  1.40%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*tile).contributions
+     0.28s  0.28% 78.56%     25.43s 25.79%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*bandRows).next
+     0.27s  0.27% 78.83%      5.41s  5.49%  github.com/jeiang/pdf-flattener-go/internal/jbig2.(*Decoder).text
+     0.27s  0.27% 79.11%      8.33s  8.45%  github.com/jeiang/pdf-flattener-go/internal/mq.(*Decoder).pixelsWide
+     0.25s  0.25% 79.36%      1.73s  1.75%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*manyBlocks).write
+     0.24s  0.24% 79.60%      0.56s  0.57%  github.com/jeiang/pdf-flattener-go/internal/flate.(*Encoder).write
+     0.24s  0.24% 79.85%      8.57s  8.69%  github.com/jeiang/pdf-flattener-go/internal/mq.(*Decoder).Pixels
+     0.20s   0.2% 80.05%      0.54s  0.55%  github.com/jeiang/pdf-flattener-go.(*doc).deref
+     0.20s   0.2% 80.25%      0.71s  0.72%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*Image).finish
+     0.20s   0.2% 80.46%     32.52s 32.98%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*synth).next
+     0.19s  0.19% 80.65%      4.88s  4.95%  github.com/jeiang/pdf-flattener-go/internal/jbig2.narrow
+     0.17s  0.17% 80.82%      0.64s  0.65%  github.com/jeiang/pdf-flattener-go.val.entries.func1
+     0.17s  0.17% 80.99%      0.96s  0.97%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*tile).segment
+     0.16s  0.16% 81.16%      1.29s  1.31%  github.com/jeiang/pdf-flattener-go/internal/jpx.(*Reader).look
+     0.14s  0.14% 81.30%      0.72s  0.73%  github.com/jeiang/pdf-flattener-go.(*walker).dict

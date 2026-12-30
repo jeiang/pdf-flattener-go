@@ -1,0 +1,417 @@
+document	reason	programs that show a page or count some
+ccmain/0000/0000300.pdf	password required	
+ccmain/0000/0000399.pdf	document has no pages	
+ccmain/0000/0000819.pdf	not a PDF file	MuPDF
+ccmain/0000/0000920.pdf	not a PDF file	MuPDF
+ccmain/1111/1111046.pdf	document has no pages	
+ccmain/1111/1111591.pdf	not a PDF file	MuPDF
+ccmain/1111/1111661.pdf	document has no pages	
+ccmain/1111/1111736.pdf	not a PDF file	MuPDF
+ccmain/1111/1111776.pdf	not a PDF file	MuPDF
+ccmain/1111/1111806.pdf	document has no pages	
+ccmain/1111/1111872.pdf	not a PDF file	MuPDF
+ccmain/2222/2222016.pdf	not a PDF file	MuPDF
+ccmain/2222/2222042.pdf	not a PDF file	MuPDF
+ccmain/2222/2222108.pdf	password required	
+ccmain/2222/2222296.pdf	not a PDF file	MuPDF
+ccmain/2222/2222427.pdf	not a PDF file	MuPDF
+ccmain/2222/2222576.pdf	not a PDF file	MuPDF
+ccmain/2222/2222592.pdf	not a PDF file	MuPDF
+ccmain/2222/2222690.pdf	document has no pages	
+ccmain/2222/2222883.pdf	password required	
+ccmain/2222/2222982.pdf	document has no pages	
+ccmain/3333/3333199.pdf	not a PDF file	MuPDF
+ccmain/3333/3333200.pdf	document has no pages	
+ccmain/3333/3333446.pdf	document has no pages	
+ccmain/3333/3333802.pdf	not a PDF file	MuPDF
+ccmain/4444/4444311.pdf	document has no pages	
+ccmain/4444/4444555.pdf	not a PDF file	MuPDF
+ccmain/4444/4444566.pdf	document has no pages	
+ccmain/4444/4444986.pdf	not a PDF file	MuPDF
+ccmain/5555/5555049.pdf	not a PDF file	
+ccmain/5555/5555269.pdf	not a PDF file	MuPDF
+ccmain/5555/5555282.pdf	not a PDF file	MuPDF
+ccmain/5555/5555679.pdf	not a PDF file	MuPDF
+ccmain/5555/5555814.pdf	password required	
+ccmain/6666/6666157.pdf	not a PDF file	MuPDF
+ccmain/6666/6666363.pdf	not a PDF file	MuPDF
+ccmain/6666/6666373.pdf	not a PDF file	MuPDF
+ccmain/6666/6666691.pdf	password required	
+ccmain/7777/7777823.pdf	document has no pages	
+format-corpus/pdfCabinetOfHorrors/encryption_openpassword.pdf	password required	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/AES128ExposedMeta.pdf	unsupported encryption	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/AES256ExposedMeta.pdf	unsupported encryption	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/AESkeylength128.pdf	unsupported encryption	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/AESkeylength256.pdf	unsupported encryption	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/PasswordSample-128bit.pdf	password required	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/PasswordSample-256bit.pdf	password required	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/PasswordSample-40bit.pdf	password required	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/pdfparser/PDFBOX-6041-example.pdf	document has no pages	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/pdmodel/interactive/digitalsignature/sign_me_protected.pdf	password required	
+pdfjs/test/pdfs/bug1020226.pdf	document has no pages	
+pdfjs/test/pdfs/poppler-85140-0.pdf	document has no pages	
+pdfjs/test/pdfs/pr6531_1.pdf	password required	
+pdfjs/test/pdfs/print_protection.pdf	password required	
+pdfjs/test/pdfs/REDHAT-1531897-0.pdf	document has no pages	
+poppler/unittestcases/encrypted-256.pdf	password required	
+poppler/unittestcases/Gday garçon - open.pdf	password required	
+poppler/unittestcases/PasswordEncrypted.pdf	password required	
+poppler/unittestcases/PasswordEncryptedReconstructed.pdf	password required	
+qpdf/qpdf/qtest/qpdf/20-pages.pdf	password required	
+qpdf/qpdf/qtest/qpdf/bad1.pdf	not a PDF file	
+qpdf/qpdf/qtest/qpdf/bad-direct-root.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/bad-encryption-length.pdf	password required	qpdf
+qpdf/qpdf/qtest/qpdf/c-empty.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/c-r2.pdf	password required	
+qpdf/qpdf/qtest/qpdf/c-r3.pdf	password required	
+qpdf/qpdf/qtest/qpdf/c-r4.pdf	password required	
+qpdf/qpdf/qtest/qpdf/c-r5-in.pdf	password required	
+qpdf/qpdf/qtest/qpdf/c-r6-in.pdf	password required	
+qpdf/qpdf/qtest/qpdf/empty.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/enc-long-password.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-R2,V1,U=view,O=master.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-R2,V1,U=view,O=view.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-R3,V2,U=view,O=master.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-R3,V2,U=view,O=view.pdf	password required	
+qpdf/qpdf/qtest/qpdf/encrypted-40-bit-R3.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-XI-long-password.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-XI-R6,V5,U=view,attachments,cleartext-metadata.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-XI-R6,V5,U=view,O=master.pdf	password required	
+qpdf/qpdf/qtest/qpdf/enc-XI-R6,V5,U=wwwww,O=wwwww.pdf	password required	
+qpdf/qpdf/qtest/qpdf/filter-on-write-out.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/filter-on-write.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/inspect.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-100.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-101.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-119.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-141a.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-141b.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-143.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-146.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-147.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-148.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-150.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-263.pdf	not a PDF file	
+qpdf/qpdf/qtest/qpdf/issue-335a.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-335b.pdf	not a PDF file	
+qpdf/qpdf/qtest/qpdf/issue-3pf6.pdf	password required	
+qpdf/qpdf/qtest/qpdf/issue-3v42a.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-3v42b.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-3v42c.pdf	document has no pages	
+qpdf/qpdf/qtest/qpdf/issue-m6gha.pdf	document has no pages	MuPDF, Poppler, qpdf
+qpdf/qpdf/qtest/qpdf/issue-m6ghc.pdf	password required	
+qpdf/qpdf/qtest/qpdf/job-json-encrypt-128.pdf	password required	
+qpdf/qpdf/qtest/qpdf/job-json-encrypt-40.pdf	password required	
+qpdf/qpdf/qtest/qpdf/pages-copy-encryption.pdf	password required	
+qpdf/qpdf/qtest/qpdf/short-O-U.pdf	password required	
+safedocs/Unicode passwords/corrigendum4/unicode-test-U2F874-correct.pdf	password required	
+safedocs/Unicode passwords/corrigendum4/unicode-test-U2F874-wrong.pdf	password required	
+safedocs/Unicode passwords/corrigendum5/unicode-corrigendum5-fixed.pdf	password required	
+safedocs/Unicode passwords/corrigendum5/unicode-corrigendum5-unicode32-once.pdf	password required	
+safedocs/Unicode passwords/corrigendum5/unicode-corrigendum5-unicode32-twice.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-1744-0.pdf	not a PDF file	
+stress/batch1/batch1/PDFBOX/PDFBOX-2456-1.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-2456-2.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-2456-3.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-2484-0.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-2729-0.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-2729-1.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-3402-0.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-3870-0.pdf	document has no pages	MuPDF, Poppler
+stress/batch1/batch1/PDFBOX/PDFBOX-3894-0.pdf	document has no pages	MuPDF, Poppler
+stress/batch1/batch1/PDFBOX/PDFBOX-4048-0.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-4155-0.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-423-0.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-4339-0.pdf	document has no pages	MuPDF
+stress/batch1/batch1/PDFBOX/PDFBOX-4348-0.pdf	unsupported encryption	
+stress/batch1/batch1/PDFBOX/PDFBOX-4354-1.pdf	document has no pages	
+stress/batch1/batch1/PDFBOX/PDFBOX-4360-0.pdf	document has no pages	
+stress/batch1/batch1/PDFBOX/PDFBOX-4421-0.pdf	unsupported encryption	
+stress/batch1/batch1/PDFBOX/PDFBOX-4421-1.pdf	unsupported encryption	
+stress/batch1/batch1/PDFBOX/PDFBOX-4421-2.pdf	unsupported encryption	
+stress/batch1/batch1/PDFBOX/PDFBOX-4421-3.pdf	unsupported encryption	
+stress/batch1/batch1/PDFBOX/PDFBOX-4436-4.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-4436-5.pdf	password required	
+stress/batch1/batch1/PDFBOX/PDFBOX-4452-0.pdf	document has no pages	MuPDF
+stress/batch1/batch1/PDFBOX/PDFBOX-4452-1.pdf	document has no pages	
+stress/batch1/batch1/PDFBOX/PDFBOX-537-0.pdf	document has no pages	
+stress/batch1/batch1/PDFBOX/PDFBOX-606-0.pdf	not a PDF file	
+stress/batch1/batch1/PDFBOX/PDFBOX-697-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-687019-1.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-687257-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-687257-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-687796-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-687796-3.zip-2.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-687796-3.zip-4.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688076-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688149-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688346-4.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688356-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688845-5.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688921-1.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-689237-3.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-690493-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-690493-2.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-690493-3.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-690702-3.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-690898-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-691063-0.bz2-49.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-691125-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-692337-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-692656-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-692697-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-693371-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-693624-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-694405-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-694516-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-101.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-11.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-13.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-29.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-43.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-49.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-67.pdf	password required	MuPDF, Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-69.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-77.pdf	unsupported encryption	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-83.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-89.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-97.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695101-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695101-2.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695254-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695489-1.zip-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696012-0.zip-1.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696131-0.zip-2.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696131-0.zip-3.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696131-0.zip-4.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696182-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696829-0.rar-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696829-0.rar-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696941-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-697400-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-697528-1.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-697866-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698069-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698279-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698356-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698391-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698392-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698417-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698427-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698605-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698804-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698810-1.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698811-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698830-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698858-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698889-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698903-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698965-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698988-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699012-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699013-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699015-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699016-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699019-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699020-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699042-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699083-1.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699085-1.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699142-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699225-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699271-0.zip-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699326-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699534-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699684-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699748-0.tgz-4.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699748-1.tgz-8.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699748-4.tgz-8.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700056-0.zip-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700434-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700582-0.pdf	not a PDF file	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700975-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701069-1.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701110-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-11.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-12.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-13.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-14.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-15.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-16.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-17.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-1.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-2.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-3.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-5.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-7.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-8.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701140-0.tgz-9.pdf	password required	Poppler
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701349-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701559-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701560-0.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701849-0.pdf	document has no pages	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701974-0.pdf	password required	
+stress/batch2/batch2/TIKA/TIKA-1489-1.pdf	password required	
+stress/batch2/batch2/TIKA/TIKA-1489-3.pdf	password required	
+stress/batch2/batch2/TIKA/TIKA-2858-0.pdf	password required	
+stress/batch2/batch2/TIKA/TIKA-2858-1.pdf	password required	
+stress/batch3/batch3/MOZILLA/MOZILLA-1017095-0.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-1020226-0.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-1263081-1.pdf	not a PDF file	
+stress/batch3/batch3/MOZILLA/MOZILLA-1433416-0.pdf	not a PDF file	
+stress/batch3/batch3/MOZILLA/MOZILLA-1526140-0.pdf	password required	
+stress/batch3/batch3/MOZILLA/MOZILLA-463579-1.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-51333-0.pdf	not a PDF file	
+stress/batch3/batch3/MOZILLA/MOZILLA-549234-21.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-100.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-112.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-16.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-18.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-33.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-39.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-43.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-45.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-49.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-55.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-57.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-59.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-552567-0.zip-61.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-619987-2.pdf	not a PDF file	
+stress/batch3/batch3/MOZILLA/MOZILLA-619987-3.pdf	document has no pages	
+stress/batch3/batch3/MOZILLA/MOZILLA-708887-0.pdf	not a PDF file	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-101270-1.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-104815-1.zip-1.pdf	document has no pages	Poppler, Ghostscript
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-114840-0.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-127236-1.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-132006-0.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-136127-0.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-137108-1.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-44135-16.pdf	not a PDF file	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-44135-17.pdf	not a PDF file	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-84121-0.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-95424-1.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-95424-2.pdf	password required	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-96902-1.pdf	not a PDF file	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-98805-0.pdf	not a PDF file	
+stress/batch4/batch4/OOO/OOO-81067-1.pdf	not a PDF file	
+stress/batch4/batch4/OOO/OOO-90373-0.pdf	password required	
+stress/batch4/batch4/pdf.js/pdf.js-12407-0.pdf	password required	
+stress/batch4/batch4/pdf.js/pdf.js-7020-1.zip-0.pdf	password required	
+stress/batch4/batch4/pdf.js/pdf.js-7504-0.pdf	password required	
+stress/batch4/batch4/pdf.js/pdf.js-7516-0.pdf	password required	
+stress/batch4/batch4/pdf.js/pdf.js-8702-0.pdf	unsupported encryption	
+stress/batch4/batch4/pdf.js/pdf.js-8833-0.pdf	unsupported encryption	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-2484-0.pdf	not a PDF file	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-5011-0.pdf	not a PDF file	
+stress/batch5/batch5/androidpdfviewer/androidpdfviewer-282-0.pdf	password required	
+stress/batch5/batch5/DSS/DSS-1532-4.pdf	not a PDF file	
+stress/batch5/batch5/FOP/FOP-2248-1.pdf	password required	
+stress/batch5/batch5/FOP/FOP-284-0.zip-2.pdf	not a PDF file	
+stress/batch5/batch5/FOP/FOP-284-0.zip-6.pdf	not a PDF file	
+stress/batch5/batch5/ocrmypdf/ocrmypdf-310-1.pdf	not a PDF file	
+stress/batch5/batch5/ocrmypdf/ocrmypdf-614-1.pdf	not a PDF file	
+stress/batch5/batch5/ocrmypdf/ocrmypdf-640-0.pdf	not a PDF file	
+stress/batch5/batch5/ocrmypdf/ocrmypdf-640-1.pdf	not a PDF file	
+stress/batch5/batch5/pdfcpu/pdfcpu-155-0.pdf	password required	
+stress/batch5/batch5/pdfcpu/pdfcpu-83-0.pdf	password required	
+stress/batch5/batch5/PDFIUM/PDFIUM-1023-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1194-0.pdf	password required	
+stress/batch5/batch5/PDFIUM/PDFIUM-1205-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1218-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1223-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1223-1.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1230-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1233-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1237-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1244-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1246-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1250-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1251-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1252-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1254-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1256-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-1495-0.pdf	password required	
+stress/batch5/batch5/PDFIUM/PDFIUM-325-0.pdf	not a PDF file	
+stress/batch5/batch5/PDFIUM/PDFIUM-325-1.pdf	not a PDF file	
+stress/batch5/batch5/PDFIUM/PDFIUM-325-2.pdf	not a PDF file	
+stress/batch5/batch5/PDFIUM/PDFIUM-325-3.pdf	not a PDF file	
+stress/batch5/batch5/PDFIUM/PDFIUM-325-4.pdf	not a PDF file	
+stress/batch5/batch5/PDFIUM/PDFIUM-325-5.pdf	not a PDF file	
+stress/batch5/batch5/PDFIUM/PDFIUM-325-6.pdf	not a PDF file	
+stress/batch5/batch5/PDFIUM/PDFIUM-512-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-608-0.pdf	document has no pages	
+stress/batch5/batch5/PDFIUM/PDFIUM-644-0.zip-0.pdf	password required	
+stress/batch5/batch5/PDFIUM/PDFIUM-644-0.zip-1.pdf	password required	
+stress/batch5/batch5/pdfkit/pdfkit-675-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-100775-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-100776-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-100981-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-101525-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-101548-0.zip-1.pdf	document has no pages	MuPDF, Poppler
+stress/batch5/batch5/poppler/poppler-101551-0.pdf	document has no pages	MuPDF, Poppler
+stress/batch5/batch5/poppler/poppler-102687-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-102701-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-102854-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-103583-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-103583-2.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-103873-1.pdf	not a PDF file	
+stress/batch5/batch5/poppler/poppler-104354-2.pdf	not a PDF file	
+stress/batch5/batch5/poppler/poppler-104354-3.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-104517-0.pdf	not a PDF file	
+stress/batch5/batch5/poppler/poppler-104518-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-104567-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-104581-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-105969-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-105970-0.pdf	not a PDF file	
+stress/batch5/batch5/poppler/poppler-105972-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-106059-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-106060-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-106061-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-106072-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/poppler/poppler-106112-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-21270-0.pdf	password required	
+stress/batch5/batch5/poppler/poppler-76439-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-85140-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-92017-0.pdf	password required	
+stress/batch5/batch5/poppler/poppler-95331-0.pdf	not a PDF file	
+stress/batch5/batch5/poppler/poppler-96027-0.pdf	document has no pages	
+stress/batch5/batch5/poppler/poppler-96317-0.pdf	password required	
+stress/batch5/batch5/poppler/poppler-97598-0.pdf	document has no pages	Poppler
+stress/batch5/batch5/qpdf/qpdf-141-0.zip-1.pdf	document has no pages	
+stress/batch5/batch5/qpdf/qpdf-263-0.pdf	not a PDF file	
+stress/batch5/batch5/qpdf/qpdf-333-0.pdf	password required	
+stress/batch5/batch5/qpdf/qpdf-LINK-51-0.pdf	document has no pages	
+stress/batch5/batch5/REDHAT/REDHAT-1189222-1.pdf	password required	
+stress/batch5/batch5/REDHAT/REDHAT-1520117-0.pdf	password required	
+stress/batch5/batch5/REDHAT/REDHAT-1531897-0.pdf	document has no pages	
+stress/batch5/batch5/REDHAT/REDHAT-1539237-0.pdf	not a PDF file	
+stress/batch5/batch5/REDHAT/REDHAT-1548930-0.pdf	document has no pages	
+stress/batch5/batch5/REDHAT/REDHAT-1549469-0.pdf	document has no pages	
+stress/batch5/batch5/REDHAT/REDHAT-1595689-0.pdf	password required	
+stress/batch5/batch5/REDHAT/REDHAT-1595693-0.pdf	password required	
+stress/batch5/batch5/REDHAT/REDHAT-1607186-0.pdf	document has no pages	
+stress/batch5/batch5/REDHAT/REDHAT-1609367-0.pdf	document has no pages	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-1144-0.pdf	password required	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-1192-0.pdf	password required	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-1430-0.pdf	document has no pages	MuPDF, Poppler
+stress/batch5/batch5/sumatrapdf/sumatrapdf-1431-0.pdf	document has no pages	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-1432-0.pdf	document has no pages	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-724-0.pdf	not a PDF file	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-979-0.pdf	document has no pages	
+stress/batch6/batch6/evince/evince-431-0.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-112-0.pdf	document has no pages	MuPDF, Poppler
+stress/batch6/batch6/poppler-gitlab/poppler-265-0.pdf	not a PDF file	
+stress/batch6/batch6/poppler-gitlab/poppler-732-0.pdf	document has no pages	Poppler
+stress/batch6/batch6/poppler-gitlab/poppler-733-0.pdf	document has no pages	
+stress/batch6/batch6/poppler-gitlab/poppler-814-0.tgz-3.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-814-0.tgz-4.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-814-0.tgz-5.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-814-0.tgz-9.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-814-1.tgz-3.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-814-1.tgz-4.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-814-1.tgz-5.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-814-1.tgz-9.pdf	password required	
+stress/batch6/batch6/poppler-gitlab/poppler-936-0.zip-0.pdf	not a PDF file	
+stress/batch6/batch6/poppler-gitlab/poppler-964-1.pdf	document has no pages	
+stress/batch6/batch6/poppler-gitlab/poppler-966-0.pdf	document has no pages	
+stress/batch6/batch6/poppler-gitlab/poppler-967-0.pdf	document has no pages	

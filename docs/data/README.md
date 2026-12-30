@@ -1,0 +1,19 @@
+# Data
+
+Raw output behind the tables in [benchmarks.md](../benchmarks.md) and [testing.md](../testing.md).
+Paths are relative to the directory with the corpora.
+
+| file                                                              | what it has                                                                                                                                                                                        |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `corpora.txt`, `cores.txt`, `alone.txt`, `lists.txt`, `files.txt` | `scripts/benchmark.sh`: whole corpora, with 1 to 8 cores, one document at a time, small documents, from file to file                                                                               |
+| `counters.txt`, `memory.txt`                                      | the same script: counters of the processor, speed of the memory                                                                                                                                    |
+| `profile.txt`, `functions-*.tsv`                                  | Go's profile, and counters for each function with at least 0.05% of the cycles                                                                                                                     |
+| `perdoc.txt`                                                      | each document by itself: one core, eight, and the bound                                                                                                                                            |
+| `commits.txt`                                                     | every version of the table in section 6, built and measured again                                                                                                                                  |
+| `last.tsv`                                                        | the last version side by side with the one whose numbers are published                                                                                                                             |
+| `process.txt`                                                     | start-up of the command                                                                                                                                                                            |
+| `tools.tsv`, `tools-*.txt`                                        | `scripts/compare-tools.sh`: other programs, and the documents of each class                                                                                                                        |
+| `native.txt`                                                      | the decoders against libtiff, jbig2dec, and OpenJPEG                                                                                                                                               |
+| `govdocs-*.txt`                                                   | documents that need no conversion, and small ones                                                                                                                                                  |
+| `pages.tsv`                                                       | every document in which a program saw a page change by more than 0.2% of its pixels, or another size or number of pages: what `bench/corpus` says about it. The last 87 are from the random sample |
+| `refused.tsv`                                                     | documents that are refused, and which other programs open them                                                                                                                                     |

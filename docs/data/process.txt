@@ -1,0 +1,24 @@
+## start 1
+              0.69 msec task-clock:u                                                            ( +-  0.12% )
+               261      page-faults:u                                                           ( +-  0.02% )
+       0.000695547 +- 0.000013920 seconds time elapsed  ( +-  2.00% )
+## one page 1 govdocs/000/000020.pdf
+              0.72 msec task-clock:u                                                            ( +-  0.48% )
+               154      page-faults:u                                                           ( +-  0.19% )
+       0.000791400 +- 0.000055956 seconds time elapsed  ( +-  7.07% )
+## start 2
+              0.69 msec task-clock:u                                                            ( +-  0.10% )
+               261      page-faults:u                                                           ( +-  0.02% )
+       0.000696832 +- 0.000013675 seconds time elapsed  ( +-  1.96% )
+## one page 2 govdocs/000/000020.pdf
+              0.71 msec task-clock:u                                                            ( +-  0.13% )
+               154      page-faults:u                                                           ( +-  0.18% )
+       0.000732215 +- 0.000009242 seconds time elapsed  ( +-  1.26% )
+## start 3
+              0.69 msec task-clock:u                                                            ( +-  0.11% )
+               261      page-faults:u                                                           ( +-  0.02% )
+       0.000700344 +- 0.000013289 seconds time elapsed  ( +-  1.90% )
+## one page 3 govdocs/000/000020.pdf
+              0.70 msec task-clock:u                                                            ( +-  0.12% )
+               154      page-faults:u                                                           ( +-  0.18% )
+       0.000719841 +- 0.000009101 seconds time elapsed  ( +-  1.26% )

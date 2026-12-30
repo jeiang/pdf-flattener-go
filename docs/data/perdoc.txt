@@ -1,0 +1,46 @@
+## govdocs
+1681 documents: one core 3.3516 s, eight 0.8241 s, an eighth 0.4190 s, or the longest chain 0.5235 s
+below 500µs: 1370 documents, one core 0.1263 s, eight 0.1092 s, bound 0.0218 s
+below 2ms: 132 documents, one core 0.1377 s, eight 0.0719 s, bound 0.0367 s
+below 10ms: 114 documents, one core 0.5268 s, eight 0.1465 s, bound 0.1062 s
+below 100ms: 60 documents, one core 1.5905 s, eight 0.3028 s, bound 0.2331 s
+below 1h0m0s: 5 documents, one core 0.9703 s, eight 0.1937 s, bound 0.1258 s
+govdocs/222/222222.pdf 155.069013ms 58.910528ms longest 23.883678ms object 84 /JBIG2Decode 374050 bytes
+govdocs/333/333697.pdf 164.650791ms 36.540215ms longest 7.080762ms object 183 /JBIG2Decode 69671 bytes
+govdocs/444/444160.pdf 311.161379ms 50.978605ms longest 5.727284ms object 99 /JBIG2Decode 57191 bytes
+govdocs/000/000187.pdf 65.575592ms 19.510091ms longest 6.853253ms object 661 /JBIG2Decode 84988 bytes
+govdocs/555/555144.pdf 37.133409ms 10.960994ms longest 6.468598ms object 41 /JBIG2Decode 75035 bytes
+govdocs/444/444971.pdf 77.424839ms 13.757677ms longest 0s
+govdocs/555/555782.pdf 30.526654ms 7.810894ms longest 0s
+govdocs/222/222046.pdf 169.932119ms 23.941407ms longest 0s
+govdocs/555/555731.pdf 90.025707ms 17.471871ms longest 15.025824ms object 476 /CCITTFaxDecode 21669 bytes
+govdocs/333/333524.pdf 2.623585ms 2.626314ms longest 0s
+govdocs/111/111778.pdf 169.535882ms 23.295443ms longest 0s
+govdocs/777/777042.pdf 14.43959ms 4.492297ms longest 2.536816ms object 31 /JBIG2Decode 26788 bytes
+govdocs/000/000142.pdf 13.258071ms 3.423077ms longest 0s
+govdocs/777/777916.pdf 24.118266ms 4.717135ms longest 0s
+govdocs/555/555558.pdf 88.515831ms 12.739547ms longest 0s
+PASS
+## ccmain/0000
+996 documents: one core 3.2770 s, eight 0.6334 s, an eighth 0.4096 s, or the longest chain 0.4483 s
+below 500µs: 873 documents, one core 0.0656 s, eight 0.0589 s, bound 0.0104 s
+below 2ms: 55 documents, one core 0.0553 s, eight 0.0329 s, bound 0.0088 s
+below 10ms: 43 documents, one core 0.1870 s, eight 0.0648 s, bound 0.0396 s
+below 100ms: 20 documents, one core 0.7826 s, eight 0.1681 s, bound 0.1163 s
+below 1h0m0s: 5 documents, one core 2.1866 s, eight 0.3087 s, bound 0.2733 s
+ccmain/0000/0000315.pdf 1.549165927s 212.67403ms longest 0s
+ccmain/0000/0000425.pdf 74.662777ms 19.200314ms longest 5.983342ms object 383 /JBIG2Decode 70680 bytes
+ccmain/0000/0000231.pdf 171.820655ms 27.726031ms longest 2.806743ms object 742 /JBIG2Decode 31735 bytes
+ccmain/0000/0000155.pdf 153.580271ms 25.354904ms longest 0s
+ccmain/0000/0000215.pdf 50.955746ms 14.080353ms longest 8.23191ms object 149 [/JBIG2Decode] 67398 bytes
+ccmain/0000/0000591.pdf 50.264464ms 11.510749ms longest 0s
+ccmain/0000/0000849.pdf 64.387897ms 12.599948ms longest 0s
+ccmain/0000/0000490.pdf 58.627653ms 11.809095ms longest 0s
+ccmain/0000/0000078.pdf 70.16571ms 12.809736ms longest 0s
+ccmain/0000/0000333.pdf 4.654545ms 4.256509ms longest 0s
+ccmain/0000/0000756.pdf 42.464079ms 8.565277ms longest 0s
+ccmain/0000/0000522.pdf 65.517876ms 11.054143ms longest 0s
+ccmain/0000/0000120.pdf 21.027647ms 5.16219ms longest 0s
+ccmain/0000/0000337.pdf 133.103131ms 18.650849ms longest 2.579915ms object 158 /JBIG2Decode 25690 bytes
+ccmain/0000/0000364.pdf 49.58959ms 8.093461ms longest 144.249µs object 25 /CCITTFaxDecode 20401 bytes
+PASS

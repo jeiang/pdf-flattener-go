@@ -1,0 +1,175 @@
+## 631a666
+1681 documents, 47150 pages, 1121.1 MB in, 1176.3 MB out
+2.5951 s, 432 MB/s in, 648 documents/s, 18169 pages/s
+per round: user 19.3248 s, kernel 0.0701 s, 533134 allocations, 3133.9 MB allocated, 7 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12251.0 MB out
+15.0720 s, 808 MB/s in, 528 documents/s, 7519 pages/s
+per round: user 112.7078 s, kernel 2.2571 s, 8644169 allocations, 31775.3 MB allocated, 2 collections in all
+## 882a170
+1681 documents, 47150 pages, 1121.1 MB in, 1179.1 MB out
+2.6351 s, 425 MB/s in, 638 documents/s, 17893 pages/s
+per round: user 19.5117 s, kernel 0.0602 s, 570022 allocations, 3153.1 MB allocated, 7 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12347.2 MB out
+15.1804 s, 802 MB/s in, 524 documents/s, 7466 pages/s
+per round: user 114.2364 s, kernel 1.9070 s, 11984100 allocations, 32204.1 MB allocated, 2 collections in all
+## 7b17897
+1681 documents, 47150 pages, 1121.1 MB in, 1179.1 MB out
+2.5972 s, 432 MB/s in, 647 documents/s, 18154 pages/s
+per round: user 19.3874 s, kernel 0.0559 s, 570013 allocations, 3186.2 MB allocated, 7 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12347.2 MB out
+15.1673 s, 803 MB/s in, 525 documents/s, 7472 pages/s
+per round: user 112.9792 s, kernel 2.2509 s, 11982937 allocations, 31514.1 MB allocated, 2 collections in all
+## a75dfa2
+1681 documents, 47150 pages, 1121.1 MB in, 1179.1 MB out
+2.4077 s, 466 MB/s in, 698 documents/s, 19583 pages/s
+per round: user 17.9939 s, kernel 0.0710 s, 570060 allocations, 3186.2 MB allocated, 7 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12347.2 MB out
+11.8232 s, 1030 MB/s in, 673 documents/s, 9586 pages/s
+per round: user 87.5044 s, kernel 2.2562 s, 11982812 allocations, 31808.3 MB allocated, 2 collections in all
+## d3b7e26
+1681 documents, 47150 pages, 1121.1 MB in, 1179.1 MB out
+1.5303 s, 733 MB/s in, 1098 documents/s, 30810 pages/s
+per round: user 12.0097 s, kernel 0.0683 s, 570626 allocations, 3175.4 MB allocated, 7 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12347.2 MB out
+11.3105 s, 1077 MB/s in, 704 documents/s, 10020 pages/s
+per round: user 83.8576 s, kernel 2.1233 s, 11984463 allocations, 32048.8 MB allocated, 2 collections in all
+## c040781
+1681 documents, 47150 pages, 1121.1 MB in, 1179.1 MB out
+1.5331 s, 731 MB/s in, 1096 documents/s, 30755 pages/s
+per round: user 12.0158 s, kernel 0.0629 s, 570384 allocations, 3168.8 MB allocated, 7 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12347.2 MB out
+11.2377 s, 1084 MB/s in, 708 documents/s, 10085 pages/s
+per round: user 83.6536 s, kernel 2.2107 s, 11984864 allocations, 32060.6 MB allocated, 2 collections in all
+## fa6bb87
+1681 documents, 47150 pages, 1121.1 MB in, 1179.1 MB out
+1.4268 s, 786 MB/s in, 1178 documents/s, 33045 pages/s
+per round: user 11.2583 s, kernel 0.0612 s, 570378 allocations, 3190.6 MB allocated, 7 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12347.2 MB out
+9.2808 s, 1313 MB/s in, 858 documents/s, 12212 pages/s
+per round: user 67.5953 s, kernel 2.1347 s, 11985487 allocations, 32622.2 MB allocated, 2 collections in all
+## e66f37e
+1681 documents, 47150 pages, 1121.1 MB in, 1131.9 MB out
+1.0597 s, 1058 MB/s in, 1586 documents/s, 44495 pages/s
+per round: user 8.3200 s, kernel 0.0554 s, 584118 allocations, 3251.6 MB allocated, 9 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12189.5 MB out
+8.1231 s, 1500 MB/s in, 980 documents/s, 13952 pages/s
+per round: user 58.9653 s, kernel 2.1651 s, 12001333 allocations, 31102.9 MB allocated, 2 collections in all
+## a4c1811
+1681 documents, 47150 pages, 1121.1 MB in, 1130.4 MB out
+0.8483 s, 1322 MB/s in, 1982 documents/s, 55580 pages/s
+per round: user 6.5987 s, kernel 0.0613 s, 607576 allocations, 3563.8 MB allocated, 9 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12183.3 MB out
+7.7087 s, 1580 MB/s in, 1033 documents/s, 14702 pages/s
+per round: user 55.7054 s, kernel 2.2890 s, 12018032 allocations, 31010.6 MB allocated, 2 collections in all
+## 48c8550
+1681 documents, 47150 pages, 1121.1 MB in, 1130.4 MB out
+0.8013 s, 1399 MB/s in, 2098 documents/s, 58841 pages/s
+per round: user 6.2840 s, kernel 0.0523 s, 556810 allocations, 1890.3 MB allocated, 4 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12183.3 MB out
+7.0728 s, 1722 MB/s in, 1126 documents/s, 16024 pages/s
+per round: user 53.0559 s, kernel 1.3171 s, 10446989 allocations, 18483.5 MB allocated, 1 collections in all
+## 5735273
+1681 documents, 47150 pages, 1121.1 MB in, 1130.4 MB out
+0.8054 s, 1392 MB/s in, 2087 documents/s, 58539 pages/s
+per round: user 6.3796 s, kernel 0.0516 s, 937084 allocations, 2033.0 MB allocated, 5 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12184.0 MB out
+7.5140 s, 1621 MB/s in, 1059 documents/s, 15083 pages/s
+per round: user 55.5252 s, kernel 2.1912 s, 17822707 allocations, 27130.0 MB allocated, 1 collections in all
+## c75efd0
+1681 documents, 47150 pages, 1121.1 MB in, 1130.4 MB out
+0.7674 s, 1461 MB/s in, 2190 documents/s, 61441 pages/s
+per round: user 6.0748 s, kernel 0.0538 s, 580553 allocations, 1302.7 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12184.0 MB out
+6.2383 s, 1953 MB/s in, 1276 documents/s, 18167 pages/s
+per round: user 48.6993 s, kernel 0.8124 s, 10778508 allocations, 10562.5 MB allocated, 0 collections in all
+## 899684a
+1681 documents, 47150 pages, 1121.1 MB in, 1130.5 MB out
+0.7587 s, 1478 MB/s in, 2216 documents/s, 62143 pages/s
+per round: user 6.0250 s, kernel 0.0574 s, 450965 allocations, 1300.7 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12186.2 MB out
+6.2534 s, 1948 MB/s in, 1273 documents/s, 18123 pages/s
+per round: user 48.6082 s, kernel 0.9732 s, 8321901 allocations, 10940.4 MB allocated, 0 collections in all
+## 7675024
+1681 documents, 47150 pages, 1121.1 MB in, 1130.5 MB out
+0.7500 s, 1495 MB/s in, 2241 documents/s, 62869 pages/s
+per round: user 5.9683 s, kernel 0.0481 s, 451424 allocations, 1316.0 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12186.2 MB out
+6.2293 s, 1955 MB/s in, 1278 documents/s, 18194 pages/s
+per round: user 48.4403 s, kernel 0.9785 s, 8327446 allocations, 11235.6 MB allocated, 0 collections in all
+## 13c40d9
+1681 documents, 47150 pages, 1121.1 MB in, 1130.5 MB out
+0.7011 s, 1599 MB/s in, 2398 documents/s, 67251 pages/s
+per round: user 5.5780 s, kernel 0.0554 s, 457404 allocations, 1349.9 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12186.2 MB out
+5.1272 s, 2376 MB/s in, 1553 documents/s, 22104 pages/s
+per round: user 39.7638 s, kernel 0.9366 s, 8389366 allocations, 11208.8 MB allocated, 0 collections in all
+## dc4073a
+1681 documents, 47150 pages, 1121.1 MB in, 1130.5 MB out
+0.5651 s, 1984 MB/s in, 2974 documents/s, 83430 pages/s
+per round: user 4.4547 s, kernel 0.0587 s, 462021 allocations, 1296.5 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12186.2 MB out
+4.7879 s, 2544 MB/s in, 1663 documents/s, 23671 pages/s
+per round: user 36.9265 s, kernel 1.0540 s, 8428728 allocations, 11237.2 MB allocated, 0 collections in all
+## d94e8df
+1681 documents, 47150 pages, 1121.1 MB in, 1130.5 MB out
+0.5570 s, 2013 MB/s in, 3018 documents/s, 84656 pages/s
+per round: user 4.4006 s, kernel 0.0597 s, 461957 allocations, 1319.7 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12186.2 MB out
+4.7562 s, 2561 MB/s in, 1674 documents/s, 23829 pages/s
+per round: user 36.7485 s, kernel 1.0147 s, 8436197 allocations, 11475.9 MB allocated, 0 collections in all
+## d5447ab
+1681 documents, 47150 pages, 1121.1 MB in, 1130.5 MB out
+0.5151 s, 2176 MB/s in, 3263 documents/s, 91529 pages/s
+per round: user 4.0650 s, kernel 0.0586 s, 465226 allocations, 1341.2 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12186.2 MB out
+4.6852 s, 2600 MB/s in, 1699 documents/s, 24190 pages/s
+per round: user 36.1689 s, kernel 1.0198 s, 8441637 allocations, 11221.4 MB allocated, 0 collections in all
+## fb03397
+1681 documents, 47150 pages, 1121.1 MB in, 1131.3 MB out
+0.5116 s, 2191 MB/s in, 3286 documents/s, 92162 pages/s
+per round: user 4.0471 s, kernel 0.0599 s, 451440 allocations, 1293.3 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12186.2 MB out
+4.6231 s, 2635 MB/s in, 1722 documents/s, 24515 pages/s
+per round: user 35.7301 s, kernel 0.9492 s, 8162560 allocations, 10546.5 MB allocated, 0 collections in all
+## 2b9618c
+1681 documents, 47150 pages, 1121.1 MB in, 1130.7 MB out
+0.4806 s, 2333 MB/s in, 3498 documents/s, 98115 pages/s
+per round: user 3.7961 s, kernel 0.0644 s, 451201 allocations, 1300.4 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12181.6 MB out
+4.5241 s, 2693 MB/s in, 1760 documents/s, 25051 pages/s
+per round: user 34.7883 s, kernel 1.1127 s, 8172845 allocations, 10859.9 MB allocated, 0 collections in all
+## 0dc7420
+1681 documents, 47150 pages, 1121.1 MB in, 1130.7 MB out
+0.4824 s, 2324 MB/s in, 3485 documents/s, 97750 pages/s
+per round: user 3.8211 s, kernel 0.0624 s, 452787 allocations, 1300.4 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12181.6 MB out
+4.4768 s, 2721 MB/s in, 1778 documents/s, 25316 pages/s
+per round: user 34.4403 s, kernel 0.9625 s, 8166353 allocations, 10360.9 MB allocated, 0 collections in all
+## 94b7af0
+1681 documents, 47150 pages, 1121.1 MB in, 1130.7 MB out
+0.4767 s, 2352 MB/s in, 3527 documents/s, 98917 pages/s
+per round: user 3.7670 s, kernel 0.0597 s, 451129 allocations, 1265.5 MB allocated, 3 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12181.6 MB out
+4.3741 s, 2785 MB/s in, 1820 documents/s, 25910 pages/s
+per round: user 33.7473 s, kernel 0.9247 s, 8162335 allocations, 10017.9 MB allocated, 0 collections in all
+## 506db34
+1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
+0.4666 s, 2403 MB/s in, 3603 documents/s, 101057 pages/s
+per round: user 3.6831 s, kernel 0.0538 s, 386751 allocations, 727.1 MB allocated, 1 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12183.0 MB out
+4.2423 s, 2871 MB/s in, 1877 documents/s, 26715 pages/s
+per round: user 32.6679 s, kernel 0.8907 s, 7099814 allocations, 9536.0 MB allocated, 0 collections in all
+## 982dc4e
+1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
+0.4665 s, 2403 MB/s in, 3604 documents/s, 101078 pages/s
+per round: user 3.6830 s, kernel 0.0508 s, 387310 allocations, 716.6 MB allocated, 2 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12183.0 MB out
+4.1702 s, 2921 MB/s in, 1909 documents/s, 27177 pages/s
+per round: user 32.1972 s, kernel 0.8940 s, 7095990 allocations, 9232.9 MB allocated, 0 collections in all
+## 8c9d616
+1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
+0.4635 s, 2419 MB/s in, 3627 documents/s, 101727 pages/s
+per round: user 3.6622 s, kernel 0.0463 s, 387264 allocations, 734.4 MB allocated, 1 collections in all
+7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
+4.1615 s, 2927 MB/s in, 1913 documents/s, 27234 pages/s
+per round: user 32.2046 s, kernel 0.7985 s, 7093900 allocations, 9052.2 MB allocated, 0 collections in all

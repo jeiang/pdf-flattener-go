@@ -1,0 +1,43 @@
+## taskset -c 1 speed -n 20 -j 1 -workers 1 -out flattened -list govdocs-small.txt
+869 documents, 7906 pages, 63.9 MB in, 54.9 MB out
+0.1162 s, 550 MB/s in, 7475 documents/s, 68009 pages/s
+per round: user 0.0820 s, kernel 0.0368 s, 60977 allocations, 29.5 MB allocated, 95 collections in all
+best times of the documents: 0.1105 s in all
+
+## speed -n 5 -j 8 -workers 8 -out flattened govdocs
+1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
+0.5200 s, 2156 MB/s in, 3233 documents/s, 90675 pages/s
+per round: user 3.6298 s, kernel 0.5009 s, 428844 allocations, 587.1 MB allocated, 7 collections in all
+
+## taskset -c 1 speed -floor -n 20 -j 1 -workers 1 -out flattened -list govdocs-small.txt
+869 documents, 0 pages, 63.9 MB in, 54.9 MB out
+0.0285 s, 2244 MB/s in, 30505 documents/s, 0 pages/s
+per round: user 0.0020 s, kernel 0.0288 s, 5992 allocations, 1.1 MB allocated, 0 collections in all
+best times of the documents: 0.0265 s in all
+
+## speed -floor -n 5 -j 8 -workers 8 -out flattened govdocs
+1681 documents, 0 pages, 1121.1 MB in, 1130.8 MB out
+0.0991 s, 11316 MB/s in, 16967 documents/s, 0 pages/s
+per round: user 0.0078 s, kernel 0.7608 s, 11726 allocations, 160.8 MB allocated, 0 collections in all
+
+## taskset -c 1 speed -n 20 -j 1 -workers 1 -out flattened -list govdocs-small.txt
+869 documents, 7906 pages, 63.9 MB in, 54.9 MB out
+0.1384 s, 462 MB/s in, 6277 documents/s, 57108 pages/s
+per round: user 0.0827 s, kernel 0.0947 s, 60977 allocations, 29.5 MB allocated, 98 collections in all
+best times of the documents: 0.1371 s in all
+
+## speed -n 5 -j 8 -workers 8 -out flattened govdocs
+1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
+0.6023 s, 1861 MB/s in, 2791 documents/s, 78286 pages/s
+per round: user 3.7089 s, kernel 0.8191 s, 429601 allocations, 622.2 MB allocated, 7 collections in all
+
+## taskset -c 1 speed -floor -n 20 -j 1 -workers 1 -out flattened -list govdocs-small.txt
+869 documents, 0 pages, 63.9 MB in, 54.9 MB out
+0.0957 s, 668 MB/s in, 9084 documents/s, 0 pages/s
+per round: user 0.0032 s, kernel 0.0813 s, 7730 allocations, 1.4 MB allocated, 0 collections in all
+best times of the documents: 0.0848 s in all
+
+## speed -floor -n 5 -j 8 -workers 8 -out flattened govdocs
+1681 documents, 0 pages, 1121.1 MB in, 1130.8 MB out
+0.2997 s, 3741 MB/s in, 5609 documents/s, 0 pages/s
+per round: user 0.0192 s, kernel 1.1576 s, 15087 allocations, 162.7 MB allocated, 0 collections in all
