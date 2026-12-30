@@ -443,6 +443,16 @@ func TestNext(t *testing.T) {
 			checkNext(t, &d, region.Put(src[:len(src)/2]), p, 1<<30)
 		}
 	}
+	// Blank rows take a bit each, so shortly before the end they can be all that the reader holds.
+	for i := range 1000 {
+		want := slices.Concat(bytes.Repeat([]byte{15}, i%10), make([]byte, i/10), []byte{15})
+		p := Params{K: -1, Columns: 8, Rows: len(want), BlackIs1: true}
+		src := encode(want, p.Columns, false, rand.New(rand.NewPCG(1, 2)))
+		src = src[:len(src)-3] // not all data ends with a code that says so
+		if got, _, err := d.Decode(nil, src, p, 1<<20); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%d blank rows below %d others: %x, %v", i/10, i%10, got, err)
+		}
+	}
 	for seed := range uint64(3000) {
 		rng := rand.New(rand.NewPCG(seed, 7))
 		columns, count := 1+rng.IntN(1<<(1+rng.IntN(11))), 1+rng.IntN(60)

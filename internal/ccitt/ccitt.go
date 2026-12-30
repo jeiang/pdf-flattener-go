@@ -112,7 +112,7 @@ func (d *Decoder) refill() {
 }
 
 func (d *Decoder) skip(n uint) {
-	if n > d.n {
+	if n >= d.n { // which can be 64
 		d.buf, d.n = 0, 0
 		return
 	}
