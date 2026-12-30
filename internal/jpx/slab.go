@@ -24,7 +24,7 @@ type Decoding struct {
 	finished []atomic.Bool // by slab
 	low      atomic.Int64  // the first slab that is not finished
 	damaged  atomic.Bool
-	begun    atomic.Int64 // the last slab that a reader works on
+	orders   []order      // by row of tiles
 	left     atomic.Int64 // samples whose code-blocks nobody has taken yet
 	readers  atomic.Int64
 
@@ -37,6 +37,16 @@ type slot struct {
 	taken, ready atomic.Bool
 	t            atomic.Pointer[tile] // nil if it cannot be read, or is not needed any more
 }
+
+// order has the rows of code-blocks in a row of tiles, those first that the image needs first.
+type order struct {
+	once sync.Once
+	rows []place
+	next atomic.Int64 // in those before it, no code-block is left to decode
+}
+
+// place is a row of code-blocks, by the number of its sub-band among those of a reader.
+type place struct{ band, row int32 }
 
 // blockRow is a row of code-blocks of one sub-band.
 type blockRow struct {
@@ -82,7 +92,7 @@ func (im *Image) Open(form Form, height, rows int) *Decoding {
 }
 
 func (im *Image) open(form Form, height, rows int) *Decoding {
-	d := &Decoding{im: im, form: form, height: height, rows: rows, tiles: make([]slot, len(im.cs.tiles))}
+	d := &Decoding{im: im, form: form, height: height, rows: rows, tiles: make([]slot, len(im.cs.tiles)), orders: make([]order, im.cs.down)}
 	if im.cs.down == 1 && rows%codeRows == 0 {
 		d.skew = (skewed + height - 1) / height * height
 	}
@@ -299,15 +309,6 @@ func (c *tileComp) reaches(list []reach, from int) []reach {
 	return list
 }
 
-// until returns the end of the rows that the sub-bands of resolution r need to have for
-// the component to yield those up to the given one.
-func (c *tileComp) until(r, last, limit int) int {
-	for k := c.levels; k >= max(r, 1); k-- {
-		last = min((last+c.margin())|1, c.res[k].y1-1) >> 1
-	}
-	return min(last+1, limit)
-}
-
 // margin returns the number of lifting steps, of which each looks at the next row.
 func (c *tileComp) margin() int {
 	if c.reversible {
@@ -349,7 +350,6 @@ type Reader struct {
 	reach []reach
 	jobs  []job
 	size  int // samples in the jobs, of which empty ones count less
-	ahead place
 }
 
 var readers = sync.Pool{New: func() any { return new(Reader) }}
@@ -397,8 +397,6 @@ func (r *Reader) Close() {
 func (r *Reader) Slab(i int, emit func(*Strip)) {
 	dec, im, s := r.dec, r.dec.im, &r.strip
 	r.slab = i
-	for last := dec.begun.Load(); last < int64(i) && !dec.begun.CompareAndSwap(last, int64(i)); last = dec.begun.Load() {
-	}
 	s.Y, s.Rows = dec.top(i), 0
 	bottom := dec.top(i + 1)
 	for y := s.Y; y < bottom; {
@@ -459,7 +457,7 @@ func (r *Reader) Help() {
 		t.eachBand(func(c, level int, bd *band) {
 			b := r.band(t, c, level, bd, bd.y0)
 			for k := range bd.rows {
-				b.y = max(bd.y0, (bd.y0>>b.res.cbh+k)<<b.res.cbh)
+				b.y = b.first(k)
 				for {
 					if row := bd.rows[k].Load(); row != nil && int(row.next.Load()) >= b.blocks {
 						break
@@ -491,7 +489,7 @@ func (r *Reader) Help() {
 // begin prepares the tiles of row n to yield the rows of the image from y on.
 func (r *Reader) begin(n, y int) {
 	r.d.slab.Free()
-	r.n, r.ahead = n, place{slab: r.slab}
+	r.n = n
 	im := r.dec.im
 	tiles := r.dec.tiles[n*len(r.open):]
 	for col := range r.open {
@@ -530,6 +528,31 @@ func (r *Reader) begin(n, y int) {
 		}
 		r.comps[col] = r.rows[at:]
 	}
+	o := &r.dec.orders[n]
+	o.once.Do(func() { o.rows = r.order() })
+}
+
+// order returns the rows of code-blocks in the open tiles, those first that the image needs
+// first.
+func (r *Reader) order() []place {
+	var places []place
+	var keys []uint64 // the row of the reference grid that needs each of them, and its number
+	for i := range r.bands {
+		b := &r.bands[i]
+		c := &b.t.comps[b.comp]
+		half := c.levels + 1 - max(b.level, 1) // so many times
+		for k := range b.band.rows {
+			y := b.first(k)<<half - c.margin()*(1<<half-1)
+			keys = append(keys, uint64(max(y, c.y0)*r.dec.im.Components[b.comp].dy)<<32|uint64(len(places)))
+			places = append(places, place{int32(i), int32(k)})
+		}
+	}
+	slices.Sort(keys)
+	sorted := make([]place, len(places))
+	for i, k := range keys {
+		sorted[i] = places[uint32(k)]
+	}
+	return sorted
 }
 
 // band returns what yields the rows of a sub-band from the given one on.
@@ -579,23 +602,14 @@ func (r *Reader) source(t *tile, i, from int) (src source) {
 	return src
 }
 
-// needs returns the end of the rows that the image needs up to row y.
-func (b *bandRows) needs(y int) int {
-	c := &b.t.comps[b.comp]
-	return c.until(b.level, b.r.dec.im.compRow(b.comp, c, y), b.band.y1)
-}
-
-// share finds out which rows of the sub-bands the slab needs, and which the next one, too.
+// share finds out which rows of the sub-bands the next slab needs, too, and which is the last
+// one that this slab does.
 func (r *Reader) share() {
 	im := r.dec.im
 	end := r.dec.top(r.slab + 1)
 	last := im.tileTop(r.n+1) <= end
-	if r.ahead.slab < r.slab {
-		r.ahead = place{slab: r.slab}
-	}
 	for i := range r.bands {
 		b := &r.bands[i]
-		b.until = b.needs(end - 1)
 		if last {
 			b.after = math.MaxInt
 			continue

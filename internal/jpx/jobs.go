@@ -57,43 +57,20 @@ func (r *Reader) enough() int {
 	return mostWork
 }
 
-// work decodes code-blocks that are left: those of b.cur, then others that will be needed.
-// It returns false if there are none.
-func (r *Reader) work(b *bandRows) bool {
+// work decodes code-blocks of the open tiles that are left, those first that the image needs
+// first, for few rows to be in memory. It returns false if there are none.
+func (r *Reader) work() bool {
 	defer r.settle()
-	enough := r.enough()
-	if r.take(b, enough) {
-		r.look(enough)
+	enough, o := r.enough(), &r.dec.orders[r.n]
+	for i := o.next.Load(); int(i) < len(o.rows) && r.size < enough; i++ {
+		b := r.bands[o.rows[i].band]
+		b.y = b.first(int(o.rows[i].row))
+		if b.open(); r.take(&b, enough) {
+			o.next.CompareAndSwap(i, i+1)
+		}
 	}
 	r.d.decode(r.jobs)
 	return len(r.jobs) > 0
-}
-
-// place is how far a reader has come with looking for code-blocks: all those are taken that
-// slabs before this one need, and this one in the sub-bands before the given one, and in that
-// one before row y.
-type place struct{ slab, band, y int }
-
-// look adds jobs until they are enough, first for the rest of the slab, then for those that
-// no reader has begun with.
-func (r *Reader) look(enough int) {
-	im, d, at := r.dec.im, r.dec, &r.ahead
-	for d.top(at.slab) < min(im.Height, im.tileTop(r.n+1)) {
-		for ; at.band < len(r.bands); at.band, at.y = at.band+1, 0 {
-			b := r.bands[at.band]
-			until := b.until
-			if at.slab != r.slab {
-				until = b.needs(d.top(at.slab+1) - 1)
-			}
-			for b.y = max(b.end, at.y); b.y < until; b.y = b.end {
-				if b.open(); !r.take(&b, enough) {
-					return
-				}
-				at.y = b.end
-			}
-		}
-		*at = place{slab: max(at.slab, int(d.begun.Load())) + 1}
-	}
 }
 
 // take adds code-blocks of b.cur to the jobs until they are enough. It returns true if none

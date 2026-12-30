@@ -69,7 +69,6 @@ type bandRows struct {
 	cur         *blockRow
 	top, end    int // the rows in cur
 	after       int // first row that is for the next slab, too
-	until       int // end of the rows for this slab
 }
 
 func (b *bandRows) next() []int32 {
@@ -86,13 +85,18 @@ func (b *bandRows) load() {
 		b.r.dec.leave(b.r.slab, b.band, b.place(b.y))
 	}
 	b.open()
-	for !b.cur.ready.Load() && b.r.work(b) {
+	for !b.cur.ready.Load() && b.r.work() {
 	}
 	await(&b.cur.ready)
 }
 
 // place returns the number of the row of code-blocks that has row y.
 func (b *bandRows) place(y int) int { return y>>b.res.cbh - b.band.y0>>b.res.cbh }
+
+// first returns the first row in row k of the code-blocks.
+func (b *bandRows) first(k int) int {
+	return max(b.band.y0, (b.band.y0>>b.res.cbh+k)<<b.res.cbh)
+}
 
 // open turns to the row of code-blocks that has row b.y.
 func (b *bandRows) open() {
