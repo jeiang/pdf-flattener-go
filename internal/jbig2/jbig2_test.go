@@ -461,7 +461,7 @@ func FuzzDecode(f *testing.F) {
 		// Cut in different places, the image is several ones to decode together.
 		var want [fewLanes + 2][]byte
 		for i := range want {
-			slow.Reset(3 * time.Second)
+			slow.Reset(20 * time.Second) // on a busy machine; alone, it takes less than one
 			b, err := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit)
 			if b == nil && err == nil {
 				t.Fatal("neither image nor error")

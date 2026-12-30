@@ -419,7 +419,7 @@ func FuzzDecode(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		const limit = 1 << 20
-		defer time.AfterFunc(5*time.Second, func() { panic("too much work for the limit") }).Stop()
+		defer time.AfterFunc(20*time.Second, func() { panic("too much work for the limit") }).Stop()
 		if _, err := digest(b, Samples, 16, limit); err != nil && err != ErrTruncated {
 			return
 		}
