@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
@@ -15,6 +16,7 @@ const (
 	maxPrecincts = 1 << 18 // precincts beyond one for each byte of data, shared by the tiles
 	maxIdle      = 1 << 24 // packets to go over again, shared by the tiles
 	usualBlocks  = 1 << 14 // code-blocks that there is memory for from the start
+	keptBytes    = 1 << 20 // that a tile may have for the next image to use it
 )
 
 // block is the state of a code-block between packets.
@@ -112,10 +114,17 @@ func (t *tile) recycle() {
 		pool.Put(t.data)
 	}
 	*t = tile{comps: t.comps, rows: t.rows}
+	kept := 8 * cap(t.rows)
 	for i := range t.comps {
-		t.comps[i].compParams = nil
+		c := &t.comps[i]
+		c.compParams = nil
+		for r := range c.res {
+			kept += int(unsafe.Sizeof(resolution{})) + 3*int(unsafe.Sizeof(band{})) + cap(c.res[r].precincts)*int(unsafe.Sizeof(precinct{}))
+		}
 	}
-	tiles.Put(t)
+	if kept <= keptBytes {
+		tiles.Put(t)
+	}
 }
 
 func grow[T any](s []T, n int) []T {

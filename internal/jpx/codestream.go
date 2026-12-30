@@ -467,11 +467,18 @@ func (cs *codestream) levels(p *params) int {
 // memory returns about how many bytes it takes to know where everything is in the tiles that
 // are in memory at the same time, if these are as p says.
 func (cs *codestream) memory(p *params) int {
-	const perPrecinct, perBlock = int(unsafe.Sizeof(precinct{})), int(unsafe.Sizeof(block{}) + 3*unsafe.Sizeof(node{}))
-	n := 0
+	const (
+		perPrecinct = int(unsafe.Sizeof(precinct{}))
+		perBlock    = int(unsafe.Sizeof(block{}) + unsafe.Sizeof(piece{}) + 3*unsafe.Sizeof(node{}))
+		perBand     = int(unsafe.Sizeof(band{}))
+		perLevel    = int(unsafe.Sizeof(resolution{}))
+		perComp     = int(unsafe.Sizeof(tileComp{}))
+	)
+	n := 3 << 10 // the pool has nothing smaller for the blocks, their pieces, and the nodes
 	for i := range p.comps {
 		c, sc := &p.comps[i], cs.comps[i]
 		w, h := min(cs.tw, cs.x1-cs.x0)/sc.dx, min(cs.th, cs.y1-cs.y0)/sc.dy
+		n += perComp
 		for r := range c.levels + 1 {
 			// Sub-bands are half as large as their resolution, except for the lowest one.
 			bands, half := 3, uint(1)
@@ -480,6 +487,7 @@ func (cs *codestream) memory(p *params) int {
 			}
 			down, ppx, ppy := uint(c.levels-r), uint(c.precincts[r]&15), uint(c.precincts[r]>>4)
 			cbw, cbh := min(uint(c.cbw), ppx-half)+down+half, min(uint(c.cbh), ppy-half)+down+half
+			n += perLevel + perBand*bands
 			n += perPrecinct * (w>>(down+ppx) + 1) * (h>>(down+ppy) + 1)
 			n += perBlock * bands * (w>>cbw + 1) * (h>>cbh + 1)
 		}

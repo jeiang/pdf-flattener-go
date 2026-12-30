@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
@@ -446,7 +447,9 @@ func (r *Reader) Close() {
 	clear(r.strip.Planes)
 	clear(r.strip.Floats)
 	r.dec = nil
-	readers.Put(r)
+	if cap(r.bands)*int(unsafe.Sizeof(bandRows{})) <= keptBytes {
+		readers.Put(r)
+	}
 }
 
 // Slab calls emit with the strips of slab i. Going on with the next one is a bit faster
