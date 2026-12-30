@@ -29,10 +29,11 @@ type Options struct {
 
 	// MaxStream bounds the bytes a single stream or image may decode to, against
 	// inputs that unpack to far more than they are worth. Those that would take more
-	// stay as they are, only lossless JPEG 2000 images become JPEG instead. While it
-	// is converted, one can need four times as much memory. A document that takes more
-	// than this plus 64 times its size in all, for what is kept in memory and in the
-	// result, fails with ErrTooLarge. 0 means 1 GiB.
+	// stay as they are, only lossless JPEG 2000 images become JPEG instead. A document
+	// fails with ErrTooLarge if it has to keep more than this plus 4 times its size in
+	// memory, or if what it decodes to and the result exceed this plus 32 times its size.
+	// While large streams are converted, all of them together can take three times as much
+	// memory in addition. 0 means 256 MiB.
 	MaxStream int
 }
 
@@ -102,7 +103,7 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	src = src[:len(src):len(src)]
 	limit := o.MaxStream
 	if limit <= 0 {
-		limit = 1 << 30
+		limit = 1 << 28
 	}
 	limit = min(limit, 1<<40)
 	d := &doc{data: src, limit: limit, screen: o.Screen}

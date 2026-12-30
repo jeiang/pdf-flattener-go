@@ -31,7 +31,7 @@ buf, r, err := flatten.Append(buf[:0], in, flatten.Options{})        // into mem
 | `Password`  | user or owner password of an encrypted document                                                                                                                                                                               |
 | `Screen`    | keep what a viewer shows. Otherwise the result is what the document prints as, which can differ in annotations and layers                                                                                                     |
 | `Workers`   | most goroutines for one document, by default as many as are worth it                                                                                                                                                          |
-| `MaxStream` | most bytes that one stream or image may unpack to, by default 1 GiB. Larger ones stay as they are, with [exceptions](docs/design.md#harmful-files) for JBIG2 and JPEG 2000. Lower it, and `Workers`, for files from strangers |
+| `MaxStream` | most bytes that one stream or image may unpack to, by default 256 MiB. Larger ones stay as they are, except that lossless JPEG 2000 becomes JPEG. It also limits the [memory](docs/design.md#harmful-files) for a document |
 
 The `Report` says how many pages and objects there are, whether the table of objects was damaged and
 made anew, whether the document was encrypted, how many fields and comments have text that no font
@@ -52,10 +52,9 @@ go build ./cmd/pdfflatten
 - **Damaged files**: of 47,525 documents of all kinds, 47,109 come out as sound documents. The
   others need a password, are encrypted in a way that is not supported, have no pages, or are no
   PDF.
-- **Hostile files**: no input may crash the program that uses the library, and memory and output are
-  limited by `MaxStream` and the size of the file. Time is not, and a running call cannot be
-  cancelled. If that matters, run it in a process that you can end
-  ([more](docs/design.md#harmful-files)).
+- **Hostile files**: no input may crash the program that uses the library. Memory, output, and time
+  are limited by `MaxStream` and the size of the file ([more](docs/design.md#harmful-files)). A
+  running call cannot be cancelled.
 - **Not supported**: encryption for certificates, forms that consist of XFA alone, JPEG XL, and
   HTJ2K ([all limits](docs/design.md#limits)). Fonts that are not embedded stay that way.
 - **Platforms**: 64-bit only. On amd64 the hot loops are in assembly for AVX2 and AVX-512, chosen at
