@@ -470,6 +470,9 @@ func (b *Bitmap) slowRow(y int, m *mq.Decoder, cx []uint8, l *layout, away []mov
 
 // mmr decodes a region coded like Group 4 fax into b and returns the bytes used.
 func (d *Decoder) mmr(b *Bitmap, src []byte) (int, error) {
+	if err := d.charge(len(b.pix)); err != nil {
+		return 0, err
+	}
 	stride := (b.W + 7) / 8
 	out, used, err := d.ccitt.Decode(nil, src, ccitt.Params{K: -1, Columns: b.W, Rows: b.H, BlackIs1: true}, len(b.pix)*8)
 	defer pool.Put(out)

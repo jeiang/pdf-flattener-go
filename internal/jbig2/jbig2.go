@@ -186,6 +186,7 @@ type image struct {
 	lists   bool // a bitmap may get a list
 	listed  int  // about how many bytes the list takes that one of them has
 	budget  int  // words that may still be allocated
+	widest  int  // words in a row for which the rest of what a region needs is counted
 	work    int  // words that may still be drawn, against small symbols used absurdly often
 	slow    int  // pixels that may still be decoded one at a time
 	time    int  // about how many nanoseconds the rest took
@@ -307,16 +308,35 @@ func (d *Decoder) contexts(s []uint8, n int) []uint8 {
 	return s
 }
 
+// Words that things take besides the pixels
+const (
+	perBitmap = 16 // including its place in a dictionary
+	perSymbol = 4  // that a segment may use: its place in a list, codewords, and states
+	perResult = 24
+	perLine   = 4  // of a code table
+	perColumn = 24 // for the widest row: what is known about it and the rows above
+)
+
+// charge counts n words as allocated.
+func (d *Decoder) charge(n int) error {
+	if n > d.budget {
+		return ErrTooLarge
+	}
+	d.budget -= n
+	return nil
+}
+
 // outline returns a bitmap without pixels.
 func (d *Decoder) outline(w, h int) (*Bitmap, error) {
 	if w < 0 || h < 0 || w > maxSide || h > maxSide {
 		return nil, errCorrupt
 	}
 	stride := (w + 63) / 64
-	if stride*h > d.budget {
-		return nil, ErrTooLarge
+	wider := max(stride-d.widest, 0)
+	if err := d.charge(stride*h + perBitmap + wider*perColumn); err != nil {
+		return nil, err
 	}
-	d.budget -= stride * h
+	d.widest += wider
 	b := d.bitmaps.take()
 	*b = Bitmap{W: w, H: h, stride: stride}
 	return b, nil
@@ -471,7 +491,11 @@ func (d *Decoder) run(data []byte) {
 		}
 		data = rest
 		d.time += 1000
-		if err := d.segment(&s); err != nil {
+		err := d.charge(perResult)
+		if err == nil {
+			err = d.segment(&s)
+		}
+		if err != nil {
 			d.warn(err)
 		} else if s.kind == 48 && !d.grows {
 			d.lookAhead(data)
@@ -528,7 +552,7 @@ func (d *Decoder) segment(s *segment) error {
 		r, err = d.patterns(s)
 	case 53:
 		r = new(result)
-		r.table, err = parseTable(s.data)
+		r.table, err = d.codeTable(s.data)
 	case 4, 6, 7, 20, 22, 23, 36, 38, 39, 40, 42, 43:
 		return d.region(s)
 	case 48:
@@ -751,6 +775,9 @@ func (d *Decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
 		case r.table != nil:
 			tables = append(tables, r.table)
 		default:
+			if err := d.charge(perSymbol * len(r.symbols)); err != nil {
+				return err
+			}
 			t.symbols = append(t.symbols, r.symbols...)
 		}
 	}

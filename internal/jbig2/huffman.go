@@ -128,8 +128,8 @@ func (h *huffman) read(r *bitReader) (v int, ok bool) {
 	return l.low + r.bits(int(l.extra)), true
 }
 
-// parseTable reads a code table segment, as in Annex B.2.
-func parseTable(data []byte) (*huffman, error) {
+// codeTable reads a code table segment, as in Annex B.2.
+func (d *Decoder) codeTable(data []byte) (*huffman, error) {
 	if len(data) < 9 {
 		return nil, errCorrupt
 	}
@@ -142,6 +142,9 @@ func parseTable(data []byte) (*huffman, error) {
 		l := line{low: at, prefix: uint8(r.bits(prefix)), extra: uint8(r.bits(extra))}
 		if l.extra > 32 || r.over {
 			return nil, errCorrupt
+		}
+		if err := d.charge(perLine); err != nil {
+			return nil, err
 		}
 		lines = append(lines, l)
 		at += 1 << l.extra

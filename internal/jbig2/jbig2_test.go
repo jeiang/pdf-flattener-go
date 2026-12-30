@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -476,6 +477,50 @@ func differences(a, b []byte) int {
 	return n
 }
 
+// segmentOf returns a segment that refers to others with numbers below 256.
+func segmentOf(num uint8, kind uint8, refs, data []byte) []byte {
+	b := []byte{0, 0, 0, num, kind}
+	b = binary.BigEndian.AppendUint32(b, 7<<29|uint32(len(refs)))
+	b = append(b, make([]byte, (len(refs)+8)/8)...)
+	b = append(append(b, refs...), 1)
+	return append(binary.BigEndian.AppendUint32(b, uint32(len(data))), data...)
+}
+
+// TestMemory checks that the limit holds for everything that a few bytes can ask for.
+func TestMemory(t *testing.T) {
+	file, err := os.ReadFile("testdata/bitmap-symbol.jbig2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := segmentOf(0, 48, nil, []byte{0, 0, 0, 64, 0, 0, 0, 64, 18: 0})
+	words := func(v ...uint32) (b []byte) {
+		for _, w := range v {
+			b = binary.BigEndian.AppendUint32(b, w)
+		}
+		return b
+	}
+	zeros := append([]byte{0xff, 0xac}, make([]byte, 100<<10)...) // which decode to as many as anybody asks for
+	table := slices.Concat([]byte{0}, words(1<<31, 1<<31-1), make([]byte, 1<<20))
+	area := func(w, h uint32) []byte { return append(words(w, h, 0, 0), 0) }
+	for name, data := range map[string][]byte{
+		"contexts for later":     bytes.Repeat(segmentOf(1, 0, nil, slices.Concat([]byte{0x0e, 0, 0, 0}, words(0, 0))), 30000),
+		"symbols without pixels": segmentOf(1, 0, nil, slices.Concat([]byte{0x0c, 0, 0, 0}, words(0, 512*100<<10), zeros)),
+		"the same symbols again": slices.Concat(segmentOf(1, 0, nil, dataOf(file, 0)), page, segmentOf(2, 6, bytes.Repeat([]byte{1}, 1<<20), append(area(64, 64), 0, 0, 0, 0, 0, 0))),
+		"lines of a code table":  segmentOf(1, 53, nil, table),
+		"a wide row":             append(page, segmentOf(1, 38, nil, slices.Concat(area(maxSide/4, 1), []byte{6, 2, 0xff}, zeros))...),
+		"patterns":               segmentOf(1, 16, nil, slices.Concat([]byte{0, 1, 1}, words(maxSide/4-1), zeros)),
+		"results":                bytes.Repeat(segmentOf(1, 53, nil, make([]byte, 10)), 100000),
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		new(Decoder).Decode(data, nil, 64, 64, 1<<20)
+		runtime.ReadMemStats(&after)
+		if n := after.TotalAlloc - before.TotalAlloc; n > 32<<20 {
+			t.Errorf("%s: %d MB for %d KB of data", name, n>>20, len(data)>>10)
+		}
+	}
+}
+
 func FuzzDecode(f *testing.F) {
 	files, _ := filepath.Glob("testdata/*.jbig2")
 	for _, name := range files {
@@ -491,6 +536,7 @@ func FuzzDecode(f *testing.F) {
 		slow := time.AfterFunc(time.Minute, func() { panic("takes too long") })
 		defer slow.Stop()
 		g := ParseGlobals(globals, limit)
+		defer g.Close()
 		// Cut in different places, the image is several ones to decode together.
 		var want [fewLanes + 2][]byte
 		decode := func(d *Decoder, i int) []byte {
