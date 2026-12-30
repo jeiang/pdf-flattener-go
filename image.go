@@ -34,10 +34,10 @@ type coded struct{ data, tail []byte }
 // jpxImage finishes the record of the JPEG 2000 image v, whose dictionary is
 // written anew: much of what it needs to say is inside the image.
 func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
-	d := w.d
+	d, whole := w.d, c
 	data, _ := d.decrypt(raw, v, &c)
 	for c.n > 1 {
-		out, _ := d.decodeOne(c.f[0], data, v)
+		out := d.step(c.f[0], data, v)
 		if out == nil {
 			break
 		}
@@ -51,8 +51,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		im, err = jpx.Parse(data, max(d.limit, 256*len(data)))
 	}
 	if err != nil {
-		w.out = appendOriginal(w.out, &c)
-		r.data = data
+		r.job = &job{d: d, v: v, raw: raw, chain: whole}
 		return
 	}
 

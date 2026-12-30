@@ -58,7 +58,8 @@ type doc struct {
 
 	broken  atomic.Bool // an object was not where the table says
 	rebuilt bool
-	lacking bool // the page tree names objects that do not exist
+	lacking bool         // the page tree names objects that do not exist
+	kept    atomic.Int64 // streams that stay as they are because they cannot be converted
 
 	mu     sync.Mutex
 	stms   map[int]*objStm // nil hides members of object streams, see flat
@@ -614,6 +615,7 @@ func (d *doc) forget() {
 	d.stms, d.crypt, d.shared = nil, nil, nil
 	d.scan.valid = false
 	d.broken.Store(false)
+	d.kept.Store(0)
 }
 
 // rebuild makes a new table by scanning the whole file for objects.

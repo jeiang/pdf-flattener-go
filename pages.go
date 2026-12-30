@@ -279,7 +279,11 @@ func (w *walker) page(p *page, nodes []node) rec {
 	hidden := d.hiddenProperties(a.res)
 	var body settled
 	if len(forms) > 0 || hidden != nil {
-		body = settle(d.pageContent(contents), hidden)
+		if data, ok := d.pageContent(contents); ok {
+			body = settle(data, hidden)
+		} else {
+			d.kept.Add(1)
+		}
 	}
 
 	r := w.begin(p.num, kAny)
@@ -376,11 +380,13 @@ func (w *walker) contentRefs(v val) {
 	}
 }
 
-// pageContent returns the decoded content streams of a page as one.
-func (d *doc) pageContent(v val) (all []byte) {
+// pageContent returns the decoded content streams of a page as one, unless some exceed the limit.
+func (d *doc) pageContent(v val) (all []byte, ok bool) {
+	ok = true
 	add := func(e val) {
 		if s := d.deref(e); s.isDict() {
-			data, _ := d.streamBytes(s)
+			data, err := d.streamBytes(s)
+			ok = ok && !tooLarge(err)
 			all = append(append(all, data...), '\n')
 			putBuf(data)
 		}
@@ -392,7 +398,7 @@ func (d *doc) pageContent(v val) (all []byte) {
 	for e := range list.elems() {
 		add(e)
 	}
-	return all
+	return all, ok
 }
 
 // catalog writes the record of the document's root.

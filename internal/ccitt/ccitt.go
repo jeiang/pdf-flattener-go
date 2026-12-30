@@ -127,11 +127,16 @@ const (
 	ways
 )
 
+// Fits reports whether there can be such rows, and whether they take no more than limit bytes.
+func (p Params) Fits(limit int) bool {
+	return p.Columns > 0 && p.Columns <= 1<<24 && p.Rows >= 0 && p.Rows <= 1<<24 && p.Rows*((p.Columns+7)/8) <= limit
+}
+
 // Decode appends the rows in src to dst, each padded to whole bytes, up to limit bytes.
 // It returns the position in src after the last row. When the data ends before
 // p.Rows rows, the missing ones are white.
 func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used int, err error) {
-	if p.Columns <= 0 || p.Columns > 1<<24 || p.Rows < 0 || p.Rows > 1<<24 || p.Rows*((p.Columns+7)/8) > limit {
+	if !p.Fits(limit) {
 		return dst, 0, ErrCorrupt
 	}
 	way := fillBefore

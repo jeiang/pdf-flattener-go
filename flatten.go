@@ -24,7 +24,8 @@ type Options struct {
 	Screen bool
 
 	// MaxStream bounds the bytes a single stream or image may decode to, against
-	// inputs that unpack to far more than they are worth. 0 means 1 GiB.
+	// inputs that unpack to far more than they are worth. Those that would take more
+	// stay as they are. 0 means 1 GiB.
 	MaxStream int
 }
 
@@ -38,6 +39,10 @@ type Report struct {
 	// Incomplete counts form fields and comments that come without an appearance and
 	// have text that no font at hand can show, such as Arabic. The rest of them is drawn.
 	Incomplete int
+
+	// Unconverted counts streams that had to stay as they are, because their filter is
+	// unknown, their data is damaged, or MaxStream is too small for them.
+	Unconverted int
 }
 
 // Bytes returns the flattened form of the PDF in src.
@@ -138,7 +143,9 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	for _, w := range e.walkers {
 		r.Incomplete += w.lost
 	}
-	return r, finish(e)
+	err = finish(e)
+	r.Unconverted = int(d.kept.Load())
+	return r, err
 }
 
 // collect finds the pages and copies them with all they need.

@@ -72,6 +72,9 @@ func main() {
 				if r.Incomplete > 0 {
 					fmt.Fprintf(os.Stderr, "pdfflatten: %s: %d fields or comments lack text that no font at hand can show\n", args[i], r.Incomplete)
 				}
+				if r.Unconverted > 0 {
+					fmt.Fprintf(os.Stderr, "pdfflatten: %s: %d streams could not be converted and stay as they are\n", args[i], r.Unconverted)
+				}
 			}
 		})
 	}

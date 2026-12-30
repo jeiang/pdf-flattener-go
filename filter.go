@@ -30,6 +30,7 @@ const (
 
 type filter struct {
 	id    filterID
+	name  []byte // as it is written
 	parms val
 }
 
@@ -101,7 +102,7 @@ func (d *doc) filterChain(names, parms val) (c chain) {
 			id, _ = filterByName(name.name())
 		}
 		c.long = c.long || short
-		c.f[c.n] = filter{id: id, parms: parm}
+		c.f[c.n] = filter{id: id, name: raw, parms: parm}
 		c.n++
 	}
 	if names.first() == '/' {
@@ -218,6 +219,20 @@ func (d *doc) decodeOne(f filter, data []byte, v val) ([]byte, error) {
 	return nil, errFilter
 }
 
+// step does so, but returns nil if the result exceeds the limit.
+func (d *doc) step(f filter, data []byte, v val) []byte {
+	out, err := d.decodeOne(f, data, v)
+	if tooLarge(err) {
+		putBuf(out)
+		return nil
+	}
+	return out
+}
+
+func tooLarge(err error) bool {
+	return err == flate.ErrTooLarge || err == codec.ErrTooLarge || err == brotli.ErrTooLarge
+}
+
 func (d *doc) intOr(v val, key string, otherwise int) int {
 	if n, ok := d.get(v, key).integer(); ok {
 		return n
@@ -236,13 +251,18 @@ func (d *doc) faxParams(parms, v val) ccitt.Params {
 	if w, h := d.intOr(v, "Width", 0), d.intOr(v, "Height", 0); w > 0 && h > 0 && p.Columns > 0 {
 		// The image takes as many bytes as it needs, however they divide into rows.
 		stride := (p.Columns + 7) / 8
-		p.Rows = ((w+7)/8*h + stride - 1) / stride
+		if p.Rows = -1; (w+7)/8 <= d.limit/h {
+			p.Rows = ((w+7)/8*h + stride - 1) / stride
+		}
 	}
 	return p
 }
 
 func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
 	p := d.faxParams(parms, v)
+	if !p.Fits(d.limit) {
+		return nil, errFilter
+	}
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
 	out, _, err := c.Decode(getBuf(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, d.limit)

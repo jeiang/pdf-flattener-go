@@ -188,11 +188,29 @@ func TestConversions(t *testing.T) {
 		{"/Filter/LZWDecode", "\x80\x0b\x60\x50\x22\x0c\x0c\x85\x01", ">>\n-----A---B"},
 		{"/Filter[/AHx/RL]/DecodeParms[null null]", "00 41 80>", ">>\nA"},
 		{"/Filter[/ASCIIHexDecode/DCTDecode]", "FFD8FFD9>", "/Filter/DCTDecode>>\n\xff\xd8\xff\xd9"},
-		{"/Filter/Nonsense", "as it is", "/Filter[/Unknown]>>\nas it is"},
 	} {
 		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
 			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data))
 		check(t, flattened(t, src, Options{}), "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources<</XObject<</I 4 0 R>>>>/Contents[]>>\n<<"+c.want+"\n")
+	}
+}
+
+// TestUnconverted has a stream that has to stay as it is, and one that only it refers to.
+func TestUnconverted(t *testing.T) {
+	for _, c := range []struct{ dict, data, want string }{
+		{"/Filter[/AHx/Unknown]/DecodeParms[null<</A 1/B/N/C false/D 5 0 R>>]", "61 73>", "/Filter[/Unknown]/DecodeParms[<</A 1/B /N/C false>>]>>\nas"},
+		{"/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>", " and damaged", "/Filter[/JBIG2Decode]/DecodeParms[<<>>]>>\nshared and damaged"},
+		{"/Filter/RunLengthDecode", strings.Repeat("\x81a", 9), "/Filter[/RunLengthDecode]/DecodeParms[<<>>]>>\n" + strings.Repeat("\x81a", 9)},
+		{"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>", "fax",
+			"/Width 99999999/Height 99999999/Filter[/CCITTFaxDecode]/DecodeParms[<</K -1/Columns 99999999>>]>>\nfax"},
+	} {
+		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
+			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data), streamOf("", "shared"))
+		out, r, err := Append(nil, src, Options{MaxStream: 1000})
+		if err != nil || r.Unconverted != 1 {
+			t.Errorf("%s: %+v, %v", c.dict, r, err)
+		}
+		check(t, out, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources<</XObject<</I 4 0 R>>>>/Contents[]>>\n<<"+c.want+"\n")
 	}
 }
 

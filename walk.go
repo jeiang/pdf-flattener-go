@@ -183,7 +183,9 @@ func (w *walker) object(v val, k kind, r *rec) {
 				w.entry("/Resources", w.d.get(w.d.get(w.d.root, "AcroForm"), "DR"), kRes)
 			}
 		} else if hidden := w.d.hiddenProperties(h.val(h.res)); hidden != nil {
-			if data, _ := w.d.streamBytes(v); data != nil {
+			if data, err := w.d.streamBytes(v); tooLarge(err) {
+				w.d.kept.Add(1)
+			} else if data != nil {
 				if s := settle(data, hidden); s.changed {
 					r.job = &job{d: w.d, raw: s.data}
 					return

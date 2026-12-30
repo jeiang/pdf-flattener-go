@@ -168,6 +168,9 @@ func check(path string) (r result) {
 	if rep.Decrypted {
 		r.notes = append(r.notes, "decrypted")
 	}
+	if rep.Unconverted > 0 {
+		r.notes = append(r.notes, fmt.Sprintf("unconverted: %d", rep.Unconverted))
+	}
 	if err != nil {
 		r.status = err.Error()
 		return r

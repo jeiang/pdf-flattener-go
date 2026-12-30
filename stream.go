@@ -131,7 +131,7 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 		} else if f.id == filterJBIG2 && c.n == 1 {
 			out, packed = j.d.recodeJBIG2(s, bits, f.parms, data, j.v)
 		} else {
-			out, _ = j.d.decodeOne(f, data, j.v)
+			out = j.d.step(f, data, j.v)
 		}
 		if out == nil {
 			break
@@ -156,7 +156,14 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 		j.tail = appendFilter(j.tail, c)
 		j.tail = j.d.appendParms(j.tail, c.f[0])
 	case c.n > 0:
-		j.tail = appendOriginal(j.tail, c)
+		if c.f[0].id == filterJBIG2 {
+			// No other stream comes along for this one, so what it shares with others goes in front.
+			if b, _ := j.d.streamBytes(j.d.get(c.f[0].parms, "JBIG2Globals")); b != nil {
+				replace(append(b, data...))
+			}
+		}
+		j.tail = j.d.appendOriginal(j.tail, c)
+		j.d.kept.Add(1)
 	case columns > 0 && kept.id == filterUnknown && len(data) >= leastRows:
 		out, filtered := s.enc.Rows(getBuf(len(data)/8+1<<16), data, (columns+7)/8)
 		replace(out)
@@ -184,6 +191,9 @@ const leastRows = 4096
 // returns the pixels and 0. The buffer is a pooled one.
 func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte, columns int) {
 	p := d.faxParams(parms, v)
+	if !p.Fits(d.limit) {
+		return nil, 0
+	}
 	size := (p.Columns + 7) / 8
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
@@ -293,21 +303,32 @@ func (d *doc) appendParms(out []byte, f filter) []byte {
 	return append(out, ">>"...)
 }
 
-// appendOriginal writes the filters left in c under their own names, for data
-// this package cannot convert.
-func appendOriginal(out []byte, c *chain) []byte {
+// appendOriginal writes the filters left in c under their own names, for data that stays as it
+// is, with those of their parameters that are numbers, names, or booleans.
+func (d *doc) appendOriginal(out []byte, c *chain) []byte {
 	out = append(out, "/Filter["...)
 	for _, f := range c.list() {
-		out = append(append(out, '/'), filterNames[f.id]...)
+		out = append(append(out, '/'), f.name...)
+	}
+	out = append(out, "]/DecodeParms["...)
+	for _, f := range c.list() {
+		out = append(out, "<<"...)
+		for key, v := range f.parms.entries() {
+			v = d.deref(v)
+			n, number := v.number()
+			if !number && v.first() != '/' && !v.boolean() && !hasAt(v.b, v.i, "false") {
+				continue
+			}
+			out = append(append(append(out, '/'), key...), ' ')
+			if number {
+				out = strconv.AppendFloat(out, n, 'f', -1, 64)
+			} else {
+				out = append(out, v.b[v.i:regularEnd(v.b, v.i+1)]...)
+			}
+		}
+		out = append(out, ">>"...)
 	}
 	return append(out, ']')
-}
-
-var filterNames = [...]string{
-	filterUnknown: "Unknown", filterFlate: "FlateDecode", filterDCT: "DCTDecode", filterLZW: "LZWDecode",
-	filterA85: "ASCII85Decode", filterHex: "ASCIIHexDecode", filterRun: "RunLengthDecode",
-	filterCCITT: "CCITTFaxDecode", filterJBIG2: "JBIG2Decode", filterJPX: "JPXDecode", filterBrotli: "BrotliDecode",
-	filterCrypt: "Crypt",
 }
 
 // scratch is what one worker uses again and again.
