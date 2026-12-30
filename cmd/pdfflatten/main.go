@@ -24,6 +24,7 @@ func main() {
 	flag.StringVar(&o.Password, "password", "", "user or owner password of the input")
 	flag.IntVar(&o.Workers, "workers", 0, "goroutines per document, 0 for automatic")
 	flag.BoolVar(&o.Screen, "screen", false, "keep what shows on a screen instead of what prints")
+	most := flag.Int("max-stream", 256, "most MiB that one stream or image may unpack to")
 	dir := flag.String("o", "", "directory for the results, which keep the names of the inputs")
 	jobs := flag.Int("j", runtime.GOMAXPROCS(0), "documents at a time, with -o")
 	flag.Usage = func() {
@@ -31,9 +32,7 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(400) // most documents are done before there is much to collect
-	}
+	o.MaxStream = *most << 20
 	args := flag.Args()
 	if len(args) == 0 || *dir == "" && len(args) != 2 {
 		flag.Usage()
@@ -54,10 +53,19 @@ func main() {
 		}
 	}
 
+	// Most documents are done before there is much garbage to collect. The limit is for the others.
+	atOnce := max(1, min(*jobs, len(args)))
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(int64(atOnce) << 28)
+	}
+
 	var next atomic.Int64
 	var failed atomic.Bool
 	var wg sync.WaitGroup
-	for range max(1, min(*jobs, len(args))) {
+	for range atOnce {
 		wg.Go(func() {
 			for {
 				i := int(next.Add(1)) - 1
