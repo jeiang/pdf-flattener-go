@@ -256,11 +256,15 @@ func useLanes() bool { return cpu.AVX512 }
 func together(next func() func(*Decoder)) {
 	e := engines.Get().(*engine)
 	var stop [laneCount]func()
+	whole := false // it has not panicked
 	defer func() {
 		for j := range e.images {
 			if e.images[j].advance = nil; stop[j] != nil {
 				quietly(stop[j])
 			}
+		}
+		if whole {
+			engines.Put(e)
 		}
 	}()
 	for j := range e.images {
@@ -289,7 +293,7 @@ func together(next func() func(*Decoder)) {
 			}
 		}
 	}
-	engines.Put(e)
+	whole = true
 }
 
 // quietly ends an image that is under way, which it does with errStopped. That happens after

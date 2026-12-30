@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,6 +193,25 @@ func TestTogetherMatchesPixelByPixel(t *testing.T) {
 }
 
 // A panic in one of the functions, such as after a fault in the input, stops all of them.
+// TestTogetherAtOnce is for the race detector: decoders go from one goroutine to the next.
+func TestTogetherAtOnce(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 1000 {
+				n := 0
+				Together(func() func(*Decoder) {
+					if n++; n > 2 {
+						return nil
+					}
+					return func(*Decoder) {}
+				})
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestTogetherStops(t *testing.T) {
 	data := encodeGeneric(speckled(rand.New(rand.NewSource(1)), 1000, 1000))
 	ended := 0
