@@ -108,7 +108,7 @@ func main() {
 		names = append(names, s)
 	}
 	sort.Strings(names)
-	fmt.Fprintf(os.Stderr, "%d files, %d MB in, %d MB out\n", len(results), in>>20, out>>20)
+	fmt.Fprintf(os.Stderr, "%d files, %d MB in, %d MB out\n", len(results), in/1e6, out/1e6)
 	for _, s := range names {
 		fmt.Fprintf(os.Stderr, "%6d  %s\n", count[s], s)
 	}
