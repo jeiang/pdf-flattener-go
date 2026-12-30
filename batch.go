@@ -24,6 +24,7 @@ type batch struct {
 const (
 	leastBitmap = 1 << 15  // bytes
 	mostBitmaps = 16 << 20 // bytes that a worker with several images has for their bitmaps
+	resultsPer  = 4 << 20  // bytes that the results of a batch may take per worker, about
 )
 
 // bitmap returns the size of the JBIG2 image that the job converts, and 0 for others.
@@ -48,7 +49,7 @@ func makeBatches(images []*job, workers int) {
 	for _, j := range images {
 		size += 2*len(j.raw) + j.bitmap()/32
 	}
-	n := min(size/(roomPer*workers)+1, len(images))
+	n := min(size/(resultsPer*workers)+1, len(images))
 	for i := range n {
 		b := &batch{images: images[i*len(images)/n : (i+1)*len(images)/n]}
 		b.change.L = &b.mu
