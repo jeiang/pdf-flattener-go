@@ -44,6 +44,21 @@ func (p *Of[T]) Put(s []T) {
 	}
 }
 
+// More returns s with room for at least n more elements. That can be another slice, and then
+// nothing may use the memory of s afterwards.
+func (p *Of[T]) More(s []T, n int) []T {
+	if n <= cap(s)-len(s) {
+		return s
+	}
+	return p.move(s, max(len(s)+n, 2*cap(s)))
+}
+
+func (p *Of[T]) move(s []T, n int) []T {
+	other := append(p.Get(n), s...)
+	p.Put(s)
+	return other
+}
+
 var buffers Of[byte]
 
 // Get returns an empty buffer with room for at least n bytes, in which there may be anything.
@@ -52,25 +67,13 @@ func Get(n int) []byte { return buffers.Get(n) }
 // Put takes back a buffer, which nothing may use afterwards.
 func Put(b []byte) { buffers.Put(b) }
 
-// More returns b with room for at least n more bytes. That can be another buffer, and then
-// nothing may use the memory of b afterwards.
-func More(b []byte, n int) []byte {
-	if n <= cap(b)-len(b) {
-		return b
-	}
-	return move(b, max(len(b)+n, 2*cap(b)))
-}
+// More returns b with room for at least n more bytes, like the method.
+func More(b []byte, n int) []byte { return buffers.More(b, n) }
 
 // Snug returns b in a buffer that is not much larger, under the same condition as More.
 func Snug(b []byte) []byte {
 	if room, _ := size(len(b)); room >= cap(b) || 3*len(b) >= 2*cap(b) {
 		return b
 	}
-	return move(b, len(b))
-}
-
-func move(b []byte, n int) []byte {
-	other := append(Get(n), b...)
-	Put(b)
-	return other
+	return buffers.move(b, len(b))
 }

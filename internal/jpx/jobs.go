@@ -78,12 +78,12 @@ type place struct{ slab, band, y int }
 // no reader has begun with.
 func (r *Reader) look(enough int) {
 	im, d, at := r.dec.im, r.dec, &r.ahead
-	for at.slab*d.rows < min(im.Height, im.tileTop(r.n+1)) {
+	for d.top(at.slab) < min(im.Height, im.tileTop(r.n+1)) {
 		for ; at.band < len(r.bands); at.band, at.y = at.band+1, 0 {
 			b := r.bands[at.band]
 			until := b.until
 			if at.slab != r.slab {
-				until = b.needs((at.slab+1)*d.rows - 1)
+				until = b.needs(d.top(at.slab+1) - 1)
 			}
 			for b.y = max(b.end, at.y); b.y < until; b.y = b.end {
 				if b.open(); !r.take(&b, enough) {
@@ -123,7 +123,7 @@ func (r *Reader) add(b *bandRows, first, n int) {
 		if j.passes > 0 {
 			r.size += j.w * j.h
 		} else {
-			r.size += 1 + j.w*j.h>>3
+			r.size += 1 + j.w*j.h>>1
 		}
 	}
 	r.dec.left.Add(-int64(all))

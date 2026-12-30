@@ -327,7 +327,7 @@ func (p *picture) toJPEG(s *scratch) bool {
 		}
 		e.Quant[0][i] = quant(0, step)
 	}
-	e.Start(pool.Get(w*h*n/8 + 4096))
+	e.Start(pool.Get(w*h*n/32 + 4096))
 	soft := p.newRaster(p.alpha, true)
 	type slab struct {
 		run  *jpeg.Run
@@ -442,7 +442,7 @@ func (p *picture) newRaster(sources []jpx.Source, scaled bool) *raster {
 		r.bits, r.luts[0] = 1, nil
 	}
 	r.size = (r.width*len(sources)*r.bits + 7) / 8
-	r.out.Start(pool.Get((r.size+1)*p.im.Height/2 + 1024))
+	r.out.Start(pool.Get((r.size+1)*p.im.Height/8 + 1024))
 	return r
 }
 
@@ -518,6 +518,7 @@ func (r *rows) segment(s *scratch) flate.Segment {
 		return flate.Segment{}
 	}
 	g := s.enc.Segment(pool.Get(len(r.raw)/2+1024), r.raw)
+	g.Data = pool.Snug(g.Data)
 	r.raw = r.raw[:0]
 	return g
 }

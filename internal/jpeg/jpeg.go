@@ -56,17 +56,21 @@ type Run struct {
 	tokens []uint32 // each a table and symbol, and from bit 16 on the bits that follow
 
 	counts  [1 << tokenBits]uint32 // how often there is each table and symbol
-	written bool                   // the bits of tokens[alone:] are there
+	written bool                   // the bits of tokens[alone:] are there instead of these
+	head    [4 * 65]uint32         // memory for the others
 	bits    []byte
 	end     packer // the bits that go behind them
 }
 
-var runs = sync.Pool{New: func() any { return new(Run) }}
+var (
+	runs   = sync.Pool{New: func() any { return new(Run) }}
+	tokens pool.Of[uint32]
+)
 
 // NewRun returns an empty run. The encoder that it is added to disposes of it.
 func NewRun() *Run {
 	r := runs.Get().(*Run)
-	r.dc, r.tokens, r.written, r.bits = [4]int32{}, r.tokens[:0], false, r.bits[:0]
+	r.dc, r.tokens, r.written, r.bits = [4]int32{}, nil, false, nil
 	r.end.reset()
 	return r
 }
@@ -133,7 +137,7 @@ func (e *Encoder) Start(dst []byte) {
 // stride apart and filled up to the next multiple of eight samples.
 func (e *Encoder) Strip(r *Run, planes [][]float32, stride int) {
 	fresh := len(r.tokens) == 0
-	r.tokens = slices.Grow(r.tokens, ((e.Width+7)/8*len(planes)+1)*(64+1))
+	r.tokens = tokens.More(r.tokens, ((e.Width+7)/8*len(planes)+1)*(64+1))
 	if e.stripWide(r, planes, stride) {
 		return
 	}
@@ -181,9 +185,12 @@ func (r *Run) count() {
 
 func (r *Run) write(e *Encoder) {
 	r.written = true
-	for tokens := range slices.Chunk(r.tokens[r.alone:], writeSize) {
-		r.bits = append(r.bits, r.end.tokens(tokens, e)...)
+	for some := range slices.Chunk(r.tokens[r.alone:], writeSize) {
+		r.bits = append(pool.More(r.bits, packedSize), r.end.tokens(some, e)...)
 	}
+	rest := append(r.head[:0], r.tokens[:r.alone]...)
+	tokens.Put(r.tokens)
+	r.tokens = rest
 }
 
 // Add encodes the strips in r, which must not be used any more.
@@ -322,17 +329,16 @@ func (e *Encoder) define(id byte, lens []uint8, codes []uint32) {
 // flush writes the bits of all runs that wait.
 func (e *Encoder) flush() {
 	for _, r := range e.waiting {
-		here := r.tokens
-		if r.written {
-			here = here[:r.alone]
-		}
-		for tokens := range slices.Chunk(here, writeSize) {
-			e.stuff(e.end.tokens(tokens, e))
+		for some := range slices.Chunk(r.tokens, writeSize) {
+			e.stuff(e.end.tokens(some, e))
 		}
 		for b := range slices.Chunk(r.bits, packedSize) {
 			e.stuff(e.end.bytes(b))
 		}
 		e.stuff(e.end.bits(r.end.acc, r.end.n))
+		if pool.Put(r.bits); !r.written {
+			tokens.Put(r.tokens)
+		}
 		runs.Put(r)
 	}
 	clear(e.waiting)

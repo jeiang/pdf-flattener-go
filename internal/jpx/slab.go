@@ -18,6 +18,7 @@ type Decoding struct {
 	form   Form
 	height int // of strips
 	rows   int // of slabs
+	skew   int // so many rows more in the first one
 
 	tiles    []slot
 	finished []atomic.Bool // by slab
@@ -83,10 +84,11 @@ func (im *Image) Open(form Form, height, rows int) *Decoding {
 }
 
 func (im *Image) open(form Form, height, rows int) *Decoding {
-	d := &Decoding{
-		im: im, form: form, height: height, rows: rows,
-		tiles: make([]slot, len(im.cs.tiles)), finished: make([]atomic.Bool, (im.Height+rows-1)/rows),
+	d := &Decoding{im: im, form: form, height: height, rows: rows, tiles: make([]slot, len(im.cs.tiles))}
+	if im.cs.down == 1 && rows%codeRows == 0 {
+		d.skew = (skewed + height - 1) / height * height
 	}
+	d.finished = make([]atomic.Bool, max(1, (im.Height-d.skew+rows-1)/rows))
 	d.damaged.Store(!im.cs.complete)
 	for _, c := range im.Components {
 		d.left.Add(int64(ceilDiv(im.cs.x1, c.dx)-ceilDiv(im.cs.x0, c.dx)) * int64(ceilDiv(im.cs.y1, c.dy)-ceilDiv(im.cs.y0, c.dy)))
@@ -98,7 +100,23 @@ func (im *Image) open(form Form, height, rows int) *Decoding {
 func (d *Decoding) Slabs() int { return len(d.finished) }
 
 // Rows returns the most rows a slab has.
-func (d *Decoding) Rows() int { return min(d.rows, d.im.Height) }
+func (d *Decoding) Rows() int { return min(d.rows+d.skew, d.im.Height) }
+
+// A slab that begins where a row of code-blocks does also needs the end of the row before,
+// which has to stay in memory for it. With the borders so many rows further down, that is not
+// so in the largest three resolutions.
+const (
+	codeRows = 64 // of the usual code-blocks
+	skewed   = 32
+)
+
+// top returns the first row of slab i, or the end of the image.
+func (d *Decoding) top(i int) int {
+	if i == 0 {
+		return 0
+	}
+	return min(i*d.rows+d.skew, d.im.Height)
+}
 
 // Err returns ErrTruncated if some of what was read so far is missing or damaged.
 func (d *Decoding) Err() error {
@@ -199,7 +217,7 @@ func (d *Decoding) finish(i int) {
 func (d *Decoding) free() {
 	im, cs := d.im, d.im.cs
 	low := int(d.low.Load())
-	y, down := low*d.rows, cs.down
+	y, down := d.top(low), cs.down
 	if y < im.Height {
 		down = im.tileRow(y)
 	}
@@ -357,8 +375,8 @@ func (r *Reader) Slab(i int, emit func(*Strip)) {
 	r.slab = i
 	for last := dec.begun.Load(); last < int64(i) && !dec.begun.CompareAndSwap(last, int64(i)); last = dec.begun.Load() {
 	}
-	s.Y, s.Rows = i*dec.rows, 0
-	bottom := min(s.Y+dec.rows, im.Height)
+	s.Y, s.Rows = dec.top(i), 0
+	bottom := dec.top(i + 1)
 	for y := s.Y; y < bottom; {
 		n := im.tileRow(y)
 		end := min(bottom, im.tileTop(n+1))
@@ -535,7 +553,7 @@ func (b *bandRows) needs(y int) int {
 // share finds out which rows of the sub-bands the slab needs, and which the next one, too.
 func (r *Reader) share() {
 	im := r.dec.im
-	end := (r.slab + 1) * r.dec.rows
+	end := r.dec.top(r.slab + 1)
 	last := im.tileTop(r.n+1) <= end
 	if r.ahead.slab < r.slab {
 		r.ahead = place{slab: r.slab}
