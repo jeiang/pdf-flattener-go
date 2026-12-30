@@ -33,6 +33,9 @@ func (w *walker) stream(raw []byte, h *held, k kind, r *rec) {
 		return
 	}
 	r.job = &job{d: d, v: h.v, raw: raw, chain: c}
+	if f := &c.f[max(c.n, 1)-1]; f.id == filterJBIG2 {
+		r.job.shared = d.sharedBy(f.parms, 1)
+	}
 }
 
 // passthrough reports whether the data needs no work: it is plain, or behind a
@@ -60,8 +63,10 @@ type job struct {
 	chain chain
 	pic   *picture // the image the data comes from instead
 	soft  bool     // or rather its soft mask
-	batch *batch   // that it is part of, or nil
-	done  bool     // likewise, with batch.mu held
+
+	shared *sharedJBIG2 // what it needs of other streams, or nil
+	batch  *batch       // that it is part of, or nil
+	done   bool         // likewise, with batch.mu held
 
 	out   []byte // resulting data
 	tail  []byte // dictionary entries that describe it
@@ -117,6 +122,9 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 	defer func() {
 		if j.owned {
 			j.out = pool.Snug(j.out) // it may have to wait
+		}
+		if j.shared != nil {
+			j.shared.done(j.d)
 		}
 		j.d.hold(len(j.out) + len(j.tail))
 	}()

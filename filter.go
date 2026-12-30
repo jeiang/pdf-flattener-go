@@ -288,8 +288,71 @@ var (
 
 // sharedJBIG2 is a JBIG2Globals stream, decoded once for all images that use it.
 type sharedJBIG2 struct {
-	once sync.Once
-	g    *jbig2.Globals
+	mu    sync.Mutex
+	g     *jbig2.Globals // nil before the first image and after the last one
+	known bool           // its size and time have been counted
+	large bool           // too much so
+	left  int            // images to come
+}
+
+// sharedBy returns what the JBIG2 images with the given parameters share, or nil if that is
+// nothing. more is how many of them there are to come.
+func (d *doc) sharedBy(parms val, more int) *sharedJBIG2 {
+	ref := parms.raw("JBIG2Globals")
+	if ref.isNull() {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	num := uint32(ref.ref())
+	s := d.shared[num]
+	if s == nil {
+		if d.shared == nil {
+			d.shared = make(map[uint32]*sharedJBIG2)
+		}
+		s = new(sharedJBIG2)
+		d.shared[num] = s
+	}
+	s.left += more
+	return s
+}
+
+// globals returns the decoded stream that parms names.
+func (s *sharedJBIG2) globals(d *doc, parms val) *jbig2.Globals {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.g == nil {
+		var b []byte
+		var err error
+		if !s.large {
+			b, err = d.streamBytes(d.deref(parms.raw("JBIG2Globals")))
+			s.large = tooLarge(err)
+		}
+		if s.large {
+			panic(ErrTooLarge) // images without it would be of no use to anybody
+		}
+		s.g = jbig2.ParseGlobals(b, d.limit)
+		pool.Put(b)
+		if !s.known {
+			s.known = true
+			d.hold(s.g.Memory)
+			d.toil(s.g.Work)
+		}
+	}
+	return s.g
+}
+
+// done is to be called after each of the images that sharedBy was told of.
+func (s *sharedJBIG2) done(d *doc) {
+	d.mu.Lock()
+	s.left--
+	last := s.left == 0
+	d.mu.Unlock()
+	if last {
+		s.mu.Lock()
+		s.g = nil
+		s.mu.Unlock()
+	}
 }
 
 func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
@@ -306,31 +369,8 @@ func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
 // be used until c is.
 func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.Bitmap, w, h int, err error) {
 	var globals *jbig2.Globals
-	if ref := parms.raw("JBIG2Globals"); !ref.isNull() {
-		num := uint32(ref.ref())
-		d.mu.Lock()
-		s := d.shared[num]
-		if s == nil {
-			if d.shared == nil {
-				d.shared = make(map[uint32]*sharedJBIG2)
-			}
-			s = new(sharedJBIG2)
-			d.shared[num] = s
-		}
-		d.mu.Unlock()
-		s.once.Do(func() {
-			b, err := d.streamBytes(d.deref(ref))
-			if tooLarge(err) {
-				panic(ErrTooLarge) // images without it would be of no use to anybody
-			}
-			if b != nil {
-				s.g = jbig2.ParseGlobals(b, d.limit)
-				pool.Put(b)
-				d.hold(s.g.Memory)
-				d.toil(s.g.Work)
-			}
-		})
-		globals = s.g
+	if s := d.sharedBy(parms, 0); s != nil {
+		globals = s.globals(d, parms)
 	}
 	w, h = d.intOr(v, "Width", 0), d.intOr(v, "Height", 0)
 	b, err = c.Decode(data, globals, w, h, d.limit)

@@ -17,6 +17,7 @@ type batch struct {
 	change sync.Cond
 	images []batched // those with the most data first, for the last ones to end together
 	next   int       // image that nobody has begun with
+	size   int       // of the bitmaps of those that are not done
 	busy   int       // workers
 	failed bool      // one of them has stopped
 }
@@ -27,10 +28,10 @@ type batched struct {
 }
 
 const (
-	batchImages = 256      // whose results may have to wait
-	batchBytes  = 8 << 20  // of their data
-	leastBitmap = 1 << 15  // bytes
-	mostBitmaps = 64 << 20 // bytes that one worker decodes at the same time
+	batchImages = 256       // whose results may have to wait
+	batchBytes  = 8 << 20   // of their data
+	leastBitmap = 1 << 15   // bytes
+	mostBitmaps = 128 << 20 // bytes that workers with several at a time have for these
 )
 
 // bitmap returns the size of the JBIG2 image that the job converts, and 0 for others.
@@ -106,7 +107,7 @@ func (b *batch) convert(j *job, s *scratch) {
 // some converts images as long as there are any.
 func (b *batch) some(s *scratch) {
 	for {
-		m, left := b.take()
+		m, left := b.take(false)
 		if m == nil {
 			return
 		}
@@ -115,34 +116,33 @@ func (b *batch) some(s *scratch) {
 			b.finish(m)
 			continue
 		}
-		size := 0
 		jbig2.Together(func() func(*jbig2.Decoder) {
-			if m == nil && size <= mostBitmaps {
-				m, _ = b.take()
+			if m == nil {
+				m, _ = b.take(true)
 			}
 			if m == nil {
 				return nil
 			}
 			own := m
 			m = nil
-			size += own.size
 			return func(d *jbig2.Decoder) {
 				defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
 				own.job.convert(s, d)
-				size -= own.size
 				b.finish(own)
 			}
 		})
 	}
 }
 
-// take returns the next image and how many there were left with it.
-func (b *batch) take() (m *batched, left int) {
+// take returns the next image and how many there were left with it. For a worker that has
+// others already, there is none if the bitmaps of all would take too much memory.
+func (b *batch) take(others bool) (m *batched, left int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if left = len(b.images) - b.next; left > 0 {
+	if left = len(b.images) - b.next; left > 0 && !(others && b.size+b.images[b.next].size > mostBitmaps) {
 		m = &b.images[b.next]
 		b.next++
+		b.size += m.size
 	}
 	return m, left
 }
@@ -150,6 +150,7 @@ func (b *batch) take() (m *batched, left int) {
 func (b *batch) finish(m *batched) {
 	b.mu.Lock()
 	m.job.done = true
+	b.size -= m.size
 	b.mu.Unlock()
 	b.change.Broadcast()
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
@@ -323,6 +324,21 @@ func (d *Decoder) alloc(b *Bitmap) {
 	b.pix = p[:n]
 }
 
+// free takes back the memory of a large bitmap that nothing will use any more. Small ones keep
+// theirs until the next image.
+func (d *Decoder) free(b *Bitmap) {
+	if len(b.pix) < large || b.shared {
+		return
+	}
+	for i, p := range d.pages {
+		if &p[:1][0] == &b.pix[0] {
+			pages.Put(p)
+			d.pages = slices.Delete(d.pages, i, i+1)
+			return
+		}
+	}
+}
+
 // release takes the memory of all bitmaps back.
 func (d *Decoder) release() {
 	const kept = 1 << 17
@@ -501,6 +517,7 @@ func (d *Decoder) resize(h int) {
 	}
 	d.fill(b, d.pixel)
 	copy(b.pix, p.pix)
+	d.free(p)
 	d.page = b
 }
 
@@ -564,6 +581,7 @@ func (d *Decoder) region(s *segment) error {
 		return err
 	}
 	d.canvas(d.page, d.pixel).combine(b, x, y, o)
+	d.free(b)
 	return err
 }
 
