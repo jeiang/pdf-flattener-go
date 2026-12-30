@@ -117,10 +117,14 @@ func (d *doc) collectPages() ([]page, []node) {
 			}
 		}
 		nodes = append(nodes, n)
+		d.hold(300)
 		at := len(stack)
 		for kid := range kids.elems() {
 			if num := kid.ref(); num != 0 || kid.isDict() {
 				stack = append(stack, page{num: uint32(num), node: int32(len(nodes) - 1), at: kid.i})
+			}
+			if len(pages)+len(stack) > maxObject {
+				panic(ErrTooLarge)
 			}
 		}
 		if again {

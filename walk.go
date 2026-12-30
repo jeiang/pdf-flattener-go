@@ -2,6 +2,7 @@ package flatten
 
 import (
 	"encoding/hex"
+	"math"
 	"strconv"
 	"sync/atomic"
 )
@@ -64,6 +65,8 @@ type walker struct {
 	gen  uint16
 	jpx  jpxKeys // for the dictionary of a JPEG 2000 image that will be decoded
 	lost int     // drawn annotations with text that is not complete
+	made int     // bytes of stream data that is not in the input
+	held int     // bytes that the document knows of
 }
 
 // jpxKeys says which entries of an image dictionary give way to new ones.
@@ -81,7 +84,20 @@ func (w *walker) reset(d *doc, mark []uint32, shared bool) {
 	clear(w.recs)
 	clear(w.extras)
 	w.recs, w.extras = w.recs[:0], w.extras[:0]
-	w.lost = 0
+	w.lost, w.made, w.held = 0, 0, 0
+}
+
+// weigh tells the document how much the walker holds, if that is over so many bytes more than
+// it knows of.
+func (w *walker) weigh(over int) {
+	n := len(w.out) + 12*len(w.refs) + 100*len(w.recs) + 1000*len(w.extras) + w.made
+	if n > w.held+over {
+		w.d.hold(n - w.held)
+		w.held = n
+	}
+	if len(w.out) > math.MaxUint32 {
+		panic(ErrTooLarge) // positions have 32 bits
+	}
 }
 
 // claim queues object num unless some walker already has it as this kind.
@@ -118,6 +134,7 @@ func (w *walker) finish(r *rec) {
 			w.claim(x.num, x.kind)
 		}
 	}
+	w.weigh(1 << 20)
 }
 
 // drain copies claimed objects until none are left.
@@ -187,6 +204,7 @@ func (w *walker) object(v val, k kind, r *rec) {
 				w.d.kept.Add(1)
 			} else if data != nil {
 				if s := settle(data, hidden); s.changed {
+					w.made += len(s.data)
 					r.job = &job{d: w.d, raw: s.data}
 					return
 				}

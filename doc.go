@@ -18,8 +18,9 @@ var (
 	ErrPassword = errors.New("flatten: password required")
 	// ErrEncryption reports an encryption scheme this package does not know.
 	ErrEncryption = errors.New("flatten: unsupported encryption")
-	// ErrTooLarge reports a result beyond the 10 GB a classic cross-reference table can address.
-	ErrTooLarge = errors.New("flatten: output too large")
+	// ErrTooLarge reports a document that needs far more memory than its size and MaxStream
+	// justify, or a result beyond the 10 GB a classic cross-reference table can address.
+	ErrTooLarge = errors.New("flatten: document too large")
 	// ErrChanged reports that the input became shorter while it was read.
 	ErrChanged = errors.New("flatten: input changed while it was read")
 )
@@ -60,6 +61,7 @@ type doc struct {
 	rebuilt bool
 	lacking bool         // the page tree names objects that do not exist
 	kept    atomic.Int64 // streams that stay as they are because they cannot be converted
+	held    atomic.Int64 // bytes, see hold
 
 	mu     sync.Mutex
 	stms   map[int]*objStm // nil hides members of object streams, see flat
@@ -88,6 +90,14 @@ func (d *doc) keep(b []byte) []byte {
 	d.bufs = append(d.bufs, b)
 	d.mu.Unlock()
 	return b
+}
+
+// hold counts n more bytes that stay in memory until the document is finished, and gives up
+// once that is too much for a document of its size.
+func (d *doc) hold(n int) {
+	if d.held.Add(int64(n)) > int64(d.limit+64*len(d.data)) {
+		panic(ErrTooLarge)
+	}
 }
 
 var decoders = sync.Pool{New: func() any { return new(flate.Decoder) }}
@@ -501,6 +511,7 @@ func (d *doc) loadStream(num int, s *objStm) {
 	}
 	d.keep(data)
 	n = min(max(n, 0), first/2+1)
+	d.hold(len(data) + 8*n)
 	s.nums = make([]uint32, 0, n)
 	s.offs = make([]uint32, 0, n)
 	i := 0
@@ -680,7 +691,7 @@ func (d *doc) rebuild(password string) error {
 			length = val{} // the target may not be known yet
 		}
 		if data, ok := d.rawStream(b, end, length); ok {
-			from := len(b) - cap(data)
+			from := len(b) - cap(data) // the input has no spare capacity
 			next := from + len(data)
 			if n, ok := length.integer(); !ok || n != len(data) {
 				// It may have lost its end, and then go on into the objects that follow.

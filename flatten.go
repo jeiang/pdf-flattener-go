@@ -25,7 +25,8 @@ type Options struct {
 
 	// MaxStream bounds the bytes a single stream or image may decode to, against
 	// inputs that unpack to far more than they are worth. Those that would take more
-	// stay as they are. 0 means 1 GiB.
+	// stay as they are. While it is converted, one can need four times as much memory.
+	// 0 means 1 GiB.
 	MaxStream int
 }
 
@@ -92,6 +93,7 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	if limit <= 0 {
 		limit = 1 << 30
 	}
+	limit = min(limit, 1<<40)
 	d := &doc{data: src, limit: limit, screen: o.Screen}
 	defer d.release()
 	e := &engine{d: d}
@@ -169,6 +171,7 @@ func (e *engine) collect(password string) {
 	if d.broken.Load() && !d.rebuilt {
 		return
 	}
+	d.hold(400 * len(e.pages)) // which is what a page takes besides its dictionary
 	e.mark = make([]uint32, len(d.xref))
 	for len(e.walkers) < e.workers {
 		e.walkers = append(e.walkers, walkerPool.Get().(*walker))

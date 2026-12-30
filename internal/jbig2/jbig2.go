@@ -142,6 +142,7 @@ type result struct {
 
 // Globals holds segments that several images share. It is not modified by decoding.
 type Globals struct {
+	Memory  int // about how many bytes they take
 	results map[uint32]*result
 }
 
@@ -341,7 +342,7 @@ func (d *Decoder) canvas(b *Bitmap, v uint) *Bitmap {
 func ParseGlobals(data []byte, limit int) *Globals {
 	d := &Decoder{image: image{budget: limit / 8, work: min(limit, maxWork)}}
 	d.run(data)
-	return &Globals{d.results}
+	return &Globals{limit - 8*d.budget, d.results}
 }
 
 // Decode decodes the image in data. An image without page information takes the size

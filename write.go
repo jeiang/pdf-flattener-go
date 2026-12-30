@@ -70,7 +70,9 @@ func (e *engine) parallel(n int, f func(i int)) {
 		defer func() {
 			if r := recover(); r != nil {
 				err := fmt.Errorf("flatten: internal error: %v", r)
-				if _, ok := r.(interface{ Addr() uintptr }); ok {
+				if r == ErrTooLarge {
+					err = ErrTooLarge
+				} else if _, ok := r.(interface{ Addr() uintptr }); ok {
 					err = ErrChanged
 				}
 				e.failure.CompareAndSwap(nil, &err)
@@ -111,6 +113,7 @@ func (e *engine) copyPages() {
 		for {
 			at := int(next.Add(int64(batch))) - batch
 			if at >= len(e.pages) {
+				w.weigh(0)
 				return
 			}
 			for p := at; p < min(at+batch, len(e.pages)); p++ {

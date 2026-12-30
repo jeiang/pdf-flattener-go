@@ -12,6 +12,7 @@ type Image struct {
 	Width, Height int
 	Components    []Component
 	Color         Color
+	Memory        int // about how many bytes it takes, apart from the data
 	cs            *codestream
 	stepX, stepY  int // distance of pixels on the reference grid
 }
@@ -43,6 +44,7 @@ func Parse(data []byte, limit int) (*Image, error) {
 		return nil, ErrFormat
 	}
 	cs.limit = limit
+	im.Memory = 80 * len(cs.tiles)
 	if im.Width+rowCost*cs.across > limit/len(cs.comps)/im.Height || !cs.affords(&cs.main) {
 		return nil, ErrTooLarge
 	}

@@ -64,6 +64,7 @@ func (s *sketch) finish(w *walker) (g drawing, ok bool) {
 	r := w.begin(0, kExtra)
 	r.stream = true
 	r.job = &job{d: w.d, raw: s.b}
+	w.made += len(s.b)
 	for i := range s.box {
 		s.box[i] = math.Round(s.box[i]*1e3) / 1e3
 	}

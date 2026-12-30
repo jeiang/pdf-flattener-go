@@ -54,6 +54,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		r.job = &job{d: d, v: v, raw: raw, chain: whole}
 		return
 	}
+	w.made += len(data) + im.Memory
 
 	space := v.raw("ColorSpace")
 	n, indexed := d.colorants(space)
@@ -157,6 +158,8 @@ func (w *walker) extra(j *job) {
 	w.refer(uint32(len(w.extras)), kExtra)
 	at := uint32(len(w.refs)) // which has none of them
 	w.extras = append(w.extras, rec{stream: true, job: j, ref0: at, ref1: at})
+	w.made += len(j.raw)
+	w.weigh(1 << 20)
 }
 
 // unpredict undoes the prediction that goes with filter f.

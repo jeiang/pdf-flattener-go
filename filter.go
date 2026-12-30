@@ -311,6 +311,7 @@ func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.
 			if b, _ := d.streamBytes(d.deref(ref)); b != nil {
 				s.g = jbig2.ParseGlobals(b, d.limit)
 				putBuf(b)
+				d.hold(s.g.Memory)
 			}
 		})
 		globals = s.g

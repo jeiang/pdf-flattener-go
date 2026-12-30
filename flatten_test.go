@@ -214,6 +214,36 @@ func TestUnconverted(t *testing.T) {
 	}
 }
 
+// TestTooLarge has small documents that would fill the memory: with what their pages share, and
+// with what their object streams unpack to.
+func TestTooLarge(t *testing.T) {
+	kids, pages, streams := "", []string{}, []string{}
+	for i := range 60 {
+		kids += fmt.Sprintf("%d 0 R ", 5+i)
+		pages = append(pages, "<</Type/Page/Contents 3 0 R>>")
+		var b bytes.Buffer
+		w := zlib.NewWriter(&b)
+		fmt.Fprintf(w, "%d 0 <</Type/Page>>%s", 5+i, strings.Repeat(" ", 1<<20-100))
+		w.Close()
+		streams = append(streams, streamOf(fmt.Sprintf("/Type/ObjStm/N 1/First %d/Filter/FlateDecode", len(strconv.Itoa(5+i))+3), b.String()))
+	}
+	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 60/Kids[" + kids + "]>>"}
+	shared := document(slices.Concat(tree, []string{"[" + strings.Repeat("4 0 R ", 20000) + "]", streamOf("", "n")}, pages)...)
+	b := []byte("%PDF-1.7\n")
+	for i, o := range slices.Concat(tree, streams) {
+		b = fmt.Appendf(b, "%d 0 obj\n%s\nendobj\n", i+1+i/2*300, o)
+	}
+	packed := fmt.Appendf(b, "trailer<</Root 1 0 R>>")
+	for _, src := range [][]byte{shared, packed} {
+		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages != 60 {
+			t.Errorf("%+v, %v", r, err)
+		}
+		if _, _, err := Append(nil, src, Options{MaxStream: 1 << 20}); err != ErrTooLarge {
+			t.Errorf("%d bytes: %v", len(src), err)
+		}
+	}
+}
+
 // TestSyntax has values that are not well-formed. Those in the result must be.
 func TestSyntax(t *testing.T) {
 	src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
