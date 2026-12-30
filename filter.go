@@ -125,7 +125,7 @@ func (d *doc) filterChain(names, parms val) (c chain) {
 			continue
 		}
 		if c.n == maxFilters {
-			c.f[0].id = filterUnknown
+			c.f[0] = filter{name: []byte("Unknown")} // for nobody to decode only the ones that fit
 			return c
 		}
 		parm := val{}

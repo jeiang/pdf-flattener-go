@@ -201,6 +201,7 @@ func TestUnconverted(t *testing.T) {
 		{"/Filter[/AHx/Unknown]/DecodeParms[null<</A 1/B/N/C false/D 5 0 R>>]", "61 73>", "/Filter[/Unknown]/DecodeParms[<</A 1/B /N/C false>>]>>\nas"},
 		{"/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>", " and damaged", "/Filter[/JBIG2Decode]/DecodeParms[<<>>]>>\nshared and damaged"},
 		{"/Filter/RunLengthDecode", strings.Repeat("\x81a", 9), "/Filter[/RunLengthDecode]/DecodeParms[<<>>]>>\n" + strings.Repeat("\x81a", 9)},
+		{"/Filter[" + strings.Repeat("/AHx", 9) + "]", "61>", "/Filter[/Unknown" + strings.Repeat("/AHx", 7) + "]/DecodeParms[" + strings.Repeat("<<>>", 8) + "]>>\n61>"},
 		{"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>", "fax",
 			"/Width 99999999/Height 99999999/Filter[/CCITTFaxDecode]/DecodeParms[<</K -1/Columns 99999999>>]>>\nfax"},
 	} {
