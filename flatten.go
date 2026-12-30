@@ -92,6 +92,10 @@ var scratches = sync.Pool{New: func() any { return new(scratch) }}
 
 var walkerPool = sync.Pool{New: func() any { return new(walker) }}
 
+// walkerKeeps is how many bytes a walker may take to be used again. In a busy program, one from a
+// large document would otherwise stay in memory for good.
+const walkerKeeps = 4 << 20
+
 // run flattens src and has finish put the result where it belongs.
 func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	defer pool.Use()()
@@ -120,8 +124,10 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	e.workers = max(1, min(e.limit, len(src)>>18))
 	defer func() {
 		for _, w := range e.walkers {
-			w.d, w.mark = nil, nil
-			walkerPool.Put(w)
+			w.reset(nil, nil, false)
+			if cap(w.out)+12*cap(w.refs)+100*cap(w.recs) < walkerKeeps {
+				walkerPool.Put(w)
+			}
 		}
 	}()
 	for {
