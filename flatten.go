@@ -31,7 +31,7 @@ type Options struct {
 	MaxStream int
 }
 
-// Report describes what flattening did.
+// Report describes what flattening did. It is empty if that failed.
 type Report struct {
 	Pages     int
 	Objects   int  // objects in the output
@@ -142,13 +142,14 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	if err := e.assign(); err != nil {
 		return Report{}, err
 	}
-	r := Report{Pages: len(e.pages), Objects: len(e.offs) - 1, Rebuilt: d.rebuilt, Decrypted: d.crypt != nil}
+	if err := finish(e); err != nil {
+		return Report{}, err
+	}
+	r := Report{Pages: len(e.pages), Objects: len(e.offs) - 1, Rebuilt: d.rebuilt, Decrypted: d.crypt != nil, Unconverted: int(d.kept.Load())}
 	for _, w := range e.walkers {
 		r.Incomplete += w.lost
 	}
-	err = finish(e)
-	r.Unconverted = int(d.kept.Load())
-	return r, err
+	return r, nil
 }
 
 // collect finds the pages and copies them with all they need.
