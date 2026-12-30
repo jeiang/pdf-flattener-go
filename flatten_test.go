@@ -286,6 +286,17 @@ func TestTooLarge(t *testing.T) {
 	members = fmt.Appendf(members, "4004 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF\n",
 		streamOf("/Type/XRef/W[1 4 3]/Size 4004/Root 1 0 R/Filter/FlateDecode", pack(string(table))), len(members))
 
+	// Tables that hardly say anything, each behind the one before.
+	tables := pages("", "")
+	at := bytes.LastIndex(tables, []byte("xref\n0 "))
+	for i, blank := 0, pack(times("\x00", 1<<20)); i < 60; i++ {
+		prev := at
+		at = len(tables)
+		tables = fmt.Appendf(tables, "%d 0 obj\n%s\nendobj\n", 100+i,
+			streamOf(fmt.Sprintf("/Type/XRef/W[1 4 3]/Index[0 1]/Size 1/Root 1 0 R/Prev %d/Filter/FlateDecode", prev), blank))
+	}
+	tables = fmt.Appendf(tables, "startxref\n%d\n%%%%EOF\n", at)
+
 	symbol, err := hex.DecodeString("000000000001000000002600010000000100000001f8000000c7c000137ebfe81030ffffffffffffffffffffffffff0040")
 	if err != nil {
 		t.Fatal(err)
@@ -308,6 +319,7 @@ func TestTooLarge(t *testing.T) {
 		"symbols":            pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
 		"object streams":     inStreams(1<<20, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...),
 		"misplaced members":  members,
+		"tables":             tables,
 		"nodes":              inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
 		"pages":              inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
 		"hidden annotations": pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
