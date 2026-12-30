@@ -106,10 +106,10 @@ Million runs with the last version of each package. None failed:
 
 |                             | with assembly, on the machine of the benchmarks | in Go, on an Apple M3 |
 | --------------------------- | ----------------------------------------------- | --------------------- |
-| whole documents             | running                                          | running                |
+| whole documents             | running                                         | running               |
 | DEFLATE decoder             | 49.8                                            | 40.5                  |
 | DEFLATE encoders            | 31.6                                            | 11.5                  |
-| CCITT                       | 49.5                                            | running                |
+| CCITT                       | 49.5                                            | running               |
 | arithmetic decoder          | 70.7                                            | 37.3                  |
 | JBIG2                       | 6.7                                             | 6.2                   |
 | JPEG 2000                   | 14.0                                            | 24.9                  |
@@ -476,6 +476,13 @@ that. So there are two more kinds of changes, for all documents up to 60 KB:
 Both also led to a mistake in a repair: fonts were kept by their dictionary, so a font that two
 references lead to had the number of whichever goroutine came first, and the result was not always
 the same. That never left the branch.
+
+A second review, of all that this section describes, found one more mistake in the same place: when
+several goroutines asked for a font at the same time, each of them read it and counted that against
+the limit. The results were right. But close to the limit, the number of goroutines decided whether
+a document was refused. A build that prints what each document counted shows it: with eight
+goroutines instead of one, one file counted more. Now the counts are the same for all 47,511 files
+below 100 MB, in three runs for paper and one for the screen.
 
 ## 7. What is not covered
 

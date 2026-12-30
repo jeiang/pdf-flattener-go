@@ -1322,7 +1322,9 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
   kept by the place of their dictionary, together with the reference that had led there. If two
   references lead to the same font, the result depended on who came first. Comparing 40 runs showed
   it, but only once the two references were in the first two batches of pages: 40 runs with other
-  documents had been all the same.
+  documents had been all the same. And whoever asked for a font while another one was still reading
+  it read it, too. The result was the same, but the work counted twice against the limit. No
+  comparison of results can show that, only one of the counts.
 
 ### Formats
 
