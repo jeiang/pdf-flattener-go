@@ -143,9 +143,7 @@ func (d *Decoder) codeTable(data []byte) (*huffman, error) {
 		if l.extra > 32 || r.over {
 			return nil, errCorrupt
 		}
-		if err := d.charge(perLine); err != nil {
-			return nil, err
-		}
+		d.charge(perLine)
 		lines = append(lines, l)
 		at += 1 << l.extra
 	}

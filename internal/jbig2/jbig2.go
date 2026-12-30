@@ -23,10 +23,10 @@ var (
 
 const (
 	maxSide = 1 << 26 // pixels along one side of a bitmap, and the reach of coordinates
+	maxArea = 1 << 25 // words in all bitmaps of an image, unless its memory may be more
 	maxWork = 1 << 28 // words drawn for one image, some hundred times a large page
 	maxSlow = 1 << 28 // pixels decoded one at a time, twice a page at 1200 dpi
 	maxIdle = 1 << 12 // empty parts, which cost next to no data
-	little  = 1 << 28 // bytes that all bitmaps of an image may take even with a lower limit
 )
 
 func be32(b []byte) uint32 { return binary.BigEndian.Uint32(b) }
@@ -184,8 +184,9 @@ type image struct {
 	used    int     // rows of a growing page that are complete
 	early   early
 	lists   bool // a bitmap may get a list
-	listed  int  // about how many bytes the list takes that one of them has
-	budget  int  // words that may still be allocated
+	listed  int  // words that are counted for the list that one of them has
+	room    int  // words of memory that the image may still have
+	area    int  // words that new bitmaps may still have, whether that takes memory or not
 	widest  int  // words in a row for which the rest of what a region needs is counted
 	work    int  // words that may still be drawn, against small symbols used absurdly often
 	slow    int  // pixels that may still be decoded one at a time
@@ -268,7 +269,7 @@ func (d *Decoder) slowly(b *Bitmap) bool {
 
 // toil returns about how many nanoseconds the image has taken since start.
 func (d *Decoder) toil(start *image) int {
-	return d.time + start.budget - d.budget + start.work - d.work + 8*(start.slow-max(d.slow, 0))
+	return d.time + start.work - d.work + 8*(start.slow-max(d.slow, 0))
 }
 
 // usually counts the pixels of b as decoded in the usual way. Most take less than a tenth of
@@ -317,13 +318,26 @@ const (
 	perColumn = 24 // for the widest row: what is known about it and the rows above
 )
 
-// charge counts n words as allocated.
-func (d *Decoder) charge(n int) error {
-	if n > d.budget {
-		return ErrTooLarge
+// charge counts n words of memory. It panics with ErrTooLarge if there is not so much left, which
+// ends the image.
+func (d *Decoder) charge(n int) {
+	if n > d.room {
+		panic(ErrTooLarge)
 	}
-	d.budget -= n
-	return nil
+	d.room -= n
+	d.time += n
+}
+
+// guarded calls f and has the image fail if charge panics.
+func (d *Decoder) guarded(f func()) {
+	defer func() {
+		if r := recover(); r == ErrTooLarge {
+			d.warn(ErrTooLarge)
+		} else if r != nil {
+			panic(r)
+		}
+	}()
+	f()
 }
 
 // outline returns a bitmap without pixels.
@@ -332,10 +346,11 @@ func (d *Decoder) outline(w, h int) (*Bitmap, error) {
 		return nil, errCorrupt
 	}
 	stride := (w + 63) / 64
-	wider := max(stride-d.widest, 0)
-	if err := d.charge(stride*h + perBitmap + wider*perColumn); err != nil {
-		return nil, err
+	if d.area -= stride * h; d.area < 0 {
+		return nil, ErrTooLarge
 	}
+	wider := max(stride-d.widest, 0)
+	d.charge(perBitmap + wider*perColumn)
 	d.widest += wider
 	b := d.bitmaps.take()
 	*b = Bitmap{W: w, H: h, stride: stride}
@@ -358,12 +373,13 @@ const large = 1 << 14
 func (d *Decoder) alloc(b *Bitmap) { b.pix, b.shared = d.memory(b.stride*b.H), false }
 
 func (d *Decoder) memory(n int) []uint64 {
+	d.charge(n)
 	if n < large {
 		return d.words.Take(n, 1<<12)
 	}
-	p := pool.Of[uint64](n)
+	p := pool.Of[uint64](n)[:n]
 	d.pages = append(d.pages, p)
-	return p[:n]
+	return p
 }
 
 // free takes back the memory of a large bitmap that nothing will use any more. Small ones keep
@@ -379,7 +395,8 @@ func (d *Decoder) free(b *Bitmap) {
 		return
 	}
 	for i, p := range d.pages {
-		if &p[:1][0] == &b.pix[0] {
+		if &p[0] == &b.pix[0] {
+			d.room += len(p)
 			pool.Put(p)
 			d.pages = slices.Delete(d.pages, i, i+1)
 			return
@@ -424,10 +441,10 @@ func (d *Decoder) canvas(b *Bitmap, v uint) *Bitmap {
 // memory for decoded data in bytes.
 func ParseGlobals(data []byte, limit int) *Globals {
 	d := NewDecoder()
-	d.image = image{budget: limit / 8, work: min(limit, maxWork), slow: maxSlow}
+	d.image = limited(limit)
 	start := d.image
-	d.run(data)
-	g := &Globals{limit - 8*d.budget, d.toil(&start), d.err, d.results, d}
+	d.guarded(func() { d.run(data) })
+	g := &Globals{8 * (start.room - d.room), d.toil(&start), d.err, d.results, d}
 	d.image = image{}
 	return g
 }
@@ -435,36 +452,51 @@ func ParseGlobals(data []byte, limit int) *Globals {
 // Close ends the use of the globals and of the images that were decoded with them.
 func (g *Globals) Close() { g.from.Close() }
 
+// limited returns the state of an image before the first segment.
+func limited(limit int) image {
+	return image{room: limit / 8, area: min(2*limit, max(limit/8, maxArea)), work: maxWork, slow: maxSlow}
+}
+
 // Decode decodes the image in data. An image without page information takes the size
 // w by h. After an error the image holds what could be decoded; it is nil when that
-// is nothing. It can be used until the next call. All bitmaps on the way to it together
-// may take limit bytes, and up to four times as many if that is little.
+// is nothing, or if it takes more than limit bytes on the way. It can be used until the next call.
 func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
 	d.release()
-	d.image = image{globals: g, budget: max(limit, min(4*limit, little)) / 8, work: min(limit, maxWork), slow: maxSlow, w: w, h: h, lists: true}
+	d.image = limited(limit)
+	d.globals, d.w, d.h, d.lists = g, w, h, true
 	if g != nil {
 		d.err = g.Err
 	}
 	start := d.image
 	defer func() { d.Work, d.image = d.toil(&start), image{} }()
-	d.run(data)
-	if d.page == nil {
-		if d.err == nil {
-			d.err = errCorrupt
-		}
+	d.guarded(func() {
+		d.run(data)
+		d.finish()
+	})
+	if d.page == nil && d.err == nil {
+		d.err = errCorrupt
+	}
+	if d.err == ErrTooLarge {
 		return nil, d.err
+	}
+	return d.page, d.err
+}
+
+// finish gives the page the size that it turned out to have, and pixels if it is blank.
+func (d *Decoder) finish() {
+	if d.page == nil {
+		return
 	}
 	if d.grows {
 		rows := d.used
 		if rows == 0 {
-			rows = h
+			rows = d.h
 		}
-		d.resize(min(rows, max(d.page.H, h)))
+		d.resize(min(rows, max(d.page.H, d.h)))
 	}
 	if d.page.pix == nil {
 		d.fill(d.page, d.pixel)
 	}
-	return d.page, d.err
 }
 
 // draw combines src into b, which is a canvas on white, as part of a region with many such
@@ -491,11 +523,8 @@ func (d *Decoder) run(data []byte) {
 		}
 		data = rest
 		d.time += 1000
-		err := d.charge(perResult)
-		if err == nil {
-			err = d.segment(&s)
-		}
-		if err != nil {
+		d.charge(perResult)
+		if err := d.segment(&s); err != nil {
 			d.warn(err)
 		} else if s.kind == 48 && !d.grows {
 			d.lookAhead(data)
@@ -775,9 +804,7 @@ func (d *Decoder) textRegion(b *Bitmap, f *fields, refs []uint32) error {
 		case r.table != nil:
 			tables = append(tables, r.table)
 		default:
-			if err := d.charge(perSymbol * len(r.symbols)); err != nil {
-				return err
-			}
+			d.charge(perSymbol * len(r.symbols))
 			t.symbols = append(t.symbols, r.symbols...)
 		}
 	}

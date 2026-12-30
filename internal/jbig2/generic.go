@@ -107,6 +107,9 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	if b.list != nil {
 		d.pass(b, b.H)
 	}
+	if d.err == ErrTooLarge {
+		panic(d.err)
+	}
 }
 
 const bandRows = 32 // rows of a bitmap with a list that are in memory
@@ -125,7 +128,8 @@ func (d *Decoder) prepare(b *Bitmap, g *generic, size int) {
 	b.pix = d.memory(n + 8)[:n] // a vector may go on behind the rows
 	clear(b.pix[:2*b.stride])
 	d.list.Start((b.W + 7) / 8)
-	d.listed = max(min(7*size, 8*b.stride*b.H), 1)
+	d.listed = min(size, b.stride*b.H) + 1
+	d.charge(d.listed)
 	b.list, b.top = &d.list, -2
 }
 
@@ -138,13 +142,30 @@ func (d *Decoder) line(b *Bitmap, y int) []uint64 {
 }
 
 // pass moves the rows of b before y to its list, except that the last two also stay, on which
-// those that follow depend.
+// those that follow depend. It must not panic, since other images can depend on that. Without
+// memory for the list, the rows are lost and generic does so in the end.
 func (d *Decoder) pass(b *Bitmap, y int) {
-	b.list.Add(b.pix[b.stride:cap(b.pix)], b.stride, y-b.top-2)
-	if b.list.Memory() > 8*b.stride*b.H {
-		d.unlist(b)
-		d.dropList()
-		return
+	if b.list != nil {
+		b.list.Add(b.pix[b.stride:cap(b.pix)], b.stride, y-b.top-2)
+		pixels, size := b.stride*b.H, b.list.Memory()/8
+		full := size > pixels
+		more := max(size-d.listed, 0)
+		if full {
+			more = pixels
+		}
+		switch {
+		case more > d.room:
+			d.warn(ErrTooLarge)
+			b.list = nil
+			d.dropList()
+		case full:
+			d.unlist(b)
+			d.dropList()
+			return
+		default:
+			d.charge(more)
+			d.listed += more
+		}
 	}
 	copy(b.pix, b.pix[(y-2-b.top)*b.stride:])
 	b.top = y - 2
@@ -153,6 +174,7 @@ func (d *Decoder) pass(b *Bitmap, y int) {
 // dropList takes back the memory of the list, for which another bitmap may have it.
 func (d *Decoder) dropList() {
 	d.list.Free()
+	d.room += d.listed
 	d.listed = 0
 }
 
@@ -471,9 +493,8 @@ func (b *Bitmap) slowRow(y int, m *mq.Decoder, cx []uint8, l *layout, away []mov
 
 // mmr decodes a region coded like Group 4 fax into b and returns the bytes used.
 func (d *Decoder) mmr(b *Bitmap, src []byte) (int, error) {
-	if err := d.charge(len(b.pix)); err != nil {
-		return 0, err
-	}
+	d.charge(len(b.pix))
+	defer func() { d.room += len(b.pix) }()
 	stride := (b.W + 7) / 8
 	out, used, err := d.ccitt.Decode(nil, src, ccitt.Params{K: -1, Columns: b.W, Rows: b.H, BlackIs1: true}, len(b.pix)*8)
 	defer pool.Put(out)

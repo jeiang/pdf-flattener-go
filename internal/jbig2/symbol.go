@@ -27,9 +27,7 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 	if count > 8*len(f.b)*64+64 {
 		return nil, errCorrupt // more than any data of this size could describe
 	}
-	if err := d.charge(perSymbol * count); err != nil {
-		return nil, err
-	}
+	d.charge(perSymbol * count)
 
 	known := d.known[:0] // input symbols, then those of this dictionary
 	defer func() { d.forget(known) }()
@@ -41,9 +39,7 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 		case r.table != nil:
 			tables = append(tables, r.table)
 		case r.isSymbols:
-			if err := d.charge(perSymbol * len(r.symbols)); err != nil {
-				return nil, err
-			}
+			d.charge(perSymbol * len(r.symbols))
 			known = append(known, r.symbols...)
 			last = r
 		}
@@ -204,9 +200,7 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 		d.warn(errCorrupt)
 	}
 	if flags>>9&1 != 0 {
-		if err := d.charge((len(d.gb) + len(d.gr)) / 8); err != nil {
-			return nil, err
-		}
+		d.charge((len(d.gb) + len(d.gr)) / 8)
 		res.gb, res.gr = bytes.Clone(d.gb), bytes.Clone(d.gr)
 	}
 	return res, nil

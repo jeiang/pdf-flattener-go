@@ -53,11 +53,11 @@ const (
 // held estimates how many bytes the bitmaps of the image take, when the region is done that it
 // is waiting for.
 func (d *Decoder) held() int {
-	n := d.words.Memory()
+	n := d.words.Memory() + 8*d.listed
 	for _, p := range d.pages {
 		n += 8 * cap(p)
 	}
-	return n + max(d.list.Memory(), d.listed)
+	return n
 }
 
 // share has a region decoded with others as far as that is worthwhile. It returns the number

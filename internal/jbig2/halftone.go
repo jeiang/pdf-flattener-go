@@ -11,9 +11,7 @@ func (d *Decoder) patterns(s *segment) (*result, error) {
 	if f.short || w == 0 || h == 0 || most >= maxSide {
 		return nil, errCorrupt
 	}
-	if err := d.charge((most + 1) * perBitmap); err != nil {
-		return nil, err
-	}
+	d.charge((most + 1) * perBitmap)
 	all, err := d.bitmap((most+1)*w, h)
 	if err != nil {
 		return nil, err

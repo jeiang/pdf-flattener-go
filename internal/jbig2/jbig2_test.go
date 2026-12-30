@@ -439,7 +439,8 @@ func compareGeneric(d *Decoder, w, h int, data []byte, g *generic) (got *Bitmap,
 	a2, c2, at2 := m2.Save()
 	for _, lists := range []bool{false, true} {
 		d.release()
-		d.image = image{lists: lists}
+		d.image = limited(1 << 30)
+		d.lists = lists
 		got = &Bitmap{W: w, H: h, stride: stride}
 		d.prepare(got, g, len(data))
 		first := 0
@@ -538,16 +539,20 @@ func FuzzDecode(f *testing.F) {
 		g := ParseGlobals(globals, limit)
 		defer g.Close()
 		// Cut in different places, the image is several ones to decode together.
-		var want [fewLanes + 2][]byte
-		decode := func(d *Decoder, i int) []byte {
+		type result struct {
+			image []byte
+			known bool // it has nothing to do with the memory for lists or pixels
+		}
+		var want [fewLanes + 2]result
+		decode := func(d *Decoder, i int) result {
 			b, err := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit)
 			if b == nil {
 				if err == nil {
 					t.Error("neither image nor error")
 				}
-				return nil
+				return result{nil, err != ErrTooLarge}
 			}
-			return b.Append(b.Append(nil, 100, 100), b.W, min(b.H, 4000))
+			return result{b.Append(b.Append(nil, 100, 100), b.W, min(b.H, 4000)), true}
 		}
 		useLists(t, false)
 		for i := range want {
@@ -563,7 +568,7 @@ func FuzzDecode(f *testing.F) {
 			}
 			i := n
 			return func(d *Decoder) {
-				if !bytes.Equal(decode(d, i), want[i]) {
+				if got := decode(d, i); got.known && want[i].known && !bytes.Equal(got.image, want[i].image) {
 					t.Errorf("image %d differs when it has a list and is decoded with others", i)
 				}
 			}
