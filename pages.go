@@ -285,11 +285,13 @@ func (w *walker) page(p *page, nodes []node) rec {
 	hidden := d.hiddenProperties(a.res)
 	var body settled
 	if len(forms) > 0 || hidden != nil {
-		if data, ok := d.pageContent(contents); ok {
-			body = settle(data, hidden)
+		data, ok := d.pageContent(contents)
+		if ok {
+			body = settle(data, hidden, "q\n")
 		} else {
 			d.kept.Add(1)
 		}
+		pool.Put(data)
 	}
 
 	r := w.begin(p.num, kAny)
@@ -338,8 +340,8 @@ func (w *walker) page(p *page, nodes []node) rec {
 	w.out = append(w.out, "/Contents["...)
 	w.need = false
 	switch {
-	case body.changed:
-		w.content(append(append([]byte("q\n"), body.data...), w.ending(body, forms, prefix)...))
+	case body.data != nil:
+		w.content(append(body.data, w.ending(body, forms, prefix)...))
 	case len(forms) > 0:
 		w.content([]byte("q\n"))
 		w.contentRefs(contents)
@@ -386,15 +388,20 @@ func (w *walker) contentRefs(v val) {
 	}
 }
 
-// pageContent returns the decoded content streams of a page as one, unless that exceeds the limit.
+// pageContent returns the decoded content streams of a page as one in a pooled buffer, unless
+// that exceeds the limit.
 func (d *doc) pageContent(v val) (all []byte, ok bool) {
 	ok = true
 	add := func(e val) {
 		if s := d.deref(e); ok && s.isDict() {
 			data, err := d.streamBytes(s)
-			if ok = !tooLarge(err) && len(all)+len(data) < d.limit; ok {
-				all = append(append(all, data...), '\n')
+			ok = !tooLarge(err) && len(all)+len(data) < d.limit
+			if ok && all == nil {
+				all, data = data, nil
+			} else if ok {
+				all = append(pool.More(all, len(data)+1), data...)
 			}
+			all = append(pool.More(all, 1), '\n')
 			pool.Put(data)
 		}
 	}

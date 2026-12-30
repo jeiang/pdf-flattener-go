@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"sync/atomic"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // kind says how the keys of a dictionary are to be read. An object reached as two
@@ -203,7 +205,9 @@ func (w *walker) object(v val, k kind, r *rec) {
 			if data, err := w.d.streamBytes(v); tooLarge(err) {
 				w.d.kept.Add(1)
 			} else if data != nil {
-				if s := settle(data, hidden); s.changed {
+				s := settle(data, hidden, "")
+				pool.Put(data)
+				if s.data != nil {
 					w.made += len(s.data)
 					r.job = &job{d: w.d, raw: s.data}
 					return

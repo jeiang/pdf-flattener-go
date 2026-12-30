@@ -83,22 +83,24 @@ func imageEnd(b []byte, i int) int {
 // editor makes a changed copy of a content stream.
 type editor struct {
 	src, out []byte
-	from     int // what comes before is done
-	changed  bool
+	start    string // what comes first
+	from     int    // what comes before is done
 }
 
 // replace puts text in the place of src[a:b].
 func (e *editor) replace(a, b int, text string) {
+	if e.out == nil {
+		e.out = append(make([]byte, 0, len(e.src)+1024), e.start...)
+	}
 	e.out = append(append(e.out, e.src[e.from:a]...), text...)
-	e.from, e.changed = b, true
+	e.from = b
 }
 
 // settled is a content stream prepared for having more content put after it.
 type settled struct {
-	data    []byte
-	changed bool // data is not what the stream had
-	open    int  // states saved and not restored
-	text    bool // it ends inside a text object
+	data []byte // nil if it stays as it is
+	open int    // states saved and not restored
+	text bool   // it ends inside a text object
 }
 
 // settle removes from the content stream b what belongs to the marked content of
@@ -107,8 +109,10 @@ type settled struct {
 // Hidden operators must still have the effects that last: a path can set the clip,
 // and text moves the position for text after it. Such text is kept, without paint,
 // only if there is some that depends on it.
-func settle(b []byte, hidden []string) settled {
-	e := editor{src: b}
+//
+// If there is something to change, the result begins with start.
+func settle(b []byte, hidden []string, start string) settled {
+	e := editor{src: b, start: start}
 	var (
 		marks   []bool // for each open marked content whether it is a hidden layer
 		depth   int    // how many of them are
@@ -202,9 +206,11 @@ func settle(b []byte, hidden []string) settled {
 			}
 		}
 	}
-	s := settled{data: b, changed: e.changed, open: len(modes), text: text}
-	if e.changed {
-		s.data = append(e.out, b[e.from:]...)
+	if e.out != nil {
+		e.out = append(e.out, b[e.from:]...)
+		if cap(e.out) > 2*len(e.out)+4096 {
+			e.out = bytes.Clone(e.out) // it has to wait
+		}
 	}
-	return s
+	return settled{data: e.out, open: len(modes), text: text}
 }
