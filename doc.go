@@ -72,7 +72,7 @@ type doc struct {
 	flat   *doc // see structure
 
 	// What has been read of dictionaries that many share.
-	faces  sync.Map // of *face, by object number or first byte
+	faces  sync.Map // of func() *face, by object number or first byte
 	fields sync.Map // of map[string]val, by first byte, see field
 }
 

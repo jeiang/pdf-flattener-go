@@ -243,16 +243,13 @@ func (d *doc) face(font val) *face {
 	if num := font.ref(); num != 0 {
 		key = num
 	}
-	if f, ok := d.faces.Load(key); ok {
-		return f.(*face)
-	}
-	read := d.simpleFace
-	if string(d.get(d.deref(font), "Subtype").name()) == "Type0" {
-		read = d.wideFace
-	}
-	f := read(font)
-	d.faces.Store(key, f)
-	return f
+	read, _ := d.faces.LoadOrStore(key, sync.OnceValue(func() *face {
+		if string(d.get(d.deref(font), "Subtype").name()) == "Type0" {
+			return d.wideFace(font)
+		}
+		return d.simpleFace(font)
+	}))
+	return read.(func() *face)()
 }
 
 // simpleFace reads a font whose codes are bytes.

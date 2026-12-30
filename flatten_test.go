@@ -346,6 +346,18 @@ func TestTooLarge(t *testing.T) {
 	if _, r, err := Append(nil, src, Options{MaxStream: 1000}); err != nil || r.Pages != 2 {
 		t.Errorf("a large object stream: %+v, %v", r, err)
 	}
+	// What several goroutines ask for at once counts once.
+	fonts := []string{streamOf("", times("x", 1<<20)), streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))}
+	fonts = append(fonts, slices.Repeat([]string{"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 101 0 R>>"}, 4)...)
+	for i := range 4 {
+		fonts = append(fonts, fmt.Sprintf("<</Subtype/FreeText/DA(/F%d 9 Tf)/Contents(t)", i)+shape)
+	}
+	src = pages("/AcroForm<</DR<</Font<</F0 102 0 R/F1 103 0 R/F2 104 0 R/F3 105 0 R>>>>>>", "/Annots"+list(106, 4), fonts...)
+	for range 10 {
+		if _, r, err := Append(nil, src, Options{MaxStream: 1 << 20, Workers: 4}); err != nil {
+			t.Errorf("fonts that many pages share: %+v, %v", r, err)
+		}
+	}
 }
 
 // TestLoops makes each reference of a document lead to each object in turn. Flattening has to
