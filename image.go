@@ -189,7 +189,7 @@ func (d *doc) colorants(v val) (n int, indexed bool) {
 	case "Indexed", "I":
 		return 1, true
 	case "ICCBased":
-		return d.intOr(d.deref(v.elem(1)), "N", 0), false
+		return max(0, d.intOr(d.deref(v.elem(1)), "N", 0)), false
 	case "DeviceN":
 		for range d.deref(v.elem(1)).elems() {
 			n++

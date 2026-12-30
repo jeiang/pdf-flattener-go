@@ -339,6 +339,13 @@ func FuzzBytes(f *testing.F) {
 		f.Add(src, "owner")
 	}
 	f.Add([]byte("%PDF-1.5\n1 0 obj<</Type/ObjStm/N 3/First 15/Length 116>>stream\n2 0 3 29 4 65 <</Type/Catalog/Pages 3 0 R>><</Type/Pages/Kids[4 0 R]/Count 1>><</Type/Page/MediaBox[0 0 9 9]>>\nendstream endobj trailer<</Root 2 0 R>>"), "")
+	jpx, err := os.ReadFile("internal/jpx/testdata/p0_09.j2k")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
+		"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>",
+		streamOf("/Subtype/Image/ColorSpace[/ICCBased 5 0 R]/Filter/JPXDecode", string(jpx)), streamOf("/N -1", "")), "")
 	f.Fuzz(func(t *testing.T, src []byte, password string) {
 		o := Options{Password: password, Workers: 1, MaxStream: 1 << 20}
 		out, r, err := Append(nil, src, o)
