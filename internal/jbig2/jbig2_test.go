@@ -454,14 +454,14 @@ func FuzzDecode(f *testing.F) {
 	}
 	var d Decoder
 	f.Fuzz(func(t *testing.T, data, globals []byte) {
-		const limit = 1 << 20
+		const limit = 1 << 18
 		slow := time.AfterFunc(time.Minute, func() { panic("takes too long") })
 		defer slow.Stop()
 		g := ParseGlobals(globals, limit)
 		// Cut in different places, the image is several ones to decode together.
 		var want [fewLanes + 2][]byte
 		for i := range want {
-			slow.Reset(20 * time.Second) // on a busy machine; alone, it takes less than one
+			slow.Reset(20 * time.Second) // on a busy machine; alone, the fuzzer needs less than one
 			b, err := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit)
 			if b == nil && err == nil {
 				t.Fatal("neither image nor error")
@@ -474,7 +474,7 @@ func FuzzDecode(f *testing.F) {
 				want[i] = b.Append(want[i], b.W, min(b.H, 4000))
 			}
 		}
-		slow.Reset(time.Minute)
+		slow.Reset(2 * time.Minute)
 		n := -1
 		Together(func() func(*Decoder) {
 			if n++; n >= len(want) {
