@@ -82,16 +82,11 @@ func (v val) number() (float64, bool) {
 	f := float64(whole)
 	digits := i - start
 	if i < len(b) && b[i] == '.' {
-		scale := 0.1
 		for i++; i < len(b) && isDigit(b[i]); i++ {
-			f += float64(b[i]-'0') * scale
-			scale /= 10
 			digits++
 		}
-		if digits > 0 && digits < 17 {
-			if exact, err := strconv.ParseFloat(string(b[start:i]), 64); err == nil {
-				f = exact
-			}
+		if all, err := strconv.ParseFloat(string(b[start:i]), 64); err == nil {
+			f = all
 		}
 	}
 	if neg {

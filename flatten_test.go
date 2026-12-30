@@ -303,9 +303,9 @@ func TestLoops(t *testing.T) {
 
 // TestSyntax has values that are not well-formed. Those in the result must be.
 func TestSyntax(t *testing.T) {
-	src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
+	src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 12611.971653543307 +.5]>>",
 		"<</Type/Page/Parent 2 0 R/Resources<</ExtGState<</G<</A<4 1zz4\n2>/B --5/C 1.2.3/D what/E(un\\(bal)/F<41\n4>/G[1 2)3 {} <4x>]/H 5./I<</Bad<</J}/K 7>>>>>>>>")
-	check(t, flattened(t, src, Options{}), "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources<</ExtGState<</G<<"+
+	check(t, flattened(t, src, Options{}), "<</Type/Page/Parent 2 0 R/MediaBox[0 0 12611.971653543307 0.5]/Resources<</ExtGState<</G<<"+
 		"/A<4142>/B -5/C 1.2/E(un\\(bal)/F<41\n4>/G[1 2 3<40>]/H 5./I<</Bad<</K 7>>>>>>>>>>/Contents[]>>\n")
 }
 
