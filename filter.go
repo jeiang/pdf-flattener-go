@@ -309,7 +309,11 @@ func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.
 		}
 		d.mu.Unlock()
 		s.once.Do(func() {
-			if b, _ := d.streamBytes(d.deref(ref)); b != nil {
+			b, err := d.streamBytes(d.deref(ref))
+			if tooLarge(err) {
+				panic(ErrTooLarge) // images without it would be of no use to anybody
+			}
+			if b != nil {
 				s.g = jbig2.ParseGlobals(b, d.limit)
 				putBuf(b)
 				d.hold(s.g.Memory)
@@ -344,7 +348,7 @@ func (d *doc) decodeAll(data []byte, c *chain, v val) ([]byte, error) {
 		if out == nil {
 			return nil, err
 		}
-		if err != nil && firstErr == nil {
+		if err != nil && (firstErr == nil || tooLarge(err)) {
 			firstErr = err
 		}
 		data = d.unpredict(f, out)

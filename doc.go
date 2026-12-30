@@ -18,9 +18,9 @@ var (
 	ErrPassword = errors.New("flatten: password required")
 	// ErrEncryption reports an encryption scheme this package does not know.
 	ErrEncryption = errors.New("flatten: unsupported encryption")
-	// ErrTooLarge reports a document that needs far more memory or leads to a far larger result
-	// than its size and MaxStream justify, or a result beyond the 10 GB that a classic
-	// cross-reference table can address.
+	// ErrTooLarge reports a document that needs far more memory or work, or leads to a far
+	// larger result, than its size and MaxStream justify, or a result beyond the 10 GB that a
+	// classic cross-reference table can address.
 	ErrTooLarge = errors.New("flatten: document too large")
 	// ErrChanged reports that the input became shorter while it was read.
 	ErrChanged = errors.New("flatten: input changed while it was read")
@@ -69,7 +69,7 @@ type doc struct {
 	shared map[uint32]*sharedJBIG2
 	bufs   [][]byte // decoded data to recycle in release
 	scans  [2]endScan
-	flat   *doc // the same file seen without object streams, to load those with
+	flat   *doc // see structure
 
 	// What has been read of dictionaries that many share.
 	faces  sync.Map // of *face, by object number or first byte
@@ -101,9 +101,17 @@ func (d *doc) keep(b []byte) []byte {
 // result, and gives up once that is too much for a document of its size. What only takes time
 // counts as if it left a byte for every one or two nanoseconds, if it can come up many times.
 func (d *doc) hold(n int) {
-	if d.held.Add(int64(n)) > int64(d.limit+64*len(d.data)) {
+	if d.held.Add(int64(n)) > int64(d.budget()) {
 		panic(ErrTooLarge)
 	}
+}
+
+func (d *doc) budget() int { return d.limit + 64*len(d.data) }
+
+// structure returns the same file seen without object streams, to read those that it consists
+// of. They cannot stay as they are, so what limits them is only the budget.
+func (d *doc) structure() *doc {
+	return &doc{data: d.data, base: d.base, xref: d.xref, limit: d.budget()}
 }
 
 var decoders = sync.Pool{New: func() any { return new(flate.Decoder) }}
@@ -111,7 +119,7 @@ var decoders = sync.Pool{New: func() any { return new(flate.Decoder) }}
 // index makes the parsed cross-reference data available for object lookups.
 func (d *doc) index(password string) error {
 	d.stms = make(map[int]*objStm)
-	d.flat = &doc{data: d.data, base: d.base, xref: d.xref, limit: d.limit}
+	d.flat = d.structure()
 	c, err := d.flat.openCrypt(d.trailer, password)
 	d.crypt, d.flat.crypt = c, c
 	return err
@@ -370,11 +378,12 @@ func eightDigits(b []byte, i int) (int, bool) {
 
 // readXrefStream adds the entries of the cross-reference stream whose dictionary is v.
 func (d *doc) readXrefStream(v val) bool {
-	data, err := d.streamBytes(v)
-	if err != nil && len(data) == 0 {
-		return false
-	}
+	data, err := d.structure().streamBytes(v)
 	defer putBuf(data)
+	d.hold(len(data) / 2) // for the time this takes
+	if err != nil && len(data) == 0 || tooLarge(err) {
+		return false // which leads to a search for the objects themselves
+	}
 	var w [3]int
 	n := 0
 	for e := range d.get(v, "W").elems() {
@@ -512,6 +521,9 @@ func (d *doc) loadStream(num int, s *objStm) {
 	n, ok1 := d.flat.get(v, "N").integer()
 	first, ok2 := d.flat.get(v, "First").integer()
 	data, err := d.flat.streamBytes(v)
+	if tooLarge(err) {
+		panic(ErrTooLarge)
+	}
 	if err != nil && len(data) == 0 || !ok1 || !ok2 || first < 0 || first > len(data) {
 		d.broken.Store(true)
 		return

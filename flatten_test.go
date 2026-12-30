@@ -326,6 +326,11 @@ func TestTooLarge(t *testing.T) {
 			t.Errorf("%s, %d bytes: %+v, %v", what, len(src), r, err)
 		}
 	}
+	// The limit for a stream is not for those that hold the objects of the document.
+	src := inStreams(2, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>")
+	if _, r, err := Append(nil, src, Options{MaxStream: 1000}); err != nil || r.Pages != 2 {
+		t.Errorf("a large object stream: %+v, %v", r, err)
+	}
 }
 
 // TestLoops makes each reference of a document lead to each object in turn. Flattening has to
