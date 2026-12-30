@@ -24,6 +24,7 @@ const (
 	maxWork = 1 << 28 // words drawn for one image, some hundred times a large page
 	maxSlow = 1 << 28 // pixels decoded one at a time, twice a page at 1200 dpi
 	maxIdle = 1 << 12 // empty parts, which cost next to no data
+	little  = 1 << 28 // bytes that all bitmaps of an image may take even with a lower limit
 )
 
 func be32(b []byte) uint32 { return binary.BigEndian.Uint32(b) }
@@ -362,11 +363,11 @@ func ParseGlobals(data []byte, limit int) *Globals {
 
 // Decode decodes the image in data. An image without page information takes the size
 // w by h. After an error the image holds what could be decoded; it is nil when that
-// is nothing. It can be used until the next call. All bitmaps on the way to it may take
-// four times limit together, in bytes.
+// is nothing. It can be used until the next call. All bitmaps on the way to it together
+// may take limit bytes, and up to four times as many if that is little.
 func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
 	d.release()
-	d.image = image{globals: g, budget: limit / 2, work: min(limit, maxWork), slow: maxSlow, w: w, h: h}
+	d.image = image{globals: g, budget: max(limit, min(4*limit, little)) / 8, work: min(limit, maxWork), slow: maxSlow, w: w, h: h}
 	if g != nil {
 		d.err = g.err
 	}
