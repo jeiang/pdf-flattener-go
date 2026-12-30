@@ -209,6 +209,7 @@ type chunk struct {
 	splices []splice
 	spliced int
 	pooled  [][]byte
+	over    int // bytes that results take beyond the estimate
 }
 
 type splice struct {
@@ -237,8 +238,9 @@ func (c *chunk) recycle() {
 }
 
 // render appends the objects of e.seq[from:to] to c, noting their positions
-// relative to the start of the chunk.
-func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch) {
+// relative to the start of the chunk. It calls more with the bytes that a result takes beyond
+// the estimate, unless that is nil.
+func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch, more func(int)) {
 	for i := from; i < to; i++ {
 		at := e.seq[i]
 		r := e.rec(at)
@@ -270,8 +272,12 @@ func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch) {
 		if r.stream {
 			data, tail := r.data, []byte(nil)
 			if r.job != nil {
+				expected := r.job.memory()
 				r.job.run(s)
 				data, tail = r.job.out, r.job.tail
+				if n := cap(data) - expected; n > 0 && more != nil {
+					more(n)
+				}
 			}
 			near := inline || len(data) <= inlineData
 			if !inline {
@@ -409,12 +415,17 @@ type writer struct {
 	begun int    // so many of them at the front are taken
 	taken []bool // by part
 	held  int    // bytes that the parts take that are taken and not yet written
-	room  int    // for these
+	over  int    // bytes that their results take beyond the estimates
+	room  int    // for either of these
 }
 
 // writeTo renders all objects and writes the complete file to out.
 func (e *engine) writeTo(out sink) error {
 	parts, workers := e.split()
+	return e.writeParts(out, parts, workers)
+}
+
+func (e *engine) writeParts(out sink, parts []part, workers int) error {
 	c := newCrew(workers)
 	ahead := windowPer * workers
 	o := &writer{e: e, out: out, parts: parts, pos: int64(len(header)), taken: make([]bool, len(parts)), room: roomPer * workers}
@@ -427,8 +438,11 @@ func (e *engine) writeTo(out sink) error {
 		for i := o.take(s); i >= 0; i = o.take(s) {
 			p := &parts[i]
 			k := &chunk{buf: pool.Get(p.size)}
-			e.render(k, p.from, p.to, false, s)
-			o.hold(k.memory() - p.memory)
+			e.render(k, p.from, p.to, false, s, func(n int) {
+				k.over += n
+				o.wait(i, n, s)
+			})
+			o.hold(k.memory() - k.over - p.memory)
 			o.queue.put(i, k)
 		}
 	})
@@ -472,22 +486,63 @@ func (o *writer) hold(n int) {
 	o.queue.moved.L.Unlock()
 }
 
+// wait counts n bytes that part i takes beyond the estimate. If they are too many for all parts
+// together, it returns once enough is written, or if that takes the worker to go on.
+func (o *writer) wait(i, n int, s *scratch) {
+	q := o.queue
+	q.moved.L.Lock()
+	o.over += n
+	for q.failed == nil && o.over > o.room && i != q.next && o.taken[q.next] {
+		if s.crew == nil || !s.crew.join(s) {
+			q.moved.Wait()
+		}
+	}
+	q.moved.L.Unlock()
+}
+
+// memory is a sink that appends to a slice.
+type memory struct{ b []byte }
+
+func (m *memory) write(pieces [][]byte) error {
+	for _, p := range pieces {
+		m.b = append(m.b, p...)
+	}
+	return nil
+}
+
+// grown returns b with room for n more bytes, without touching new memory that is not used.
+func grown(b []byte, n int) []byte {
+	if n <= cap(b)-len(b) {
+		return b
+	}
+	return append(make([]byte, 0, len(b)+n), b...)
+}
+
 // appendTo renders all objects and appends the complete file to dst.
 func (e *engine) appendTo(dst []byte) ([]byte, error) {
 	base := len(dst)
 	parts, workers := e.split()
-	if workers <= 1 {
+	most := 0
+	for _, p := range parts {
+		most += p.memory
+	}
+	if workers <= 1 || most > roomPer*workers {
 		total := len(header) + trailerSize(len(e.offs), len(e.pages))
 		for _, s := range e.seq {
 			r := e.rec(s)
 			total += int(r.end-r.pos) + len(r.data) + 64
 			if r.job != nil {
-				total += len(r.job.raw)
+				total += 2 * len(r.job.raw)
 			}
 		}
-		dst = slices.Grow(dst, total)
+		dst = grown(dst, total)
+		if workers > 1 {
+			m := memory{dst}
+			err := e.writeParts(&m, parts, workers)
+			return m.b, err
+		}
 		c := chunk{buf: append(dst, header...), base: base}
-		e.work(newCrew(1), func(s *scratch) { e.render(&c, 0, len(e.seq), true, s) })
+		e.work(newCrew(1), func(s *scratch) { e.render(&c, 0, len(e.seq), true, s, nil) })
 		if err := e.err(); err != nil {
 			return dst, err
 		}
@@ -506,7 +561,7 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 			p := &parts[list[k]]
 			c := &chunks[list[k]]
 			c.buf = pool.Get(p.size)
-			e.render(c, p.from, p.to, false, s)
+			e.render(c, p.from, p.to, false, s, nil)
 		}
 	})
 	if err := e.err(); err != nil {
@@ -521,7 +576,7 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 		at[i+1] = at[i] + chunks[i].size()
 	}
 	total := at[len(chunks)]
-	dst = slices.Grow(dst, total+trailerSize(len(e.offs), len(e.pages)))
+	dst = grown(dst, total+trailerSize(len(e.offs), len(e.pages)))
 	out := dst[base : base+total]
 	copy(out, header)
 	next.Store(0)
@@ -569,7 +624,11 @@ func (o *writer) flush(i int, c *chunk) (err error) {
 		o.list = append(o.list, tail)
 	}
 	err = o.out.write(o.list)
-	o.hold(-c.memory())
+	q := o.queue
+	q.moved.L.Lock()
+	o.held -= c.memory() - c.over
+	o.over -= c.over
+	q.moved.L.Unlock()
 	c.recycle()
 	return err
 }
