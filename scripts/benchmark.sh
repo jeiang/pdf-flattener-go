@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Measures what docs/benchmarks.md says about this library alone. Needs Linux, Go, perf, the
-# corpora of fetch-corpus.sh, 15 GB in /dev/shm, and a machine that does nothing else.
+# Measures what docs/benchmarks.md says about this library alone. Needs Linux, Go, perf, GNU
+# time, the corpora of fetch-corpus.sh, 15 GB in /dev/shm, and a machine that does nothing else.
 set -euo pipefail
 
 usage="usage: benchmark.sh CORPORA OUT [part...]"
@@ -11,7 +11,7 @@ out=$(realpath "$2")
 shift 2
 parts=("$@")
 if [ ${#parts[@]} -eq 0 ]; then
-  parts=(corpora cores alone lists files counters memory profile)
+  parts=(corpora cores alone lists files counters memory profile peaks)
 fi
 lists=$repo/docs/data
 speed=$out/speed
@@ -87,6 +87,17 @@ part_profile() {
     run "$speed" -n 3 -j "$n" -workers "$n" -cpuprofile "$out/$corpus.prof" $corpus
     go tool pprof -top -nodecount 60 "$speed" "$out/$corpus.prof"
   done
+}
+
+part_peaks() { # the most memory that the command holds for each document
+  (cd "$repo" && go build -o "$out/pdfflatten" ./cmd/pdfflatten)
+  rm -f "$out/peaks.tsv"
+  for f in ccmain/*/*.pdf govdocs/*/*.pdf; do
+    command time -q -a -o "$out/peaks.tsv" -f "%M	%x	$f" "$out/pdfflatten" "$f" /dev/shm/peaks.pdf >/dev/null 2>&1 || true
+  done
+  rm /dev/shm/peaks.pdf
+  title "place, KB, exit status, document: the first 50 and every hundredth"
+  sort -rn "$out/peaks.tsv" | awk -F'\t' -v OFS='\t' '$2 == 0 { n++; if (n <= 50 || n % 100 == 0) print n, $0 } END { print n " documents" }'
 }
 
 for part in "${parts[@]}"; do
