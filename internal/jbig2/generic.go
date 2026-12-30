@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
+	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
 	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
@@ -116,7 +117,7 @@ var leastList = struct{ row, all int }{8, large}
 // prepare gives a bitmap memory for generic, which decodes it from about size bytes. The first
 // large one of an image gets a list.
 func (d *Decoder) prepare(b *Bitmap, g *generic, size int) {
-	if d.listed > 0 || !d.lists || b.stride < leastList.row || b.stride*b.H < leastList.all || !g.plain() {
+	if d.listed > 0 || !d.lists || b.stride < leastList.row || b.stride*b.H < leastList.all || (b.W+7)/8 > flate.WidestList || !g.plain() {
 		d.alloc(b)
 		return
 	}
@@ -124,7 +125,7 @@ func (d *Decoder) prepare(b *Bitmap, g *generic, size int) {
 	b.pix = d.memory(n + 8)[:n] // a vector may go on behind the rows
 	clear(b.pix[:2*b.stride])
 	d.list.Start((b.W + 7) / 8)
-	d.listed = max(min(12*size, 8*b.stride*b.H), 1)
+	d.listed = max(min(7*size, 8*b.stride*b.H), 1)
 	b.list, b.top = &d.list, -2
 }
 
