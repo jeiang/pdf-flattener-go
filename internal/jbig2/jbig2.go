@@ -508,18 +508,32 @@ func (d *Decoder) region(s *segment) error {
 	if s.rows >= 0 {
 		h = min(h, s.rows)
 	}
-	b, err := d.outline(w, h)
-	if err != nil {
-		return err
-	}
 	if d.page == nil {
 		d.warn(errCorrupt)
+		var err error
 		if d.page, err = d.outline(d.w, d.h); err != nil {
 			return err
 		}
 	}
 	if f.short {
 		return errCorrupt
+	}
+	passing := s.kind&3 == 0 // only for another region to use, not for the page
+	if !passing {
+		rows := h // down to the end of the page
+		if !d.grows {
+			rows = min(h, d.page.H-y)
+		}
+		if rows <= 0 || y+h <= 0 || x >= d.page.W || x+w <= 0 {
+			return nil
+		}
+		if s.kind != 22 && s.kind != 23 { // the data of halftones can depend on the size
+			h = rows
+		}
+	}
+	b, err := d.outline(w, h)
+	if err != nil {
+		return err
 	}
 	switch s.kind {
 	case 4, 6, 7:
@@ -534,8 +548,7 @@ func (d *Decoder) region(s *segment) error {
 	if b.pix == nil {
 		d.fill(b, 0)
 	}
-	if s.kind&3 == 0 {
-		// An intermediate region, which only another one uses.
+	if passing {
 		d.results[s.num] = &result{region: b}
 		return err
 	}

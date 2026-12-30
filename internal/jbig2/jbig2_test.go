@@ -2,12 +2,14 @@ package jbig2
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,6 +65,41 @@ func TestSuiteDecodesToOneImage(t *testing.T) {
 		for n := len(data); n > 0; n -= 1 + n/23 {
 			d.Decode(region.Put(data[:n]), nil, 399, 400, 1<<24)
 		}
+		// Regions can be larger than the page. Only for those that refine it, a shorter one
+		// changes what they show.
+		if page := dataOf(data, 48); be32(page[4:]) == 400 && !strings.Contains(name, "refine-page") {
+			binary.BigEndian.PutUint32(page[4:], 133)
+			if b, err := d.Decode(data, nil, 399, 133, 1<<24); err != nil || !bytes.Equal(b.Append(nil, 399, 133), want[:133*50]) {
+				t.Errorf("%s: another image on a shorter page: %v", name, err)
+			}
+		}
+	}
+	// What lies outside of the page takes no memory.
+	data, _ := os.ReadFile("testdata/bitmap.jbig2")
+	area := dataOf(data, 39)
+	binary.BigEndian.PutUint32(area[4:], maxSide)
+	if b, err := d.Decode(data, nil, 399, 400, 1<<20); err != nil || !bytes.Equal(b.Append(nil, 399, 400), want) {
+		t.Errorf("a region that goes on below the page: %v", err)
+	}
+	binary.BigEndian.PutUint32(area, maxSide)
+	binary.BigEndian.PutUint32(area[8:], 399)
+	blank := &Bitmap{W: 399, H: 400, stride: 7, pix: make([]uint64, 400*7)}
+	if b, err := d.Decode(data, nil, 399, 400, 1<<20); err != nil || !bytes.Equal(b.Append(nil, 399, 400), blank.Append(nil, 399, 400)) {
+		t.Errorf("a region beside the page: %v", err)
+	}
+}
+
+// dataOf returns that of the first segment of a kind.
+func dataOf(b []byte, kind uint8) []byte {
+	for rest := b[fileHeader(b):]; ; {
+		s, more, ok := next(rest)
+		if !ok {
+			return nil
+		}
+		if s.kind == kind {
+			return s.data
+		}
+		rest = more
 	}
 }
 
