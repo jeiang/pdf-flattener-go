@@ -198,12 +198,12 @@ func TestConversions(t *testing.T) {
 // TestUnconverted has a stream that has to stay as it is, and one that only it refers to.
 func TestUnconverted(t *testing.T) {
 	for _, c := range []struct{ dict, data, want string }{
-		{"/Filter[/AHx/Unknown]/DecodeParms[null<</A 1/B/N/C false/D 5 0 R>>]", "61 73>", "/Filter[/Unknown]/DecodeParms[<</A 1/B /N/C false>>]>>\nas"},
-		{"/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>", " and damaged", "/Filter[/JBIG2Decode]/DecodeParms[<<>>]>>\nshared and damaged"},
-		{"/Filter/RunLengthDecode", strings.Repeat("\x81a", 9), "/Filter[/RunLengthDecode]/DecodeParms[<<>>]>>\n" + strings.Repeat("\x81a", 9)},
+		{"/Filter[/AHx/Unknown]/DecodeParms[null<</A 1/B/N/C false/D 5 0 R>>]", "61 73>", "/Filter/Unknown/DecodeParms<</A 1/B /N/C false>>>>\nas"},
+		{"/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>", " and damaged", "/Filter/JBIG2Decode/DecodeParms<<>>>>\nshared and damaged"},
+		{"/Filter/RunLengthDecode", strings.Repeat("\x81a", 9), "/Filter/RunLengthDecode/DecodeParms<<>>>>\n" + strings.Repeat("\x81a", 9)},
 		{"/Filter[" + strings.Repeat("/AHx", 9) + "]", "61>", "/Filter[/Unknown" + strings.Repeat("/AHx", 7) + "]/DecodeParms[" + strings.Repeat("<<>>", 8) + "]>>\n61>"},
 		{"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>", "fax",
-			"/Width 99999999/Height 99999999/Filter[/CCITTFaxDecode]/DecodeParms[<</K -1/Columns 99999999>>]>>\nfax"},
+			"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>>>\nfax"},
 	} {
 		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
 			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data), streamOf("", "shared"))

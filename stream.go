@@ -308,11 +308,15 @@ func (d *doc) appendParms(out []byte, f filter) []byte {
 // appendOriginal writes the filters left in c under their own names, for data that stays as it
 // is, with those of their parameters that are numbers, names, or booleans.
 func (d *doc) appendOriginal(out []byte, c *chain) []byte {
-	out = append(out, "/Filter["...)
+	from, to := "[", "]"
+	if c.n == 1 {
+		from, to = "", "" // Ghostscript draws some JPEG 2000 images differently behind an array
+	}
+	out = append(append(out, "/Filter"...), from...)
 	for _, f := range c.list() {
 		out = append(append(out, '/'), f.name...)
 	}
-	out = append(out, "]/DecodeParms["...)
+	out = append(append(append(out, to...), "/DecodeParms"...), from...)
 	for _, f := range c.list() {
 		out = append(out, "<<"...)
 		for key, v := range f.parms.entries() {
@@ -330,7 +334,7 @@ func (d *doc) appendOriginal(out []byte, c *chain) []byte {
 		}
 		out = append(out, ">>"...)
 	}
-	return append(out, ']')
+	return append(out, to...)
 }
 
 // scratch is what one worker uses again and again.
