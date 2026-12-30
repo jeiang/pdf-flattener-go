@@ -237,6 +237,8 @@ TEXT ·decode16(SB), NOSPLIT, $0-28
 	VMOVDQA64 lanes_x(R12), Z14
 	RECORD
 
+	PCALIGN $64 // on other places in a cache line it takes up to 5% longer
+
 chunk:
 	// Pixels of the row above and of the one before it, from three before the first one on, in
 	// the lower and the upper half of a qword
