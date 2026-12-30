@@ -123,13 +123,17 @@ func verify(t *testing.T, src []byte, o Options) bool {
 		}
 		return false
 	}
-	objects(t, out)
+	all := objects(t, out)
 
 	more := one
 	more.MaxStream *= 16
-	if b, r2, err := Append(nil, src, more); err == nil && r2 == r && !bytes.Equal(b, out) &&
-		bytes.Count(b, []byte("/DCTDecode")) == bytes.Count(out, []byte("/DCTDecode")) { // which large JPEG 2000 images become
-		t.Fatalf("a limit of %d changes the result and does not say so", o.MaxStream)
+	if b, r2, err := Append(nil, src, more); err == nil && r2 == r && !bytes.Equal(b, out) {
+		for i, o := range objects(t, b) {
+			// Large JPEG 2000 images become JPEG, and what stays may do so with one filter less.
+			if was := all[i]; o != was && !strings.Contains(was, "/Filter/DCTDecode") && !(stays(o) && stays(was)) {
+				t.Fatalf("a limit of %d changes object %d and does not say so: %.200q instead of %.200q", one.MaxStream, i+1, was, o)
+			}
+		}
 	}
 
 	one.MaxStream = max(one.MaxStream, 1<<20)
@@ -141,6 +145,12 @@ func verify(t *testing.T, src []byte, o Options) bool {
 		t.Fatalf("does not stay the same: %v", err)
 	}
 	return true
+}
+
+// stays reports whether an object is a stream that could not be converted.
+func stays(o string) bool {
+	_, filter, ok := strings.Cut(o, "/Filter")
+	return ok && !strings.HasPrefix(filter, "/FlateDecode") && !strings.HasPrefix(filter, "/DCTDecode")
 }
 
 // source is a document taken apart.

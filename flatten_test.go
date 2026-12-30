@@ -208,6 +208,8 @@ func TestUnconverted(t *testing.T) {
 		{"/Width 8/Height 8/Filter/JBIG2Decode", large, "/Width 8/Height 8/Filter/JBIG2Decode/DecodeParms<<>>>>\n" + large},
 		{"/Filter/RunLengthDecode", strings.Repeat("\x81a", 9), "/Filter/RunLengthDecode/DecodeParms<<>>>>\n" + strings.Repeat("\x81a", 9)},
 		{"/Filter[" + strings.Repeat("/AHx", 9) + "]", "61>", "/Filter[/Unknown" + strings.Repeat("/AHx", 7) + "]/DecodeParms[" + strings.Repeat("<<>>", 8) + "]>>\n61>"},
+		{"/Width 8/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8>>", strings.Repeat("\xff", 200),
+			"/Width 8/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8>>>>\n" + strings.Repeat("\xff", 200)},
 		{"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>", "fax",
 			"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>>>\nfax"},
 	} {
@@ -252,11 +254,12 @@ func TestTooLarge(t *testing.T) {
 	}
 	slices.Reverse(nested)
 
-	// A document with everything but the catalog in object streams, from number 100 on.
-	inStreams := func(first int, objects ...string) []byte {
+	// A document with everything but the catalog in object streams, from number 100 on, and
+	// with a gap in front of each object.
+	inStreams := func(gap int, objects ...string) []byte {
 		b := []byte("%PDF-1.7\n1 0 obj" + tree[0] + "endobj trailer<</Root 1 0 R>>")
 		for i, o := range objects {
-			b = fmt.Appendf(b, "\n%d 0 obj\n%s\nendobj\n", 100+i, streamOf("/Type/ObjStm/N 1/First 5/Filter/FlateDecode", pack(fmt.Sprintf("%2d 0 %s", first+i, o))))
+			b = fmt.Appendf(b, "\n%d 0 obj\n%s\nendobj\n", 100+i, streamOf(fmt.Sprintf("/Type/ObjStm/N 1/First %d/Filter/FlateDecode", 5+gap), pack(fmt.Sprintf("%2d 0 %s%s", 2+i, times(" ", gap), o))))
 		}
 		return b
 	}
@@ -303,10 +306,10 @@ func TestTooLarge(t *testing.T) {
 		"parameters": pages("", "/Contents 100 0 R", append([]string{list(102, 200), "<<" + times("/P 1", 10000) + ">>"},
 			slices.Repeat([]string{streamOf("/Filter/What/DecodeParms 101 0 R", "x")}, 200)...)...),
 		"symbols":            pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
-		"object streams":     inStreams(2, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>" + times(" ", 1<<20-100)}, 60)...)...),
+		"object streams":     inStreams(1<<20, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...),
 		"misplaced members":  members,
-		"nodes":              inStreams(2, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
-		"pages":              inStreams(2, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
+		"nodes":              inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
+		"pages":              inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
 		"hidden annotations": pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
 		"empty annotations":  pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
 		"look-ups":           pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
@@ -327,7 +330,7 @@ func TestTooLarge(t *testing.T) {
 		}
 	}
 	// The limit for a stream is not for those that hold the objects of the document.
-	src := inStreams(2, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>")
+	src := inStreams(0, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>")
 	if _, r, err := Append(nil, src, Options{MaxStream: 1000}); err != nil || r.Pages != 2 {
 		t.Errorf("a large object stream: %+v, %v", r, err)
 	}

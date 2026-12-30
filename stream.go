@@ -200,7 +200,10 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
 	if !c.Start(data, p, d.limit) {
-		out, _, _ = c.Decode(getBuf(p.Rows*size+size+64), data, p, d.limit)
+		out, _, err := c.Decode(getBuf(p.Rows*size+size+64), data, p, d.limit)
+		if tooLarge(err) {
+			return nil, 0
+		}
 		return out, 0
 	}
 	var part ccitt.Part

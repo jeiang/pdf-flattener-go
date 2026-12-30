@@ -7,8 +7,12 @@ import (
 	"math/bits"
 )
 
-// ErrCorrupt reports data that stops making sense before the last row.
-var ErrCorrupt = errors.New("ccitt: corrupt data")
+var (
+	// ErrCorrupt reports data that stops making sense before the last row.
+	ErrCorrupt = errors.New("ccitt: corrupt data")
+	// ErrTooLarge reports data that holds more rows than the limit allows.
+	ErrTooLarge = errors.New("ccitt: image exceeds the limit")
+)
 
 // Params are the parameters of a PDF CCITTFaxDecode filter.
 type Params struct {
@@ -173,7 +177,7 @@ func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte,
 	}
 	most := p.Rows
 	if most == 0 {
-		most = limit / stride
+		most = limit/stride + 1 // of which the last one says that there are more
 	}
 	rows := 0
 	with, without := 0, 0 // rows before an end-of-line code, and the other ones except the last
@@ -249,6 +253,9 @@ func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte,
 		if d.refill(); d.buf>>(64-24) == 0x001001 && d.n >= 24 {
 			d.skip(24)
 		}
+	}
+	if p.Rows == 0 && rows == most {
+		return dst, d.pos, ErrTooLarge
 	}
 	d.odd += min(with, without) // all rows end alike
 	if missing := p.Rows - rows; missing > 0 {
