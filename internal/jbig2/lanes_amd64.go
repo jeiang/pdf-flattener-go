@@ -253,8 +253,18 @@ func (e *engine) rest(j int) {
 // useLanes says whether there is code that decodes many regions at the same time.
 func useLanes() bool { return cpu.AVX512 }
 
-func together(next func() func(*Decoder)) {
+func together(most int, next func() func(*Decoder)) {
 	e := engines.Get().(*engine)
+	another := func() func(*Decoder) {
+		held := 0
+		for j := range e.images {
+			held += e.images[j].d.held()
+		}
+		if held > most {
+			return nil
+		}
+		return next()
+	}
 	var stop [laneCount]func()
 	whole := false // it has not panicked
 	defer func() {
@@ -272,7 +282,7 @@ func together(next func() func(*Decoder)) {
 		im.advance, stop[j] = iter.Pull(func(yield func(*region) bool) {
 			im.d.yield = yield
 			defer func() { im.d.yield = nil }()
-			for f := next(); f != nil; f = next() {
+			for f := another(); f != nil; f = another() {
 				f(&im.d)
 				im.d.release()
 			}
@@ -373,7 +383,7 @@ func (e *engine) proceed(j int, ended bool) bool {
 	for {
 		dst := rows.edge[:0]
 		if ended {
-			dst = r.b.row(r.y)
+			dst = im.d.line(r.b, r.y)
 			r.y++
 		}
 		if im.same++; l.differ[j] != 0 {

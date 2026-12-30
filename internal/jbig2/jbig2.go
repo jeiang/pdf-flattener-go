@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
+	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
 	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
@@ -168,18 +169,29 @@ type image struct {
 	w, h    int     // size of a page without information
 	grows   bool    // the page's height is not known yet
 	used    int     // rows of a growing page that are complete
-	budget  int     // words that may still be allocated
-	work    int     // words that may still be drawn, against small symbols used absurdly often
-	slow    int     // pixels that may still be decoded one at a time
-	time    int     // about how many nanoseconds the rest took
-	pixel   uint    // default pixel value
+	early   early
+	lists   bool // a bitmap may get a list
+	listed  int  // about how many bytes the list takes that one of them has
+	budget  int  // words that may still be allocated
+	work    int  // words that may still be drawn, against small symbols used absurdly often
+	slow    int  // pixels that may still be decoded one at a time
+	time    int  // about how many nanoseconds the rest took
+	pixel   uint // default pixel value
 	err     error
+}
+
+// early is a region that is decoded before its turn.
+type early struct {
+	data []byte // of the segment, nil if there is none
+	b    *Bitmap
+	err  error
 }
 
 // buffers is memory that the next image uses again.
 type buffers struct {
 	words    slab[uint64]
 	pages    [][]uint64 // of large bitmaps
+	list     flate.List
 	bitmaps  slab[Bitmap]
 	blank    []uint64
 	lines    lines
@@ -312,22 +324,27 @@ const large = 1 << 14
 var pages pool.Of[uint64]
 
 // alloc gives a bitmap memory, in which there may be anything.
-func (d *Decoder) alloc(b *Bitmap) {
-	n := b.stride * b.H
-	b.shared = false
+func (d *Decoder) alloc(b *Bitmap) { b.pix, b.shared = d.memory(b.stride*b.H), false }
+
+func (d *Decoder) memory(n int) []uint64 {
 	if n < large {
-		b.pix = d.words.take(n, 1<<12)
-		return
+		return d.words.take(n, 1<<12)
 	}
 	p := pages.Get(n)
 	d.pages = append(d.pages, p)
-	b.pix = p[:n]
+	return p[:n]
 }
 
 // free takes back the memory of a large bitmap that nothing will use any more. Small ones keep
 // theirs until the next image.
 func (d *Decoder) free(b *Bitmap) {
-	if len(b.pix) < large || b.shared {
+	if b.shared {
+		return
+	}
+	if b.list != nil {
+		d.dropList()
+	}
+	if len(b.pix) < large {
 		return
 	}
 	for i, p := range d.pages {
@@ -341,7 +358,7 @@ func (d *Decoder) free(b *Bitmap) {
 
 // release takes the memory of all bitmaps back.
 func (d *Decoder) release() {
-	const kept = 1 << 17
+	const kept = 1 << 15
 	d.words.reset(kept)
 	d.bitmaps.reset(kept / 64)
 	for _, p := range d.pages {
@@ -349,6 +366,7 @@ func (d *Decoder) release() {
 	}
 	clear(d.pages)
 	d.pages = d.pages[:0]
+	d.list.Free()
 }
 
 // fill gives a bitmap pixels of one color.
@@ -358,10 +376,12 @@ func (d *Decoder) fill(b *Bitmap, v uint) {
 }
 
 // canvas returns b for drawing on it. Before, it may have no pixels, which stands for some
-// of color v, or have those of another bitmap.
+// of color v, or have those of another bitmap or a list.
 func (d *Decoder) canvas(b *Bitmap, v uint) *Bitmap {
 	if b.pix == nil {
 		d.fill(b, v)
+	} else if b.list != nil {
+		d.unlist(b)
 	} else if b.shared {
 		pix := b.pix
 		d.alloc(b)
@@ -385,7 +405,7 @@ func ParseGlobals(data []byte, limit int) *Globals {
 // may take limit bytes, and up to four times as many if that is little.
 func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, error) {
 	d.release()
-	d.image = image{globals: g, budget: max(limit, min(4*limit, little)) / 8, work: min(limit, maxWork), slow: maxSlow, w: w, h: h}
+	d.image = image{globals: g, budget: max(limit, min(4*limit, little)) / 8, work: min(limit, maxWork), slow: maxSlow, w: w, h: h, lists: true}
 	if g != nil {
 		d.err = g.err
 	}
@@ -414,11 +434,11 @@ func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, err
 // draw combines src into b, which is a canvas on white, as part of a region with many such
 // parts.
 func (d *Decoder) draw(b, src *Bitmap, x, y int, o op) error {
-	if d.work -= len(src.pix) + 16; d.work < 0 {
+	if d.work -= src.stride*src.H + 16; d.work < 0 {
 		return ErrTooLarge
 	}
 	if b.pix == nil && src.covers(b, x, y) && o != opAnd && o != opXnor {
-		b.pix, b.shared = src.pix, true
+		b.pix, b.shared, b.list, b.top = src.pix, true, src.list, src.top
 		return nil
 	}
 	d.canvas(b, 0).combine(src, x, y, o)
@@ -437,10 +457,37 @@ func (d *Decoder) run(data []byte) {
 		d.time += 1000
 		if err := d.segment(&s); err != nil {
 			d.warn(err)
+		} else if s.kind == 48 && !d.grows {
+			d.lookAhead(data)
 		}
 		if s.kind == 49 || s.kind == 51 {
 			break
 		}
+	}
+}
+
+// lookAhead decodes the first generic region that covers the page. If that has to wait for the
+// regions of other images, there are no other bitmaps of this one in memory yet.
+func (d *Decoder) lookAhead(data []byte) {
+	for {
+		s, rest, ok := next(data)
+		if !ok || s.kind == 49 || s.kind == 51 {
+			return
+		}
+		data = rest
+		if s.kind != 38 && s.kind != 39 {
+			continue
+		}
+		f := fields{b: s.data}
+		a := s.area(&f)
+		if a.h = min(a.h, d.page.H); f.short || a.x != 0 || a.y != 0 || a.w != d.page.W || a.h != d.page.H {
+			continue
+		}
+		if b, err := d.outline(a.w, a.h); err == nil {
+			d.early = early{data: s.data, b: b}
+			d.early.err = d.genericRegion(b, &f, true)
+		}
+		return
 	}
 }
 
@@ -521,14 +568,23 @@ func (d *Decoder) resize(h int) {
 	d.page = b
 }
 
+// area is where a region goes on the page, and how.
+type area struct {
+	w, h, x, y int
+	op         op
+}
+
+func (s *segment) area(f *fields) area {
+	a := area{int(f.u32()), int(f.u32()), int(int32(f.u32())), int(int32(f.u32())), op(f.u8() & 7)}
+	if s.rows >= 0 {
+		a.h = min(a.h, s.rows)
+	}
+	return a
+}
+
 func (d *Decoder) region(s *segment) error {
 	f := fields{b: s.data}
-	w, h := int(f.u32()), int(f.u32())
-	x, y := int(int32(f.u32())), int(int32(f.u32()))
-	o := op(f.u8() & 7)
-	if s.rows >= 0 {
-		h = min(h, s.rows)
-	}
+	a := s.area(&f)
 	if d.page == nil {
 		d.warn(errCorrupt)
 		var err error
@@ -541,30 +597,32 @@ func (d *Decoder) region(s *segment) error {
 	}
 	passing := s.kind&3 == 0 // only for another region to use, not for the page
 	if !passing {
-		rows := h // down to the end of the page
+		rows := a.h // down to the end of the page
 		if !d.grows {
-			rows = min(h, d.page.H-y)
+			rows = min(a.h, d.page.H-a.y)
 		}
-		if rows <= 0 || y+h <= 0 || x >= d.page.W || x+w <= 0 {
+		if rows <= 0 || a.y+a.h <= 0 || a.x >= d.page.W || a.x+a.w <= 0 {
 			return nil
 		}
 		if s.kind != 22 && s.kind != 23 { // the data of halftones can depend on the size
-			h = rows
+			a.h = rows
 		}
 	}
-	b, err := d.outline(w, h)
-	if err != nil {
-		return err
-	}
-	switch s.kind {
-	case 4, 6, 7:
-		err = d.textRegion(b, &f, s.refs)
-	case 20, 22, 23:
-		err = d.halftone(b, &f, s.refs)
-	case 36, 38, 39:
-		err = d.genericRegion(b, &f)
-	default:
-		err = d.refinementRegion(b, &f, s.refs, x, y)
+	b, err := d.early.b, d.early.err
+	if b == nil || &d.early.data[0] != &s.data[0] {
+		if b, err = d.outline(a.w, a.h); err != nil {
+			return err
+		}
+		switch s.kind {
+		case 4, 6, 7:
+			err = d.textRegion(b, &f, s.refs)
+		case 20, 22, 23:
+			err = d.halftone(b, &f, s.refs)
+		case 36, 38, 39:
+			err = d.genericRegion(b, &f, false)
+		default:
+			err = d.refinementRegion(b, &f, s.refs, a.x, a.y)
+		}
 	}
 	if b.pix == nil {
 		d.fill(b, 0)
@@ -573,19 +631,20 @@ func (d *Decoder) region(s *segment) error {
 		d.results[s.num] = &result{region: b}
 		return err
 	}
-	if d.grows && y+h > d.page.H {
-		d.resize(y + h)
+	if d.grows && a.y+a.h > d.page.H {
+		d.resize(a.y + a.h)
 	}
-	if p := d.page; p.pix == nil && d.pixel == 0 && b.covers(p, x, y) && o != opAnd && o != opXnor {
+	if p := d.page; p.pix == nil && d.pixel == 0 && b.covers(p, a.x, a.y) && a.op != opAnd && a.op != opXnor {
 		d.page = b // the same as drawing it on a white page
 		return err
 	}
-	d.canvas(d.page, d.pixel).combine(b, x, y, o)
+	d.canvas(d.page, d.pixel).combine(b, a.x, a.y, a.op)
 	d.free(b)
 	return err
 }
 
-func (d *Decoder) genericRegion(b *Bitmap, f *fields) error {
+// genericRegion decodes one into b, which is the whole page or a part of it.
+func (d *Decoder) genericRegion(b *Bitmap, f *fields, whole bool) error {
 	flags := f.u8()
 	if flags&1 != 0 {
 		d.fill(b, 0)
@@ -597,7 +656,11 @@ func (d *Decoder) genericRegion(b *Bitmap, f *fields) error {
 	if f.short {
 		return errCorrupt
 	}
-	d.alloc(b)
+	if whole {
+		d.prepare(b, &g, len(f.b))
+	} else {
+		d.alloc(b)
+	}
 	var m mq.Decoder
 	d.start(&m, f.b)
 	d.gb = d.contexts(d.gb, 1<<16)

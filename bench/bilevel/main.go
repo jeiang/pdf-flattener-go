@@ -93,11 +93,8 @@ func main() {
 			}
 			b, _ := d.Decode(p.data, g, p.w, p.h, limit)
 			if b != nil && round == 0 {
-				pix, stride := b.Words()
-				for y := range min(b.H, p.h) {
-					for _, w := range pix[y*stride:][:stride] {
-						black += bits.OnesCount64(w)
-					}
+				for _, v := range b.Append(nil, b.W, min(b.H, p.h)) {
+					black += bits.OnesCount8(^v)
 				}
 			}
 			return black
@@ -111,7 +108,7 @@ func main() {
 		if jbig2.Enough() > 0 {
 			measure("16 at the same time", func(round int) (black int) {
 				i := 0
-				jbig2.Together(func() func(*jbig2.Decoder) {
+				jbig2.Together(1<<30, func() func(*jbig2.Decoder) {
 					if i == len(list) {
 						return nil
 					}

@@ -19,9 +19,27 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
 )
 
+// useLists has all bitmaps that can get a list do so until the end of the test, or none.
+func useLists(t testing.TB, all bool) {
+	before := leastList
+	t.Cleanup(func() { leastList = before })
+	if leastList.row, leastList.all = 2, 1; !all {
+		leastList.all = 1 << 40
+	}
+}
+
 // The files in testdata exercise every feature of the format, and all of them hold
 // the same image. See testdata/README for where they come from.
 func TestSuiteDecodesToOneImage(t *testing.T) {
+	for _, lists := range []bool{false, true} {
+		t.Run(fmt.Sprint("lists ", lists), func(t *testing.T) {
+			useLists(t, lists)
+			suite(t)
+		})
+	}
+}
+
+func suite(t *testing.T) {
 	files, err := filepath.Glob("testdata/*.jbig2")
 	if err != nil || len(files) == 0 {
 		t.Fatal("no test files", err)
@@ -106,6 +124,7 @@ func dataOf(b []byte, kind uint8) []byte {
 // Generic regions decode by runs and vector code. The result has to be what decoding
 // pixel by pixel gives, down to the contexts and the position in the data.
 func TestGenericMatchesPixelByPixel(t *testing.T) {
+	useLists(t, true)
 	defer func(v bool) { cpu.AVX2 = v }(cpu.AVX2)
 	region := guard.New(1 << 12)
 	for _, wide := range []bool{false, cpu.AVX2} {
@@ -197,8 +216,9 @@ func TestRefineMatchesPixelByPixel(t *testing.T) {
 
 // Regions that are decoded together must be what they are on their own.
 func TestTogetherMatchesPixelByPixel(t *testing.T) {
+	useLists(t, true)
 	seed := int64(0)
-	Together(func() func(*Decoder) {
+	Together(1<<30, func() func(*Decoder) {
 		if seed++; seed > 600 {
 			return nil
 		}
@@ -245,7 +265,7 @@ func TestTogetherAtOnce(t *testing.T) {
 		wg.Go(func() {
 			for range 1000 {
 				n := 0
-				Together(func() func(*Decoder) {
+				Together(1<<30, func() func(*Decoder) {
 					if n++; n > 2 {
 						return nil
 					}
@@ -262,7 +282,7 @@ func TestTogetherStops(t *testing.T) {
 	ended := 0
 	run := func(bad int) {
 		n := 0
-		Together(func() func(*Decoder) {
+		Together(1<<30, func() func(*Decoder) {
 			if n++; n > 50 {
 				return nil
 			}
@@ -393,18 +413,13 @@ func unstuffed(data []byte) []byte {
 	return b.End()
 }
 
+// compareGeneric decodes a region in every way that there is.
 func compareGeneric(d *Decoder, w, h int, data []byte, g *generic) (got *Bitmap, err error) {
 	stride := (w + 63) / 64
-	got = &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
 	want := &Bitmap{W: w, H: h, stride: stride, pix: make([]uint64, stride*h)}
-	for i := range got.pix {
-		got.pix[i] = 0x5555555555555555 // of an earlier use of the memory
-	}
-	var m1, m2 mq.Decoder
-	m1.Reset(data)
+	var m2 mq.Decoder
 	m2.Reset(data)
-	cx1, cx2 := make([]uint8, 1<<16), make([]uint8, 1<<16)
-	d.generic(got, &m1, cx1, g)
+	cx2 := make([]uint8, 1<<16)
 	l := &layouts[g.template]
 	repeat := uint(0)
 	for y := range h {
@@ -420,15 +435,33 @@ func compareGeneric(d *Decoder, w, h int, data []byte, g *generic) (got *Bitmap,
 			copy(want.row(y), want.row(y-1))
 		}
 	}
-	for y := range h {
-		if !slices.Equal(got.row(y), want.row(y)) {
-			return nil, fmt.Errorf("row %d of template %d, %d wide, is\n%064b\nwant\n%064b", y, g.template, w, got.row(y), want.row(y))
-		}
-	}
-	a1, c1, at1 := m1.Save()
 	a2, c2, at2 := m2.Save()
-	if a1 != a2 || c1 != c2 || at1 != at2 || !slices.Equal(cx1, cx2) {
-		return nil, errors.New("the decoder is in another state")
+	for _, lists := range []bool{false, true} {
+		d.release()
+		d.image = image{lists: lists}
+		got = &Bitmap{W: w, H: h, stride: stride}
+		d.prepare(got, g, len(data))
+		first := 0
+		if got.list != nil {
+			first = 2 * stride
+		}
+		for i := range got.pix[first:] {
+			got.pix[first+i] = 0x5555555555555555 // of an earlier use of the memory
+		}
+		var m1 mq.Decoder
+		m1.Reset(data)
+		cx1 := make([]uint8, 1<<16)
+		d.generic(got, &m1, cx1, g)
+		d.unlist(got)
+		for y := range h {
+			if !slices.Equal(got.row(y), want.row(y)) {
+				return nil, fmt.Errorf("row %d of template %d, %d wide, with a list: %v, is\n%064b\nwant\n%064b", y, g.template, w, lists, got.row(y), want.row(y))
+			}
+		}
+		a1, c1, at1 := m1.Save()
+		if a1 != a2 || c1 != c2 || at1 != at2 || !slices.Equal(cx1, cx2) {
+			return nil, errors.New("the decoder is in another state")
+		}
 	}
 	return got, nil
 }
@@ -460,34 +493,32 @@ func FuzzDecode(f *testing.F) {
 		g := ParseGlobals(globals, limit)
 		// Cut in different places, the image is several ones to decode together.
 		var want [fewLanes + 2][]byte
+		decode := func(d *Decoder, i int) []byte {
+			b, err := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit)
+			if b == nil {
+				if err == nil {
+					t.Error("neither image nor error")
+				}
+				return nil
+			}
+			return b.Append(b.Append(nil, 100, 100), b.W, min(b.H, 4000))
+		}
+		useLists(t, false)
 		for i := range want {
 			slow.Reset(20 * time.Second) // on a busy machine; alone, the fuzzer needs less than one
-			b, err := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit)
-			if b == nil && err == nil {
-				t.Fatal("neither image nor error")
-			}
-			if b != nil {
-				want[i] = b.Append(nil, 100, 100)
-				if n := len(want[i]); n != 1300 {
-					t.Fatalf("%d bytes", n)
-				}
-				want[i] = b.Append(want[i], b.W, min(b.H, 4000))
-			}
+			want[i] = decode(&d, i)
 		}
+		useLists(t, true)
 		slow.Reset(2 * time.Minute)
 		n := -1
-		Together(func() func(*Decoder) {
+		Together(1<<30, func() func(*Decoder) {
 			if n++; n >= len(want) {
 				return nil
 			}
 			i := n
 			return func(d *Decoder) {
-				var got []byte
-				if b, _ := d.Decode(data[:len(data)-i*i*len(data)/100], g, 64, 64, limit); b != nil {
-					got = b.Append(b.Append(nil, 100, 100), b.W, min(b.H, 4000))
-				}
-				if !bytes.Equal(got, want[i]) {
-					t.Errorf("image %d differs when it is decoded with others", i)
+				if !bytes.Equal(decode(d, i), want[i]) {
+					t.Errorf("image %d differs when it has a list and is decoded with others", i)
 				}
 			}
 		})

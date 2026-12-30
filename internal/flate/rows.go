@@ -12,6 +12,7 @@ const (
 	skipLimit  = 42      // bits of such a code, so that it fits a flush next to a literal
 	leastMatch = 11      // zeros that are more likely to be coded by a match than one by one
 	partLimit  = 1 << 16 // bytes listed that end a part
+	maxPart    = 1 << 30 // or so many in all
 	slack      = 64      // entries that the vector code may write behind the last one
 
 	packedBits = 26 // of a code in packed, with its size on top
@@ -317,15 +318,20 @@ func (e *Encoder) Rows(dst, rows []byte, stride int) (out []byte, filtered bool)
 // same. It gives up like Sparse if filters are no use.
 func (e *Encoder) Words(dst []byte, words []uint64, step, stride int) (out []byte, ok bool) {
 	r := &e.rows
-	r.words, r.step, r.count = words, step, len(words)/step
-	r.first = append(r.first[:0], make([]byte, 2*stride+8)...)
-	for i, v := range words[:step] {
-		if 8*i < stride {
-			binary.BigEndian.PutUint64(r.first[stride+8*i:], ^v)
+	r.words, r.step, r.stride, r.count = words, step, stride, len(words)/step
+	r.begin(words[:step])
+	return e.scanned(dst, stride)
+}
+
+// begin sets the first row.
+func (r *rowScanner) begin(row []uint64) {
+	r.first = append(r.first[:0], make([]byte, 2*r.stride+8)...)
+	for i, v := range row {
+		if 8*i < r.stride {
+			binary.BigEndian.PutUint64(r.first[r.stride+8*i:], ^v)
 		}
 	}
-	copy(r.first[1:stride], r.first[stride:])
-	return e.scanned(dst, stride)
+	copy(r.first[1:r.stride], r.first[r.stride:])
 }
 
 func (e *Encoder) scanned(dst []byte, stride int) (out []byte, ok bool) {
@@ -345,8 +351,8 @@ func (r *rowScanner) next() Sparse {
 		n = r.scan(r.first, r.stride, tagSub, 0, 0)
 		r.y, size = 1, r.stride+1
 	}
-	for r.y < r.count && n <= partLimit && size < 1<<30 {
-		listed, done := r.scanMany(r.y*r.step, min(r.count-r.y, 1<<30/r.stride), n, size)
+	for r.y < r.count && n <= partLimit && size < maxPart {
+		listed, done := r.scanMany(r.y*r.step, min(r.count-r.y, maxPart/r.stride), n, size)
 		n = listed
 		r.y += done
 		size += done * (r.stride + 1)

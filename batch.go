@@ -15,23 +15,17 @@ import (
 type batch struct {
 	mu     sync.Mutex
 	change sync.Cond
-	images []batched // those with the most data first, for the last ones to end together
-	next   int       // image that nobody has begun with
-	size   int       // of the bitmaps of those that are not done
-	busy   int       // workers
-	failed bool      // one of them has stopped
-}
-
-type batched struct {
-	job  *job
-	size int // of the bitmap in bytes
+	images []*job // those with the most data first, for the last ones to end together
+	next   int    // image that nobody has begun with
+	busy   int    // workers
+	failed bool   // one of them has stopped
 }
 
 const (
-	batchImages = 256       // whose results may have to wait
-	batchBytes  = 8 << 20   // of their data
-	leastBitmap = 1 << 15   // bytes
-	mostBitmaps = 128 << 20 // bytes that workers with several at a time have for these
+	batchImages = 256      // whose results may have to wait
+	batchBytes  = 8 << 20  // of their data
+	leastBitmap = 1 << 15  // bytes
+	mostBitmaps = 16 << 20 // bytes that a worker with several images has for their bitmaps
 )
 
 // bitmap returns the size of the JBIG2 image that the job converts, and 0 for others.
@@ -47,21 +41,21 @@ func (j *job) bitmap() int {
 }
 
 // makeBatches puts the images in batches.
-func makeBatches(images []batched) {
+func makeBatches(images []*job) {
 	if few := jbig2.Enough(); few == 0 || len(images) < few {
 		return
 	}
 	size := 0
-	for _, m := range images {
-		size += len(m.job.raw)
+	for _, j := range images {
+		size += len(j.raw)
 	}
 	n := max((len(images)+batchImages-1)/batchImages, min(size/batchBytes+1, len(images)))
 	for i := range n {
 		b := &batch{images: images[i*len(images)/n : (i+1)*len(images)/n]}
 		b.change.L = &b.mu
-		slices.SortStableFunc(b.images, func(x, y batched) int { return len(y.job.raw) - len(x.job.raw) })
-		for _, m := range b.images {
-			m.job.batch = b
+		slices.SortStableFunc(b.images, func(x, y *job) int { return len(y.raw) - len(x.raw) })
+		for _, j := range b.images {
+			j.batch = b
 		}
 	}
 }
@@ -107,50 +101,46 @@ func (b *batch) convert(j *job, s *scratch) {
 // some converts images as long as there are any.
 func (b *batch) some(s *scratch) {
 	for {
-		m, left := b.take(false)
-		if m == nil {
+		j, left := b.take()
+		if j == nil {
 			return
 		}
 		if left < jbig2.Enough()*s.share() {
-			m.job.convert(s, nil)
-			b.finish(m)
+			j.convert(s, nil)
+			b.finish(j)
 			continue
 		}
-		jbig2.Together(func() func(*jbig2.Decoder) {
-			if m == nil {
-				m, _ = b.take(true)
+		jbig2.Together(mostBitmaps, func() func(*jbig2.Decoder) {
+			own := j
+			if j = nil; own == nil {
+				own, _ = b.take()
 			}
-			if m == nil {
+			if own == nil {
 				return nil
 			}
-			own := m
-			m = nil
 			return func(d *jbig2.Decoder) {
 				defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
-				own.job.convert(s, d)
+				own.convert(s, d)
 				b.finish(own)
 			}
 		})
 	}
 }
 
-// take returns the next image and how many there were left with it. For a worker that has
-// others already, there is none if the bitmaps of all would take too much memory.
-func (b *batch) take(others bool) (m *batched, left int) {
+// take returns the next image and how many there were left with it.
+func (b *batch) take() (j *job, left int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if left = len(b.images) - b.next; left > 0 && !(others && b.size+b.images[b.next].size > mostBitmaps) {
-		m = &b.images[b.next]
+	if left = len(b.images) - b.next; left > 0 {
+		j = b.images[b.next]
 		b.next++
-		b.size += m.size
 	}
-	return m, left
+	return j, left
 }
 
-func (b *batch) finish(m *batched) {
+func (b *batch) finish(j *job) {
 	b.mu.Lock()
-	m.job.done = true
-	b.size -= m.size
+	j.done = true
 	b.mu.Unlock()
 	b.change.Broadcast()
 }

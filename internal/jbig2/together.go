@@ -9,11 +9,11 @@ import (
 
 // Together calls the functions that next returns, each with a Decoder, until there are none
 // left and next returns nil. While one is waiting for its image, others go on, up to 16 of
-// them, or fewer if next returns nil before. Large regions of their images are then decoded
-// at the same time, if the processor has what that takes.
-func Together(next func() func(*Decoder)) {
+// them, or fewer if the bitmaps of all take more than most bytes. Large regions of their
+// images are then decoded at the same time, if the processor has what that takes.
+func Together(most int, next func() func(*Decoder)) {
 	if useLanes() {
-		together(next)
+		together(most, next)
 		return
 	}
 	d := decoders.Get().(*Decoder)
@@ -53,6 +53,16 @@ const (
 	laneWidth = 1<<15 - 1 // most pixels in a row
 	laneArea  = 1 << 16   // fewest in a region
 )
+
+// held estimates how many bytes the large bitmaps of the image take, when the region is done
+// that it is waiting for.
+func (d *Decoder) held() int {
+	n := 0
+	for _, p := range d.pages {
+		n += 8 * cap(p)
+	}
+	return n + max(d.list.Memory(), d.listed)
+}
 
 // share has a region decoded with others as far as that is worthwhile. It returns the number
 // of rows that are done.

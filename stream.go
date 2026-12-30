@@ -268,8 +268,7 @@ func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, 
 	}
 	size := (w + 7) / 8
 	if size*h >= leastRows && w == b.W && h == b.H {
-		words, step := b.Words()
-		out, ok := s.enc.Words(pool.Get(size*h/8+1<<16), words, step, size)
+		out, ok := b.Zlib(&s.enc, pool.Get(size*h/8+1<<16))
 		if ok {
 			return out, w
 		}

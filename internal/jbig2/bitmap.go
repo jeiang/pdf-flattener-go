@@ -1,6 +1,10 @@
 package jbig2
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	"github.com/jeiang/pdf-flattener-go/internal/flate"
+)
 
 // Bitmap is a bilevel image in which 1 is black. A row takes stride words of 64
 // pixels, the leftmost in the highest bit. Bits past the width are 0.
@@ -8,10 +12,15 @@ type Bitmap struct {
 	W, H   int
 	stride int
 	pix    []uint64
-	shared bool // pix is that of another bitmap
+	shared bool        // pix is that of another bitmap
+	list   *flate.List // has the rows instead of pix, which only holds some from top on
+	top    int
 }
 
-func (b *Bitmap) row(y int) []uint64 { return b.pix[y*b.stride : (y+1)*b.stride] }
+func (b *Bitmap) row(y int) []uint64 {
+	y -= b.top
+	return b.pix[y*b.stride : (y+1)*b.stride]
+}
 
 // at returns the pixel at x, y, which is 0 outside the image.
 func (b *Bitmap) at(x, y int) uint {
@@ -73,6 +82,15 @@ func fetch(row []uint64, off int) uint64 {
 
 // combine draws src into b with its upper left corner at x, y.
 func (b *Bitmap) combine(src *Bitmap, x, y int, o op) {
+	if src.list != nil {
+		line := Bitmap{W: src.W, H: 1, stride: src.stride}
+		src.list.Each(func(row []uint64) {
+			line.pix = row
+			b.combine(&line, x, y, o)
+			y++
+		})
+		return
+	}
 	x0, x1 := max(x, 0), min(x+src.W, b.W)
 	y0, y1 := max(y, 0), min(y+src.H, b.H)
 	if x0 >= x1 || y0 >= y1 {
@@ -155,9 +173,14 @@ func orShifted(dst, src []uint64, off int) {
 	}
 }
 
-// Words returns the pixels and how many words make a row. The leftmost pixel is in the
-// highest bit, and bits past the width are 0.
-func (b *Bitmap) Words() (pix []uint64, stride int) { return b.pix, b.stride }
+// Zlib appends the image to dst as a zlib stream of rows with the filters of PNG. It gives up
+// like flate.Encoder.Words.
+func (b *Bitmap) Zlib(e *flate.Encoder, dst []byte) (out []byte, ok bool) {
+	if b.list != nil {
+		return e.List(dst, b.list)
+	}
+	return e.Words(dst, b.pix, b.stride, (b.W+7)/8)
+}
 
 // Append appends the image to dst as rows of whole bytes in which 0 is black, cut or
 // extended with white to w by h pixels.
@@ -171,14 +194,27 @@ func (b *Bitmap) Append(dst []byte, w, h int) []byte {
 	out := dst[at : at+need]
 	rows := min(h, b.H)
 	words := min(b.stride, (w+63)/64)
-	for y := range rows {
+	put := func(y int, row []uint64) {
 		o := out[y*stride:]
-		for i, v := range b.row(y)[:words] {
+		for i, v := range row[:words] {
 			binary.BigEndian.PutUint64(o[8*i:], ^v)
 		}
 		for i := 8 * words; i < stride; i++ {
 			o[i] = 0xff
 		}
+	}
+	if b.list == nil {
+		for y := range rows {
+			put(y, b.row(y))
+		}
+	} else {
+		y := 0
+		b.list.Each(func(row []uint64) {
+			if y < rows {
+				put(y, row)
+			}
+			y++
+		})
 	}
 	for i := rows * stride; i < h*stride; i++ {
 		out[i] = 0xff

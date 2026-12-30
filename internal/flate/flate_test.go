@@ -312,6 +312,7 @@ func TestRows(t *testing.T) {
 	defer func() { cpu.AVX2, cpu.AVX512 = avx2, avx512 }()
 	region, other := guard.New(1<<20), guard.New(1<<20)
 	var e Encoder
+	var list List
 	for seed := range uint64(1500) {
 		rng := rand.New(rand.NewPCG(seed, 0))
 		stride := 1 + rng.IntN(1<<rng.IntN(9))
@@ -359,6 +360,20 @@ func TestRows(t *testing.T) {
 			}
 			if got, ok := e.Words([]byte("prefix"), words, step, stride); ok != filtered || ok && !bytes.Equal(got, out) {
 				t.Fatalf("seed %d, level %d: rows of words give something else", seed, level)
+			}
+			list.Start(stride)
+			above := make([]uint64, step)
+			for left := words; len(left) > 0; {
+				n := min(1+rng.IntN(20), len(left)/step)
+				list.Add(append(append(above, left[:n*step]...), left[n*step:][:min(8, len(left)-n*step)]...), step, n)
+				above, left = left[(n-1)*step:n*step:n*step], left[n*step:]
+			}
+			if got, ok := e.List([]byte("prefix"), &list); ok != filtered || ok && !bytes.Equal(got, out) {
+				t.Fatalf("seed %d, level %d: a list gives something else", seed, level)
+			}
+			back := make([]uint64, 0, len(words))
+			if list.Each(func(row []uint64) { back = append(back, row...) }); !slices.Equal(back, words) {
+				t.Fatalf("seed %d, level %d: a list has other rows", seed, level)
 			}
 		}
 		r, err := zlib.NewReader(bytes.NewReader(out[6:]))

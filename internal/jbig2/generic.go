@@ -2,6 +2,7 @@ package jbig2
 
 import (
 	"math/bits"
+	"slices"
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
@@ -86,14 +87,81 @@ func (l *layout) contextBit(x, y int) uint {
 	return uint(l.n0 + l.n1 + l.ahead2 - x)
 }
 
+// plain reports whether the adaptive pixels are in their nominal places.
+func (g *generic) plain() bool {
+	home, n := g.places(), g.adaptives()
+	return slices.Equal(g.at[:n], home[:n])
+}
+
 // generic decodes a generic region into b, whatever is in there before.
 func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	if b.W == 0 || b.H == 0 {
 		return
 	}
 	d.usually(b)
-	rows := d.genericRows(b, m, cx, g)
-	clear(b.pix[rows*b.stride:])
+	for y := d.genericRows(b, m, cx, g); y < b.H; y++ {
+		clear(d.line(b, y))
+	}
+	if b.list != nil {
+		d.pass(b, b.H)
+	}
+}
+
+const bandRows = 32 // rows of a bitmap with a list that are in memory
+
+// leastList is how many words a bitmap has at least, in a row and in all, to get a list instead.
+var leastList = struct{ row, all int }{8, large}
+
+// prepare gives a bitmap memory for generic, which decodes it from about size bytes. The first
+// large one of an image gets a list.
+func (d *Decoder) prepare(b *Bitmap, g *generic, size int) {
+	if d.listed > 0 || !d.lists || b.stride < leastList.row || b.stride*b.H < leastList.all || !g.plain() {
+		d.alloc(b)
+		return
+	}
+	n := (min(bandRows, b.H/8+1) + 2) * b.stride
+	b.pix = d.memory(n + 8)[:n] // a vector may go on behind the rows
+	clear(b.pix[:2*b.stride])
+	d.list.Start((b.W + 7) / 8)
+	d.listed = max(min(12*size, 8*b.stride*b.H), 1)
+	b.list, b.top = &d.list, -2
+}
+
+// line returns the memory for row y of b, once those before it are done.
+func (d *Decoder) line(b *Bitmap, y int) []uint64 {
+	if (y-b.top)*b.stride == len(b.pix) {
+		d.pass(b, y)
+	}
+	return b.row(y)
+}
+
+// pass moves the rows of b before y to its list, except that the last two also stay, on which
+// those that follow depend.
+func (d *Decoder) pass(b *Bitmap, y int) {
+	b.list.Add(b.pix[b.stride:cap(b.pix)], b.stride, y-b.top-2)
+	if b.list.Memory() > 8*b.stride*b.H {
+		d.unlist(b)
+		d.dropList()
+		return
+	}
+	copy(b.pix, b.pix[(y-2-b.top)*b.stride:])
+	b.top = y - 2
+}
+
+// dropList takes back the memory of the list, for which another bitmap may have it.
+func (d *Decoder) dropList() {
+	d.list.Free()
+	d.listed = 0
+}
+
+// unlist gives a bitmap all of its pixels if it has a list instead.
+func (d *Decoder) unlist(b *Bitmap) {
+	if b.list != nil {
+		listed := *b
+		b.list, b.top = nil, 0
+		d.fill(b, 0)
+		b.combine(&listed, 0, 0, opOr)
+	}
 }
 
 // genericRows returns how many rows there are before the data is exhausted.
@@ -154,7 +222,7 @@ func (d *Decoder) genericRows(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) 
 		} else {
 			s.decode(b.W, m, states, l, &p)
 		}
-		copy(b.row(y), s.row[1:])
+		copy(d.line(b, y), s.row[1:])
 		s.row, s.up1, s.up2 = s.up2, s.row, s.up1
 		if m.Exhausted() {
 			return y + 1

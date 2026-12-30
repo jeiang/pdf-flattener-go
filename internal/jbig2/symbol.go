@@ -131,7 +131,7 @@ func (d *Decoder) symbols(s *segment) (*result, error) {
 				return nil, err
 			}
 			if !aggregate {
-				d.alloc(b)
+				d.prepare(b, &g, len(f.b))
 				d.generic(b, &m, d.gb, &g)
 				known = append(known, b)
 				continue

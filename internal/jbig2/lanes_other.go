@@ -4,4 +4,4 @@ package jbig2
 
 func useLanes() bool { return false }
 
-func together(func() func(*Decoder)) {}
+func together(int, func() func(*Decoder)) {}

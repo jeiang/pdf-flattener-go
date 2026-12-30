@@ -47,6 +47,7 @@ func (d *Decoder) refine(b, ref *Bitmap, dx, dy int, m *mq.Decoder, cx []uint8, 
 		return
 	}
 	d.usually(b)
+	d.unlist(ref)
 	if moved := r.template == 0 && r.at != nominalRefinement; moved || r.typical || b.W > mq.MaxRefined {
 		if d.slowly(b) {
 			d.refineAny(b, ref, dx, dy, m, cx, r, moved)
