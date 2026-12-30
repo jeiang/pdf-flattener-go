@@ -5,11 +5,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"math/bits"
-	"sync"
 
 	"github.com/jeiang/pdf-flattener-go/internal/ccitt"
 	"github.com/jeiang/pdf-flattener-go/internal/mq"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 var (
@@ -179,7 +178,7 @@ type image struct {
 // buffers is memory that the next image uses again.
 type buffers struct {
 	words    slab[uint64]
-	pages    []*page // of large bitmaps
+	pages    [][]uint64 // of large bitmaps
 	bitmaps  slab[Bitmap]
 	blank    []uint64
 	lines    lines
@@ -306,43 +305,33 @@ func (d *Decoder) bitmap(w, h int) (*Bitmap, error) {
 	return b, err
 }
 
-// page is the memory of a bitmap that is too large to share a chunk with others.
-type page struct{ words []uint64 }
+// large is how many words a bitmap has at least for memory of its own.
+const large = 1 << 14
 
-const (
-	minPage = 14 // smallest one in words, as a power of two
-	maxPage = 23 // larger ones go back to the garbage collector
-)
-
-var pages [maxPage + 1]sync.Pool
+var pages pool.Of[uint64]
 
 // alloc gives a bitmap memory, in which there may be anything.
 func (d *Decoder) alloc(b *Bitmap) {
 	n := b.stride * b.H
 	b.shared = false
-	if c := bits.Len(uint(n)); c <= minPage {
+	if n < large {
 		b.pix = d.words.take(n, 1<<12)
-	} else if c > maxPage {
-		b.pix = make([]uint64, n)
-	} else {
-		p, _ := pages[c].Get().(*page)
-		if p == nil {
-			p = &page{make([]uint64, 1<<c)}
-		}
-		d.pages = append(d.pages, p)
-		b.pix = p.words[:n]
+		return
 	}
+	p := pages.Get(n)
+	d.pages = append(d.pages, p)
+	b.pix = p[:n]
 }
 
 // release takes the memory of all bitmaps back.
 func (d *Decoder) release() {
-	const kept = 1 << 20
+	const kept = 1 << 17
 	d.words.reset(kept)
 	d.bitmaps.reset(kept / 64)
-	for i, p := range d.pages {
-		pages[bits.Len(uint(len(p.words)-1))].Put(p)
-		d.pages[i] = nil
+	for _, p := range d.pages {
+		pages.Put(p)
 	}
+	clear(d.pages)
 	d.pages = d.pages[:0]
 }
 

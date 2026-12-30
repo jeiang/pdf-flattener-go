@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // Annotation flags (ISO 32000, table 167).
@@ -146,7 +148,7 @@ func withoutSpace(s string) string { return strings.Join(strings.Fields(s), "") 
 // that with. ok is false if not all of it can be told.
 func (d *doc) shownText(form val) (text, codes string, ok bool) {
 	b, _ := d.streamBytes(form)
-	defer putBuf(b)
+	defer pool.Put(b)
 	var f *face
 	var out []rune
 	var raw []byte

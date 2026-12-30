@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 var (
@@ -85,7 +86,7 @@ type objStm struct {
 
 func (d *doc) release() {
 	for _, b := range d.bufs {
-		putBuf(b)
+		pool.Put(b)
 	}
 	d.bufs = nil
 }
@@ -384,7 +385,7 @@ func eightDigits(b []byte, i int) (int, bool) {
 func (d *doc) readXrefStream(v val) bool {
 	s := d.structure()
 	data, err := s.streamBytes(v)
-	defer putBuf(data)
+	defer pool.Put(data)
 	d.hold(int(s.held.Load()) / 2) // for the time this takes
 	if err != nil && len(data) == 0 || tooLarge(err) {
 		return false // which leads to a search for the objects themselves
@@ -640,7 +641,7 @@ func (d *doc) streamBytes(v val) ([]byte, error) {
 	raw, owned := d.decrypt(raw, v, &chain)
 	out, err := d.decodeAll(raw, &chain, v)
 	if owned {
-		putBuf(raw)
+		pool.Put(raw)
 	}
 	d.hold(1000 + len(out))
 	return out, err

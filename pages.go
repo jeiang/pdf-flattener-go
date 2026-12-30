@@ -3,6 +3,8 @@ package flatten
 import (
 	"math"
 	"strconv"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // page is a leaf of the page tree and the node it inherits from.
@@ -393,7 +395,7 @@ func (d *doc) pageContent(v val) (all []byte, ok bool) {
 			if ok = !tooLarge(err) && len(all)+len(data) < d.limit; ok {
 				all = append(append(all, data...), '\n')
 			}
-			putBuf(data)
+			pool.Put(data)
 		}
 	}
 	list := d.deref(v)

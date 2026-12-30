@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/bits"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 var (
@@ -172,9 +174,7 @@ func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte,
 		white = 0
 	}
 	start := len(dst)
-	if n := p.Rows*stride + 8*len(d.row) + 8; cap(dst)-len(dst) < n {
-		dst = append(make([]byte, 0, len(dst)+n), dst...)
-	}
+	dst = pool.More(dst, p.Rows*stride+8*len(d.row)+8)
 	most := p.Rows
 	if most == 0 {
 		most = limit/stride + 1 // of which the last one says that there are more
@@ -195,6 +195,7 @@ func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte,
 			// Blank rows below a blank row take one bit each.
 			k := min(uint(bits.LeadingZeros64(^d.buf)), d.n, uint(most-rows))
 			d.skip(k)
+			dst = pool.More(dst, int(k)*stride)
 			for range k {
 				dst = append(dst, dst[len(dst)-stride:]...)
 			}
@@ -211,6 +212,7 @@ func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte,
 			break
 		}
 		if same && rows > 0 {
+			dst = pool.More(dst, stride)
 			dst = append(dst, dst[len(dst)-stride:]...)
 		} else {
 			dst = d.emit(dst, stride, white)
@@ -283,9 +285,7 @@ func (d *Decoder) emit(dst []byte, stride int, white uint64) []byte {
 		row[x>>6] ^= ^uint64(0) >> (x & 63)
 	}
 	at := len(dst)
-	if cap(dst)-at < 8*len(row)+8 {
-		dst = append(make([]byte, 0, 2*cap(dst)+8*len(row)+8), dst...)
-	}
+	dst = pool.More(dst, 8*len(row)+8)
 	out := dst[at : at+8*len(row)]
 	color := uint64(0) // all ones while black
 	for i, w := range row {

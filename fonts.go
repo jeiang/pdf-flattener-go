@@ -10,6 +10,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf16"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // Where the encodings of fonts and text strings differ from Latin-1. A space stands
@@ -322,7 +324,7 @@ func (d *doc) wideFace(font val) *face {
 	left := mostCodes
 	if b, _ := d.streamBytes(d.get(v, "ToUnicode")); b != nil {
 		left = f.readToUnicode(b, left)
-		putBuf(b)
+		pool.Put(b)
 	}
 	below := d.deref(d.get(v, "DescendantFonts").elem(0))
 	if w, ok := d.get(below, "DW").number(); ok {

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 const (
@@ -215,9 +217,9 @@ func (c *chunk) size() int { return len(c.buf) - c.base + c.spliced }
 
 // recycle gives back the buffers of a chunk whose contents have been used.
 func (c *chunk) recycle() {
-	putBuf(c.buf)
+	pool.Put(c.buf)
 	for _, b := range c.pooled {
-		putBuf(b)
+		pool.Put(b)
 	}
 	*c = chunk{}
 }
@@ -263,7 +265,7 @@ func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch) {
 			if inline || len(data) <= inlineData {
 				buf = append(buf, data...)
 				if r.job != nil && r.job.owned {
-					putBuf(data)
+					pool.Put(data)
 				}
 			} else {
 				c.splices = append(c.splices, splice{len(buf), data})
@@ -402,7 +404,7 @@ func (e *engine) writeTo(out sink) error {
 				return
 			}
 			p := &parts[list[k]]
-			c := &chunk{buf: getBuf(p.size)}
+			c := &chunk{buf: pool.Get(p.size)}
 			e.render(c, p.from, p.to, false, s)
 			q.put(list[k], c)
 		}
@@ -446,7 +448,7 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 			}
 			p := &parts[list[k]]
 			c := &chunks[list[k]]
-			c.buf = getBuf(p.size)
+			c.buf = pool.Get(p.size)
 			e.render(c, p.from, p.to, false, s)
 		}
 	})
@@ -502,8 +504,8 @@ func (o *writer) flush(i int, c *chunk) (err error) {
 	}
 	o.list = c.buffers(o.list)
 	if i == len(o.parts)-1 {
-		tail := getBuf(trailerSize(len(o.e.offs), len(o.e.pages)))
-		defer putBuf(tail)
+		tail := pool.Get(trailerSize(len(o.e.offs), len(o.e.pages)))
+		defer pool.Put(tail)
 		if tail, err = o.e.trailer(tail, o.pos); err != nil {
 			return err
 		}

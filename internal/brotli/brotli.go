@@ -8,6 +8,7 @@ import (
 	"math/bits"
 
 	"github.com/jeiang/pdf-flattener-go/internal/lsb"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 var (
@@ -83,9 +84,8 @@ func (d *Decoder) Decode(dst, src []byte, limit int) ([]byte, error) {
 			return out[:op], ErrTooLarge
 		}
 		if len(out)-op < n+slack {
-			grown := make([]byte, max(op+n+slack, min(2*len(out), start+limit+slack)))
-			copy(grown, out[:op])
-			out = grown
+			out = pool.More(out[:op], n+slack)
+			out = out[:cap(out)]
 		}
 		if stored {
 			r.Align()

@@ -150,7 +150,7 @@ func TestStaysInside(t *testing.T) {
 			if i > 0 {
 				src, size = enc[:rng.IntN(len(enc))], rng.IntN(len(want)+1)
 			}
-			got, err := d.Zlib(out.Put(make([]byte, size))[:0], in.Put(src), 0)
+			got, err := d.Zlib(out.Put(make([]byte, size|1))[:0], in.Put(src), 0) // odd for the pool to leave it alone
 			if n := min(len(got), len(want)); !bytes.Equal(got[:n], want[:n]) || i == 0 && (err != nil || n < len(want)) {
 				t.Fatalf("%s: %d of %d bytes: %v", name, len(src), len(enc), err)
 			}
@@ -357,7 +357,7 @@ func TestRows(t *testing.T) {
 			if got, _ := e.Rows([]byte("prefix"), rows, stride); !bytes.Equal(got, out) {
 				t.Fatalf("seed %d: level %d differs", seed, level)
 			}
-			if got := e.Words([]byte("prefix"), words, step, stride); filtered && !bytes.Equal(got, out) || !filtered && got != nil {
+			if got, ok := e.Words([]byte("prefix"), words, step, stride); ok != filtered || ok && !bytes.Equal(got, out) {
 				t.Fatalf("seed %d, level %d: rows of words give something else", seed, level)
 			}
 		}

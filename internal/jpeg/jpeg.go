@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // MaxSize is the largest width or height decoders accept.
@@ -216,7 +217,9 @@ func (e *Encoder) Finish(all func(n int, do func(i int))) []byte {
 	if left := 8 - e.end.n; left < 8 {
 		e.stuff(e.end.bits(1<<left-1, left)) // filled up with ones
 	}
-	return append(e.out, 0xff, 0xd9)
+	out := append(e.out, 0xff, 0xd9)
+	e.out = nil
+	return out
 }
 
 // block appends the tokens of r.coef. nonzero has a bit for each coefficient that
@@ -398,6 +401,7 @@ func (p *packer) bits(v uint64, n uint32) []byte {
 
 // stuff appends b with a zero behind each 0xFF, to tell those from markers.
 func (e *Encoder) stuff(b []byte) {
+	e.out = pool.More(e.out, 2*len(b)+2) // with room for the end of the image
 	for {
 		i := bytes.IndexByte(b, 0xff) + 1
 		if i == 0 {

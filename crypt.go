@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jeiang/pdf-flattener-go/internal/cbc"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 	"github.com/jeiang/pdf-flattener-go/internal/rc4"
 )
 
@@ -305,7 +306,7 @@ func hardenedHash(password, k, extra []byte) []byte {
 // open decrypts data of object num into a pooled buffer. Damaged data yields
 // whatever can be recovered.
 func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte {
-	out := getBuf(len(data) + 16)
+	out := pool.Get(len(data) + 16)
 	if m == cryptIdentity {
 		return append(out, data...)
 	}

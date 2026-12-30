@@ -64,7 +64,8 @@ type sparseEncoder struct {
 
 // Sparse appends the parts that next returns up to the last one to dst as a zlib stream.
 // Bytes that are not zero should be less than width apart. It gives up at a part with so
-// many of them that repetitions between them are likely to matter.
+// many of them that repetitions between them are likely to matter, and returns what may be
+// anything behind dst then.
 func (e *Encoder) Sparse(dst []byte, width int, next func() Sparse) (out []byte, ok bool) {
 	s := &e.sparse
 	w := bitWriter{out: append(dst, 0x78, 0x01)}
@@ -73,7 +74,7 @@ func (e *Encoder) Sparse(dst []byte, width int, next func() Sparse) (out []byte,
 	for {
 		p := next()
 		if len(p.Pos) > exactLimit && len(p.Pos) > p.Size/2 {
-			return nil, false
+			return w.out, false
 		}
 		s.count(e, p, width)
 		h := &e.header
@@ -304,16 +305,17 @@ func (e *Encoder) Rows(dst, rows []byte, stride int) (out []byte, filtered bool)
 	r := &e.rows
 	r.rows, r.step, r.count = rows, stride, len(rows)/stride
 	r.first = append(append(append(r.first[:0], 0), rows[:stride-1]...), rows[:stride]...)
+	start := len(dst)
 	if out, filtered = e.scanned(dst, stride); !filtered {
-		out = e.Zlib(dst, rows)
+		out = e.Zlib(out[:start], rows)
 	}
 	return out, filtered
 }
 
 // Words is like Rows for the rows of stride bytes that words has inverted, step words
 // each with the first byte on top. Bytes behind a row do not matter if all rows have the
-// same. It returns nil if filters are no use.
-func (e *Encoder) Words(dst []byte, words []uint64, step, stride int) []byte {
+// same. It gives up like Sparse if filters are no use.
+func (e *Encoder) Words(dst []byte, words []uint64, step, stride int) (out []byte, ok bool) {
 	r := &e.rows
 	r.words, r.step, r.count = words, step, len(words)/step
 	r.first = append(r.first[:0], make([]byte, 2*stride+8)...)
@@ -323,8 +325,7 @@ func (e *Encoder) Words(dst []byte, words []uint64, step, stride int) []byte {
 		}
 	}
 	copy(r.first[1:stride], r.first[stride:])
-	out, _ := e.scanned(dst, stride)
-	return out
+	return e.scanned(dst, stride)
 }
 
 func (e *Encoder) scanned(dst []byte, stride int) (out []byte, ok bool) {

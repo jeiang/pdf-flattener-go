@@ -9,6 +9,7 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/codec"
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/jbig2"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 type filterID uint8
@@ -203,20 +204,20 @@ func (d *doc) decodeOne(f filter, data []byte, v val) (out []byte, err error) {
 	case filterFlate:
 		z := decoders.Get().(*flate.Decoder)
 		defer decoders.Put(z)
-		return z.Zlib(getBuf(4*len(data)+512), data, d.limit)
+		return z.Zlib(pool.Get(4*len(data)+512), data, d.limit)
 	case filterBrotli:
 		b := brotliDecoders.Get().(*brotli.Decoder)
 		defer brotliDecoders.Put(b)
-		return b.Decode(getBuf(4*len(data)+512), data, d.limit)
+		return b.Decode(pool.Get(4*len(data)+512), data, d.limit)
 	case filterLZW:
 		early, ok := d.get(f.parms, "EarlyChange").integer()
-		return codec.LZW(getBuf(4*len(data)+64), data, !ok || early != 0, d.limit)
+		return codec.LZW(pool.Get(4*len(data)+64), data, !ok || early != 0, d.limit)
 	case filterA85:
-		return codec.ASCII85(getBuf(len(data)+8), data)
+		return codec.ASCII85(pool.Get(len(data)+8), data)
 	case filterHex:
-		return codec.Hex(getBuf(len(data)/2+8), data)
+		return codec.Hex(pool.Get(len(data)/2+8), data)
 	case filterRun:
-		return codec.RunLength(getBuf(2*len(data)+128), data, d.limit)
+		return codec.RunLength(pool.Get(2*len(data)+128), data, d.limit)
 	}
 	return nil, errFilter
 }
@@ -225,7 +226,7 @@ func (d *doc) decodeOne(f filter, data []byte, v val) (out []byte, err error) {
 func (d *doc) step(f filter, data []byte, v val) []byte {
 	out, err := d.decodeOne(f, data, v)
 	if tooLarge(err) {
-		putBuf(out)
+		pool.Put(out)
 		return nil
 	}
 	return out
@@ -267,7 +268,7 @@ func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
 	}
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
-	out, _, err := c.Decode(getBuf(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, d.limit)
+	out, _, err := c.Decode(pool.Get(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, d.limit)
 	return out, err
 }
 
@@ -290,7 +291,7 @@ func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
 	if b == nil {
 		return nil, err
 	}
-	return b.Append(getBuf((w+7)/8*h+8), w, h), err
+	return b.Append(pool.Get((w+7)/8*h+8), w, h), err
 }
 
 // bitmap decodes the JBIG2 image v and returns the size it should have. The bitmap can
@@ -316,7 +317,7 @@ func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.
 			}
 			if b != nil {
 				s.g = jbig2.ParseGlobals(b, d.limit)
-				putBuf(b)
+				pool.Put(b)
 				d.hold(s.g.Memory)
 				d.toil(s.g.Work)
 			}
@@ -340,13 +341,13 @@ func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.
 // could be decoded.
 func (d *doc) decodeAll(data []byte, c *chain, v val) ([]byte, error) {
 	if c.n == 0 {
-		return append(getBuf(len(data)), data...), nil
+		return append(pool.Get(len(data)), data...), nil
 	}
 	var firstErr error
 	for i, f := range c.list() {
 		out, err := d.decodeOne(f, data, v)
 		if i > 0 {
-			putBuf(data)
+			pool.Put(data)
 		}
 		if out == nil {
 			return nil, err

@@ -1,6 +1,10 @@
 package flate
 
-import "math/bits"
+import (
+	"math/bits"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
+)
 
 const maxTokens = 1 << 15 // that end a block
 
@@ -101,7 +105,7 @@ func (j *Joiner) Start(dst []byte) { j.out, j.sum = append(dst, 0x78, 0x01), 1 }
 
 // Add appends the next segment.
 func (j *Joiner) Add(s Segment) {
-	j.out = append(j.out, s.Data...)
+	j.out = append(pool.More(j.out, len(s.Data)+8), s.Data...)
 	const mod = 65521
 	a, b := uint64(j.sum&0xffff), uint64(j.sum>>16)
 	c, d := uint64(s.sum&0xffff), uint64(s.sum>>16)
@@ -179,13 +183,7 @@ type bitWriter struct {
 	n   uint
 }
 
-func (w *bitWriter) reserve(n int) {
-	if cap(w.out)-len(w.out) < n+16 {
-		bigger := make([]byte, len(w.out), 2*cap(w.out)+n+16)
-		copy(bigger, w.out)
-		w.out = bigger
-	}
-}
+func (w *bitWriter) reserve(n int) { w.out = pool.More(w.out, n+16) }
 
 // put writes the low n bits of v, n up to 32.
 func (w *bitWriter) put(v uint64, n uint) {

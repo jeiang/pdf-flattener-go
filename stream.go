@@ -8,6 +8,7 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/jbig2"
 	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // stream finishes the record of a stream object whose dictionary was just copied.
@@ -113,12 +114,17 @@ func (j *job) run(s *scratch) {
 
 // convert does so for a stream. bits decodes a JBIG2 image, unless it is nil.
 func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
-	defer func() { j.d.hold(len(j.out) + len(j.tail)) }()
+	defer func() {
+		if j.owned {
+			j.out = pool.Snug(j.out) // it may have to wait
+		}
+		j.d.hold(len(j.out) + len(j.tail))
+	}()
 	c := &j.chain
 	data, owned := j.d.decrypt(j.raw, j.v, c)
 	replace := func(b []byte) {
 		if owned {
-			putBuf(data)
+			pool.Put(data)
 		}
 		data, owned = b, true
 	}
@@ -167,7 +173,7 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 		j.tail = j.d.appendOriginal(j.tail, c)
 		j.d.kept.Add(1)
 	case columns > 0 && kept.id == filterUnknown && len(data) >= leastRows:
-		out, filtered := s.enc.Rows(getBuf(len(data)/8+1<<16), data, (columns+7)/8)
+		out, filtered := s.enc.Rows(pool.Get(len(data)/8+1<<16), data, (columns+7)/8)
 		replace(out)
 		if !filtered {
 			columns = 0
@@ -200,7 +206,7 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
 	if !c.Start(data, p, d.limit) {
-		out, _, err := c.Decode(getBuf(p.Rows*size+size+64), data, p, d.limit)
+		out, _, err := c.Decode(pool.Get(p.Rows*size+size+64), data, p, d.limit)
 		if tooLarge(err) {
 			return nil, 0
 		}
@@ -214,11 +220,11 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 		return flate.Sparse(part)
 	}
 	if size*p.Rows >= leastRows {
-		buf := getBuf(2*len(data) + 4096)
-		if out, ok := s.enc.Sparse(buf, size+1, next); ok {
+		out, ok := s.enc.Sparse(pool.Get(2*len(data)+4096), size+1, next)
+		if ok {
 			return out, p.Columns
 		}
-		putBuf(buf)
+		pool.Put(out)
 	}
 	if parts > 1 {
 		c.Start(data, p, d.limit)
@@ -226,7 +232,7 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 	if parts != 1 {
 		next()
 	}
-	out = part.Append(getBuf(p.Rows*size+size+64), size)
+	out = part.Append(pool.Get(p.Rows*size+size+64), size)
 	for !part.Last {
 		next()
 		out = part.Append(out, size)
@@ -247,13 +253,13 @@ func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, 
 	size := (w + 7) / 8
 	if size*h >= leastRows && w == b.W && h == b.H {
 		words, step := b.Words()
-		buf := getBuf(size*h/8 + 1<<16)
-		if out := s.enc.Words(buf, words, step, size); out != nil {
+		out, ok := s.enc.Words(pool.Get(size*h/8+1<<16), words, step, size)
+		if ok {
 			return out, w
 		}
-		putBuf(buf)
+		pool.Put(out)
 	}
-	return b.Append(getBuf(size*h+8), w, h), 0
+	return b.Append(pool.Get(size*h+8), w, h), 0
 }
 
 // appendRows describes an image that the encoder compressed, with filters for its rows
@@ -352,7 +358,7 @@ const segment = 1 << 16
 
 // deflate returns data as a zlib stream in a pooled buffer.
 func (s *scratch) deflate(data []byte) []byte {
-	out := getBuf(len(data)/2 + 1024)
+	out := pool.Get(len(data)/2 + 1024)
 	if len(data) <= segment {
 		return s.enc.Zlib(out, data)
 	}
@@ -361,11 +367,11 @@ func (s *scratch) deflate(data []byte) []byte {
 	each(s, (len(data)+segment-1)/segment, func(s *scratch) (func(int) flate.Segment, func()) {
 		return func(i int) flate.Segment {
 			part := data[i*segment : min((i+1)*segment, len(data))]
-			return s.enc.Segment(getBuf(len(part)/2+1024), part)
+			return s.enc.Segment(pool.Get(len(part)/2+1024), part)
 		}, func() {}
 	}, func(p flate.Segment) {
 		j.Add(p)
-		putBuf(p.Data)
+		pool.Put(p.Data)
 	})
 	return j.Finish()
 }

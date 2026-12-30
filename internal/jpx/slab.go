@@ -2,12 +2,13 @@ package jpx
 
 import (
 	"math"
-	"math/bits"
 	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // Decoding is an image being decoded. It consists of slabs, runs of rows that several
@@ -47,8 +48,7 @@ type blockRow struct {
 	ready  atomic.Bool  // there are none and the rows are complete
 }
 
-// blockRows has those that are not in use, by the binary logarithm of len(buf).
-var blockRows [32]sync.Pool
+var coefficients pool.Of[int32]
 
 // Rows without a block to decode: gone takes the place of those that are not needed any
 // more, and blank of those that have no data, unless they are longer than zeros.
@@ -138,17 +138,12 @@ func (b *band) blockRow(k int, v *bandRows) *blockRow {
 		return b.rows[k].Load()
 	}
 	rows := v.end - v.top
-	class := bits.Len(uint(v.stride*((rows+3)&^3) - 1))
-	r, _ := blockRows[class].Get().(*blockRow)
-	if r == nil {
-		r = &blockRow{buf: make([]int32, 1<<class)}
-	}
-	r.rows, r.stride, r.half = rows, v.stride, v.half
-	r.next.Store(0)
+	r := &blockRow{rows: rows, stride: v.stride, half: v.half}
+	r.buf = coefficients.Get(v.stride * ((rows + 3) &^ 3))
+	r.buf = r.buf[:cap(r.buf)]
 	r.left.Store(int32(v.blocks))
-	r.ready.Store(false)
 	if !b.rows[k].CompareAndSwap(nil, r) {
-		blockRows[class].Put(r)
+		coefficients.Put(r.buf)
 		return b.rows[k].Load()
 	}
 	return r
@@ -169,7 +164,7 @@ func (r *blockRow) decoded() {
 func (b *band) drop(k int) {
 	for ; b.dropped < min(k, len(b.rows)); b.dropped++ {
 		if r := b.rows[b.dropped].Swap(gone); r != nil && r != blank && r.ready.Load() {
-			blockRows[bits.Len(uint(len(r.buf)-1))].Put(r)
+			coefficients.Put(r.buf)
 		}
 	}
 }

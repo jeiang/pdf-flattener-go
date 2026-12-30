@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // sketch is an appearance being drawn for an annotation that comes without one.
@@ -880,7 +882,7 @@ func (d *doc) text(v val) (s string) {
 	if v.isDict() {
 		b, _ := d.streamBytes(v)
 		s = decodeText(b)
-		putBuf(b)
+		pool.Put(b)
 	} else {
 		s = decodeText(d.textIn(v))
 	}

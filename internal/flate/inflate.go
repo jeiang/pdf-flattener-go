@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/jeiang/pdf-flattener-go/internal/lsb"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 var (
@@ -138,12 +139,15 @@ func (d *Decoder) Zlib(dst, src []byte, limit int) ([]byte, error) {
 	if valid && src[1]&0x20 != 0 && len(body) >= 4 {
 		body = body[4:]
 	}
+	start := len(dst)
 	out, _, err := d.Inflate(dst, body, limit)
 	if err != nil && !valid {
-		if raw, _, rawErr := d.Inflate(dst, src, limit); rawErr == nil || len(raw) > len(out) {
-			return raw, rawErr
+		size := len(out)
+		var rawErr error
+		if out, _, rawErr = d.Inflate(out[:start], src, limit); rawErr == nil || len(out) > size {
+			return out, rawErr
 		}
-		out, _, err = d.Inflate(dst, body, limit)
+		out, _, err = d.Inflate(out[:start], body, limit)
 	}
 	return out, err
 }
@@ -157,9 +161,7 @@ func (d *Decoder) Inflate(dst, src []byte, limit int) ([]byte, int, error) {
 		limit = int(^uint(0)>>1) / 2
 	}
 	if cap(dst)-start < outSlack {
-		grown := make([]byte, start, start+max(4*len(src), 1024)+outSlack)
-		copy(grown, dst)
-		dst = grown
+		dst = pool.More(dst, max(4*len(src), 1024)+outSlack)
 	}
 	out, op := dst[:cap(dst)], start
 	r := lsb.Reader{Src: src}
@@ -379,9 +381,8 @@ func (d *Decoder) block(r *lsb.Reader, out []byte, op, limit int) ([]byte, int, 
 
 // regrow returns out with room for n more bytes and the fast loop's margin after op.
 func regrow(out []byte, op, n int) []byte {
-	bigger := make([]byte, max(2*len(out), op+n+outSlack+1024))
-	copy(bigger, out[:op])
-	return bigger
+	bigger := pool.More(out[:op], n+outSlack+1024)
+	return bigger[:cap(bigger)]
 }
 
 func (d *Decoder) loadFixed() {

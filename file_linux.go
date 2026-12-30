@@ -5,6 +5,8 @@ import (
 	"os"
 	"syscall"
 	"unsafe"
+
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // The calls here do without what package os adds to be ready for other kinds of files,
@@ -38,7 +40,7 @@ func load(name string) (data []byte, release func(), err error) {
 			return data, func() { syscall.Munmap(data) }, nil
 		}
 	}
-	buf := getBuf(size)[:size]
+	buf := pool.Get(size)[:size]
 	n := 0
 	for n < size {
 		k, err := syscall.Read(fd, buf[n:])
@@ -46,7 +48,7 @@ func load(name string) (data []byte, release func(), err error) {
 			continue
 		}
 		if err != nil {
-			putBuf(buf)
+			pool.Put(buf)
 			return nil, nil, &os.PathError{Op: "read", Path: name, Err: err}
 		}
 		if k == 0 {
@@ -54,7 +56,7 @@ func load(name string) (data []byte, release func(), err error) {
 		}
 		n += k
 	}
-	return buf[:n], func() { putBuf(buf) }, nil
+	return buf[:n], func() { pool.Put(buf) }, nil
 }
 
 func open(name string, flags int, mode uint32) (fd int, err error) {

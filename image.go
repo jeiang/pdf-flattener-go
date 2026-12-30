@@ -10,6 +10,7 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/flate"
 	"github.com/jeiang/pdf-flattener-go/internal/jpeg"
 	"github.com/jeiang/pdf-flattener-go/internal/jpx"
+	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // picture is a JPEG 2000 image on its way to a form that every reader can show.
@@ -273,7 +274,7 @@ func (p *picture) deliver(j *job, s *scratch) {
 		c = &p.soft
 	}
 	j.tail = append(j.tail, c.tail...)
-	j.out, j.owned = c.data, true
+	j.out, j.owned = pool.Snug(c.data), true
 	j.d.hold(len(j.out))
 	c.data = nil
 }
@@ -326,7 +327,7 @@ func (p *picture) toJPEG(s *scratch) bool {
 		}
 		e.Quant[0][i] = quant(0, step)
 	}
-	e.Start(getBuf(w*h*n/8 + 4096))
+	e.Start(pool.Get(w*h*n/8 + 4096))
 	soft := p.newRaster(p.alpha, true)
 	type slab struct {
 		run  *jpeg.Run
@@ -441,7 +442,7 @@ func (p *picture) newRaster(sources []jpx.Source, scaled bool) *raster {
 		r.bits, r.luts[0] = 1, nil
 	}
 	r.size = (r.width*len(sources)*r.bits + 7) / 8
-	r.out.Start(getBuf((r.size+1)*p.im.Height/2 + 1024))
+	r.out.Start(pool.Get((r.size+1)*p.im.Height/2 + 1024))
 	return r
 }
 
@@ -482,12 +483,12 @@ func (r *raster) rows(n int) *rows {
 	if r == nil {
 		return nil
 	}
-	return &rows{raster: r, cur: make([]byte, r.size), prev: make([]byte, r.size), raw: getBuf(n * (r.size + 1))}
+	return &rows{raster: r, cur: make([]byte, r.size), prev: make([]byte, r.size), raw: pool.Get(n * (r.size + 1))}
 }
 
 func (r *rows) close() {
 	if r != nil {
-		putBuf(r.raw)
+		pool.Put(r.raw)
 	}
 }
 
@@ -516,7 +517,7 @@ func (r *rows) segment(s *scratch) flate.Segment {
 	if r == nil {
 		return flate.Segment{}
 	}
-	g := s.enc.Segment(getBuf(len(r.raw)/2+1024), r.raw)
+	g := s.enc.Segment(pool.Get(len(r.raw)/2+1024), r.raw)
 	r.raw = r.raw[:0]
 	return g
 }
@@ -525,7 +526,7 @@ func (r *rows) segment(s *scratch) flate.Segment {
 func (r *raster) join(g flate.Segment) {
 	if r != nil {
 		r.out.Add(g)
-		putBuf(g.Data)
+		pool.Put(g.Data)
 	}
 }
 
