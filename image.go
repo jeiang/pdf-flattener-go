@@ -19,7 +19,7 @@ type picture struct {
 	once    sync.Once
 	im      *jpx.Image
 	open    func() (im *jpx.Image, data []byte) // has im anew if its data is not in memory, or nil
-	large   bool                                // that or decoding im takes more than the usual
+	memory  int                                 // bytes that this or decoding im takes
 	limit   int                                 // for samples held in memory
 	colors  []jpx.Source
 	alpha   []jpx.Source // the one that becomes a soft mask, if any
@@ -51,7 +51,9 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		}
 		w.made += len(data) + im.Parsed
 		p.im, icc = im, im.Color.ICC
-		p.large = im.Memory > usual || limit > usual
+		if p.memory = im.Memory; limit > usual {
+			p.memory = max(p.memory, limit)
+		}
 		if owned {
 			icc = bytes.Clone(icc)
 			pool.Put(data)
@@ -62,9 +64,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		}
 		return nil
 	}
-	if err := parse(min(usual, d.limit)); tooLarge(err) && d.limit > usual {
-		d.alone(func() { parse(d.limit) })
-	}
+	d.attempt(0, func(limit int) bool { return !tooLarge(parse(limit)) })
 	im := p.im
 	if im == nil {
 		r.job = &job{d: d, v: v, raw: raw, chain: c}
@@ -188,7 +188,7 @@ func (d *doc) parseJPX(raw []byte, v val, c chain, limit int) (im *jpx.Image, da
 		// Rows are converted as they are decoded, so what counts is the time that takes.
 		im, err = jpx.Parse(data, max(d.limit, 256*len(data)))
 	}
-	if err == nil && im.Memory > 4*d.limit {
+	if err == nil && im.Memory > max(d.limit, usual) {
 		err = jpx.ErrTooLarge
 	}
 	if err != nil && owned {
@@ -309,11 +309,10 @@ func (p *picture) palette() (table []byte) {
 // deliver converts the image and hands the part that j is for to it.
 func (p *picture) deliver(j *job, s *scratch) {
 	p.once.Do(func() {
-		if p.large {
-			j.d.alone(func() { p.convert(s) })
-		} else {
+		j.d.attempt(p.memory, func(int) bool {
 			p.convert(s)
-		}
+			return true
+		})
 	})
 	c := &p.main
 	if j.soft {

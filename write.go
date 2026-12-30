@@ -269,10 +269,10 @@ func (e *engine) render(c *chunk, from, to int, inline bool, s *scratch, more fu
 				expected := j.memory()
 				j.run(s)
 				data, tail, owned = j.out, j.tail, j.owned
-				if n := data.Memory() - expected; n > 0 && more != nil {
+				if n := data.Memory() + len(tail) - expected; n > 0 && more != nil {
 					more(n)
 				}
-				j.out, j.raw = nil, nil
+				j.out, j.tail, j.raw = nil, nil, nil
 			}
 			size := data.Size()
 			near := inline || size <= inlineData

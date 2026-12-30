@@ -128,9 +128,7 @@ func (j *job) run(s *scratch) {
 
 // convert does so for a stream.
 func (j *job) convert(s *scratch) {
-	if len(j.raw) > usual || !j.try(s, nil, min(usual, j.d.limit)) {
-		j.d.alone(func() { j.try(s, nil, j.d.limit) })
-	}
+	j.d.attempt(len(j.raw), func(limit int) bool { return j.try(s, nil, limit) })
 }
 
 // try converts the stream if nothing on the way takes more than limit bytes. If something does,

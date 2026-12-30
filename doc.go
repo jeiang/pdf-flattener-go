@@ -65,9 +65,10 @@ type doc struct {
 	kept    atomic.Int64 // streams that stay as they are because they cannot be converted
 	held    atomic.Int64 // bytes, see hold
 	spent   atomic.Int64 // likewise, see spend
-	large   sync.Mutex   // see alone
 
 	mu     sync.Mutex
+	large  int             // sum of the limits above the usual that are in use, see attempt
+	change sync.Cond       // of that
 	stms   map[int]*objStm // nil hides members of object streams, see flat
 	shared map[uint32]*sharedJBIG2
 	bufs   [][]byte // decoded data to recycle in release
@@ -109,13 +110,13 @@ func (d *doc) hold(n int) {
 	d.spend(n)
 }
 
-func (d *doc) most() int { return max(d.limit, usual) + 16*len(d.data) }
+func (d *doc) most() int { return max(d.limit, usual) + 4*len(d.data) }
 
 // spend counts n more bytes that are decoded or go into the result, and gives up in the same way.
 // What only takes time counts as if it left a byte for every one or two nanoseconds, if it can
 // come up many times.
 func (d *doc) spend(n int) {
-	if d.spent.Add(int64(n)) > int64(d.limit+64*len(d.data)) {
+	if d.spent.Add(int64(n)) > int64(d.limit+32*len(d.data)) {
 		panic(ErrTooLarge)
 	}
 }
@@ -124,16 +125,45 @@ func (d *doc) spend(n int) {
 // images take up to some microseconds for each byte.
 func (d *doc) toil(n int) { d.spend(n / 128) }
 
-// usual is how many bytes a stream may take while others are converted.
-const usual = 32 << 20
+// usual is how many bytes a stream may take however many others are converted.
+const usual = 16 << 20
 
-// alone calls f, which converts a stream that takes more than the usual. There is one at a time,
-// so that their number does not matter for the memory that a document needs. f must not wait for
-// anybody who may be about to call alone.
-func (d *doc) alone(f func()) {
-	d.large.Lock()
-	defer d.large.Unlock()
-	f()
+// attempt calls f to convert a stream with a limit for the bytes that this takes. Unless least
+// says that it takes more, the first one is the usual. After f returns false it comes again with
+// four times as much, up to the limit of the document. f must not wait for anybody who may be
+// about to call attempt.
+func (d *doc) attempt(least int, f func(limit int) bool) {
+	for limit := min(usual, d.limit); ; limit = min(4*limit, d.limit) {
+		last := limit == d.limit
+		if (last || limit >= least) && d.among(limit, f) || last {
+			return
+		}
+	}
+}
+
+// among calls f as soon as the others that have more than the usual leave so much of the limit
+// of the document, for the memory that it needs not to grow with the number of such streams.
+func (d *doc) among(limit int, f func(limit int) bool) bool {
+	if limit <= usual {
+		return f(limit)
+	}
+	d.mu.Lock()
+	if d.change.L == nil {
+		d.change.L = &d.mu
+	}
+	for d.large > 0 && d.large+limit > d.limit {
+		d.change.Wait()
+	}
+	d.large += limit
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.large -= limit
+		d.mu.Unlock()
+		d.change.Broadcast()
+	}()
+	d.hold(0) // the others may have been too much
+	return f(limit)
 }
 
 // structure returns the same file seen without object streams, to read those that it consists
@@ -406,13 +436,6 @@ func eightDigits(b []byte, i int) (int, bool) {
 
 // readXrefStream adds the entries of the cross-reference stream whose dictionary is v.
 func (d *doc) readXrefStream(v val) bool {
-	s := d.structure()
-	data, err := s.streamBytes(v)
-	defer pool.Put(data)
-	d.spend(int(s.spent.Load()) / 2) // for the time this takes
-	if err != nil && len(data) == 0 || tooLarge(err) {
-		return false // which leads to a search for the objects themselves
-	}
 	var w [3]int
 	n := 0
 	for e := range d.get(v, "W").elems() {
@@ -426,6 +449,14 @@ func (d *doc) readXrefStream(v val) bool {
 	size := w[0] + w[1] + w[2]
 	if n < 3 || size == 0 {
 		return false
+	}
+	s := d.structure()
+	s.limit = min(s.limit, (maxObject+1)*size)
+	data, err := s.streamBytes(v)
+	defer pool.Put(data)
+	d.spend(int(s.spent.Load()) / 2) // for the time this takes
+	if err != nil && len(data) == 0 || tooLarge(err) {
+		return false // which leads to a search for the objects themselves
 	}
 	total, _ := v.raw("Size").integer()
 	add := func(first, count int) {
@@ -651,11 +682,11 @@ func skipEOL(b []byte, i int) int {
 // streamBytes returns the decrypted and fully decoded data of the stream object
 // whose dictionary is v and which is no image, in a buffer the caller owns.
 func (d *doc) streamBytes(v val) (out []byte, err error) {
-	out, err = d.decoded(v, min(usual, d.limit))
-	if tooLarge(err) && d.limit > usual {
+	d.attempt(0, func(limit int) bool {
 		pool.Put(out)
-		d.alone(func() { out, err = d.decoded(v, d.limit) })
-	}
+		out, err = d.decoded(v, limit)
+		return !tooLarge(err)
+	})
 	return out, err
 }
 

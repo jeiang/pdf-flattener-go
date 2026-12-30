@@ -357,7 +357,7 @@ func TestTooLarge(t *testing.T) {
 		t.Errorf("a large object stream: %+v, %v", r, err)
 	}
 	// What several goroutines ask for at once counts once.
-	fonts := []string{streamOf("", times("x", 1<<20)), streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))}
+	fonts := []string{streamOf("", times("x", 1<<21)), streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))}
 	fonts = append(fonts, slices.Repeat([]string{"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 101 0 R>>"}, 4)...)
 	for i := range 4 {
 		fonts = append(fonts, fmt.Sprintf("<</Subtype/FreeText/DA(/F%d 9 Tf)/Contents(t)", i)+shape)

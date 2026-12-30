@@ -129,7 +129,7 @@ func (b *batch) some(s *scratch) {
 			}
 		})
 		for _, j := range large {
-			j.d.alone(func() { j.try(s, nil, j.d.limit) })
+			j.d.attempt(usual+1, func(limit int) bool { return j.try(s, nil, limit) })
 			b.finish(j)
 		}
 	}

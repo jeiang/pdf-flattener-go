@@ -291,10 +291,9 @@ var (
 
 // sharedJBIG2 is a JBIG2Globals stream, decoded once for all images that use it.
 type sharedJBIG2 struct {
-	mu    sync.Mutex
-	g     *jbig2.Globals // nil before the first image and after the last one
-	known bool           // its size and time have been counted
-	left  int            // images to come
+	mu   sync.Mutex
+	g    *jbig2.Globals // nil before the first image and after the last one
+	left int            // images to come
 }
 
 // sharedBy returns what the JBIG2 images with the given parameters share, or nil if that is
@@ -335,16 +334,13 @@ func (s *sharedJBIG2) globals(d *doc, parms val, limit int) (*jbig2.Globals, err
 		return nil, err
 	}
 	g := jbig2.ParseGlobals(b, limit)
+	d.toil(g.Work)
 	if tooLarge(g.Err) && limit < d.limit {
-		d.toil(g.Work)
 		g.Close()
 		return nil, g.Err
 	}
-	if s.g = g; !s.known {
-		s.known = true
-		d.hold(g.Memory)
-		d.toil(g.Work)
-	}
+	d.hold(g.Memory)
+	s.g = g
 	return g, nil
 }
 
@@ -354,6 +350,7 @@ func (s *sharedJBIG2) done(d *doc) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if s.left--; s.left == 0 && s.g != nil {
+		d.held.Add(int64(-s.g.Memory))
 		s.g.Close()
 		s.g = nil
 	}
