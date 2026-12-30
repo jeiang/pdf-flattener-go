@@ -193,51 +193,52 @@ func (d *doc) predictor(parms val) codec.Predictor {
 }
 
 // decodeOne applies one filter of the stream v, leaving any prediction in place. The result is
-// a pooled buffer. last says that no other filter follows. drain can be nil, or take what LZW
-// and RunLength data decodes to before all of it is there.
-func (d *doc) decodeOne(f filter, data []byte, v val, last bool, drain codec.Drain) (out []byte, err error) {
+// a pooled buffer of no more than limit bytes. last says that no other filter follows. drain can
+// be nil, or take what LZW and RunLength data decodes to before all of it is there.
+func (d *doc) decodeOne(f filter, data []byte, v val, last bool, limit int, drain codec.Drain) (out []byte, err error) {
 	defer func() { d.toil(4 * len(out)) }() // another filter or the limit can leave nothing of it
 	size := 4*len(data) + 512
 	if !last {
 		size = 5*len(data)/4 + 512 // of what is compressed itself
 	}
-	if drain != nil {
-		size = min(size, piece)
+	if drain != nil && (f.id == filterLZW || f.id == filterRun) {
+		size, limit = min(size, piece), d.limit // for all pieces together
 	}
+	size = min(size, limit)
 	switch f.id {
 	case filterCCITT:
-		return d.decodeCCITT(f.parms, data, v)
+		return d.decodeCCITT(f.parms, data, v, limit)
 	case filterJBIG2:
-		return d.decodeJBIG2(f.parms, data, v)
+		return d.decodeJBIG2(f.parms, data, v, limit)
 	case filterFlate:
 		z := decoders.Get().(*flate.Decoder)
 		defer decoders.Put(z)
-		return z.Zlib(pool.Get(size), data, d.limit)
+		return z.Zlib(pool.Get(size), data, limit)
 	case filterBrotli:
 		b := brotliDecoders.Get().(*brotli.Decoder)
 		defer brotliDecoders.Put(b)
-		return b.Decode(pool.Get(size), data, d.limit)
+		return b.Decode(pool.Get(size), data, limit)
 	case filterLZW:
 		early, ok := d.get(f.parms, "EarlyChange").integer()
-		return codec.LZW(pool.Get(size), data, !ok || early != 0, d.limit, drain)
+		return codec.LZW(pool.Get(size), data, !ok || early != 0, limit, drain)
 	case filterA85:
 		return codec.ASCII85(pool.Get(len(data)+8), data)
 	case filterHex:
 		return codec.Hex(pool.Get(len(data)/2+8), data)
 	case filterRun:
-		return codec.RunLength(pool.Get(size), data, d.limit, drain)
+		return codec.RunLength(pool.Get(size), data, limit, drain)
 	}
 	return nil, errFilter
 }
 
-// step does so, but returns nil if the result exceeds the limit.
-func (d *doc) step(f filter, data []byte, v val, last bool, drain codec.Drain) []byte {
-	out, err := d.decodeOne(f, data, v, last, drain)
+// step does so, but returns nothing of a result that exceeds the limit.
+func (d *doc) step(f filter, data []byte, v val, last bool, limit int, drain codec.Drain) ([]byte, error) {
+	out, err := d.decodeOne(f, data, v, last, limit, drain)
 	if tooLarge(err) {
 		pool.Put(out)
-		return nil
+		return nil, err
 	}
-	return out
+	return out, err
 }
 
 func tooLarge(err error) bool {
@@ -269,14 +270,17 @@ func (d *doc) faxParams(parms, v val) ccitt.Params {
 	return p
 }
 
-func (d *doc) decodeCCITT(parms val, data []byte, v val) ([]byte, error) {
+func (d *doc) decodeCCITT(parms val, data []byte, v val, limit int) ([]byte, error) {
 	p := d.faxParams(parms, v)
 	if !p.Fits(d.limit) {
 		return nil, errFilter
 	}
+	if !p.Fits(limit) {
+		return nil, ccitt.ErrTooLarge
+	}
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
-	out, _, err := c.Decode(pool.Get(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, d.limit)
+	out, _, err := c.Decode(pool.Get(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, limit)
 	return out, err
 }
 
@@ -290,7 +294,6 @@ type sharedJBIG2 struct {
 	mu    sync.Mutex
 	g     *jbig2.Globals // nil before the first image and after the last one
 	known bool           // its size and time have been counted
-	large bool           // too much so
 	left  int            // images to come
 }
 
@@ -316,29 +319,33 @@ func (d *doc) sharedBy(parms val, more int) *sharedJBIG2 {
 	return s
 }
 
-// globals returns the decoded stream that parms names.
-func (s *sharedJBIG2) globals(d *doc, parms val) *jbig2.Globals {
+// globals returns the decoded stream that parms names, or an error if limit is not enough for it.
+func (s *sharedJBIG2) globals(d *doc, parms val, limit int) (*jbig2.Globals, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.g == nil {
-		var b []byte
-		var err error
-		if !s.large {
-			b, err = d.streamBytes(d.deref(parms.raw("JBIG2Globals")))
-			s.large = tooLarge(err)
-		}
-		if s.large {
-			panic(ErrTooLarge) // images without it would be of no use to anybody
-		}
-		s.g = jbig2.ParseGlobals(b, d.limit)
-		pool.Put(b)
-		if !s.known {
-			s.known = true
-			d.hold(s.g.Memory)
-			d.toil(s.g.Work)
-		}
+	if s.g != nil {
+		return s.g, nil
 	}
-	return s.g
+	b, err := d.decoded(d.deref(parms.raw("JBIG2Globals")), limit)
+	defer func() { pool.Put(b) }()
+	if tooLarge(err) && limit == d.limit {
+		panic(ErrTooLarge) // images without it would be of no use to anybody
+	}
+	if tooLarge(err) {
+		return nil, err
+	}
+	g := jbig2.ParseGlobals(b, limit)
+	if tooLarge(g.Err) && limit < d.limit {
+		d.toil(g.Work)
+		g.Close()
+		return nil, g.Err
+	}
+	if s.g = g; !s.known {
+		s.known = true
+		d.hold(g.Memory)
+		d.toil(g.Work)
+	}
+	return g, nil
 }
 
 // done is to be called after each of the images that sharedBy was told of. Nobody else may use
@@ -352,13 +359,13 @@ func (s *sharedJBIG2) done(d *doc) {
 	}
 }
 
-func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
+func (d *doc) decodeJBIG2(parms val, data []byte, v val, limit int) ([]byte, error) {
 	if s := d.sharedBy(parms, 1); s != nil {
 		defer s.done(d)
 	}
 	c := jbig2.NewDecoder()
 	defer c.Close()
-	b, w, h, err := d.bitmap(c, parms, data, v)
+	b, w, h, err := d.bitmap(c, parms, data, v, limit)
 	if b == nil {
 		return nil, err
 	}
@@ -367,13 +374,15 @@ func (d *doc) decodeJBIG2(parms val, data []byte, v val) ([]byte, error) {
 
 // bitmap decodes the JBIG2 image v and returns the size it should have. The bitmap can
 // be used until c is.
-func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.Bitmap, w, h int, err error) {
+func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val, limit int) (b *jbig2.Bitmap, w, h int, err error) {
 	var globals *jbig2.Globals
 	if s := d.sharedBy(parms, 0); s != nil {
-		globals = s.globals(d, parms)
+		if globals, err = s.globals(d, parms, limit); err != nil {
+			return nil, 0, 0, err
+		}
 	}
 	w, h = d.intOr(v, "Width", 0), d.intOr(v, "Height", 0)
-	b, err = c.Decode(data, globals, w, h, d.limit)
+	b, err = c.Decode(data, globals, w, h, limit)
 	d.toil(c.Work)
 	if b != nil && (w <= 0 || h <= 0) {
 		w, h = b.W, b.H
@@ -387,13 +396,13 @@ func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val) (b *jbig2.
 // decodeAll applies every filter of c and undoes predictions. The result is a
 // pooled buffer that does not share memory with data. On error it holds what
 // could be decoded.
-func (d *doc) decodeAll(data []byte, c *chain, v val) ([]byte, error) {
+func (d *doc) decodeAll(data []byte, c *chain, v val, limit int) ([]byte, error) {
 	if c.n == 0 {
 		return append(pool.Get(len(data)), data...), nil
 	}
 	var firstErr error
 	for i, f := range c.list() {
-		out, err := d.decodeOne(f, data, v, i == c.n-1, nil)
+		out, err := d.decodeOne(f, data, v, i == c.n-1, limit, nil)
 		if i > 0 {
 			pool.Put(data)
 		}

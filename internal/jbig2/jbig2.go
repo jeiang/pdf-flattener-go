@@ -148,10 +148,10 @@ type result struct {
 
 // Globals holds segments that several images share. It is not modified by decoding.
 type Globals struct {
-	Memory  int // about how many bytes they take
-	Work    int // like that of a Decoder
+	Memory  int   // about how many bytes they take
+	Work    int   // like that of a Decoder
+	Err     error // what is wrong with them, if anything
 	results map[uint32]*result
-	err     error
 	from    *Decoder // has the memory of the bitmaps
 }
 
@@ -427,7 +427,7 @@ func ParseGlobals(data []byte, limit int) *Globals {
 	d.image = image{budget: limit / 8, work: min(limit, maxWork), slow: maxSlow}
 	start := d.image
 	d.run(data)
-	g := &Globals{limit - 8*d.budget, d.toil(&start), d.results, d.err, d}
+	g := &Globals{limit - 8*d.budget, d.toil(&start), d.err, d.results, d}
 	d.image = image{}
 	return g
 }
@@ -443,7 +443,7 @@ func (d *Decoder) Decode(data []byte, g *Globals, w, h, limit int) (*Bitmap, err
 	d.release()
 	d.image = image{globals: g, budget: max(limit, min(4*limit, little)) / 8, work: min(limit, maxWork), slow: maxSlow, w: w, h: h, lists: true}
 	if g != nil {
-		d.err = g.err
+		d.err = g.Err
 	}
 	start := d.image
 	defer func() { d.Work, d.image = d.toil(&start), image{} }()

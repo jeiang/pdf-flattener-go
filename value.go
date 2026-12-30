@@ -188,7 +188,7 @@ func (v val) find(key string) (found val, size int) {
 func (d *doc) get(v val, key string) val {
 	found, size := v.find(key)
 	if size > 4096 {
-		d.hold(size) // for the time it takes, which can be over and over
+		d.spend(size) // for the time it takes, which can be over and over
 	}
 	return d.deref(found)
 }

@@ -98,7 +98,7 @@ func (j *job) cost() int {
 func (j *job) memory() int {
 	n := 2 * len(j.raw)
 	if p := j.pic; p != nil && !j.soft {
-		n += 4 * p.im.Width * p.im.Rows * len(p.im.Components)
+		n += p.im.Memory
 	}
 	return n + min(j.bitmap(), 12*len(j.raw))
 }
@@ -121,24 +121,23 @@ func (j *job) run(s *scratch) {
 		if j.pic != nil {
 			j.pic.deliver(j, s)
 		} else {
-			j.convert(s, nil)
+			j.convert(s)
 		}
 	})
 }
 
-// convert does so for a stream. bits decodes a JBIG2 image, unless it is nil.
-func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
-	defer func() {
-		if j.owned {
-			j.out = pool.Snug(j.out) // it may have to wait
-		}
-		if j.shared != nil {
-			j.shared.done(j.d)
-		}
-		j.d.hold(len(j.out) + len(j.tail))
-	}()
-	c := &j.chain
-	data, owned := j.d.decrypt(j.raw, j.v, c)
+// convert does so for a stream.
+func (j *job) convert(s *scratch) {
+	if len(j.raw) > usual || !j.try(s, nil, min(usual, j.d.limit)) {
+		j.d.alone(func() { j.try(s, nil, j.d.limit) })
+	}
+}
+
+// try converts the stream if nothing on the way takes more than limit bytes. If something does,
+// but may, it returns false. bits decodes a JBIG2 image, unless it is nil.
+func (j *job) try(s *scratch, bits *jbig2.Decoder, limit int) bool {
+	c, tail := j.chain, j.tail
+	data, owned := j.d.decrypt(j.raw, j.v, &c)
 	replace := func(b []byte) {
 		if owned {
 			pool.Put(data)
@@ -148,27 +147,30 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 	var kept filter // the last filter, whose prediction the data still carries
 	columns := 0
 	p := packer{s: s, d: j.d}
+	packed := 0
 	for !c.passthrough() {
 		f := c.f[0]
 		var out []byte
-		packed := 0
+		var err error
 		if f.id == filterCCITT && c.n == 1 {
-			out, packed = j.d.recodeCCITT(s, f.parms, data, j.v)
+			out, packed, err = j.d.recodeCCITT(s, f.parms, data, j.v, limit)
 		} else if f.id == filterJBIG2 && c.n == 1 {
-			out, packed = j.d.recodeJBIG2(s, bits, f.parms, data, j.v)
+			out, packed, err = j.d.recodeJBIG2(s, bits, f.parms, data, j.v, limit)
 		} else if c.n > 1 || f.id == filterRun && j.d.bilevel(j.v) {
-			out = j.d.step(f, data, j.v, c.n == 1, nil)
+			out, err = j.d.step(f, data, j.v, c.n == 1, limit, nil)
 		} else {
-			out = j.d.step(f, data, j.v, true, p.drain)
+			out, err = j.d.step(f, data, j.v, true, limit, p.drain)
+		}
+		if out == nil && tooLarge(err) && limit < j.d.limit {
+			replace(nil)
+			return false
 		}
 		if out == nil {
 			break
 		}
 		if packed > 0 {
 			replace(out)
-			j.tail = appendRows(j.tail, packed)
-			j.out, j.owned = data, owned
-			return
+			break
 		}
 		if c.n > 1 {
 			out = j.d.unpredict(f, out)
@@ -180,17 +182,19 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 		columns = j.d.twoColors(f, j.v, len(out))
 	}
 	switch {
+	case packed > 0:
+		tail = appendRows(tail, packed)
 	case c.n > 0 && c.passthrough():
-		j.tail = appendFilter(j.tail, c)
-		j.tail = j.d.appendParms(j.tail, c.f[0])
+		tail = appendFilter(tail, &c)
+		tail = j.d.appendParms(tail, c.f[0])
 	case c.n > 0:
 		if c.f[0].id == filterJBIG2 {
 			// No other stream comes along for this one, so what it shares with others goes in front.
-			if b, _ := j.d.streamBytes(j.d.get(c.f[0].parms, "JBIG2Globals")); b != nil {
+			if b, _ := j.d.decoded(j.d.get(c.f[0].parms, "JBIG2Globals"), limit); b != nil {
 				replace(append(b, data...))
 			}
 		}
-		j.tail = j.d.appendOriginal(j.tail, c)
+		tail = j.d.appendOriginal(tail, &c)
 		j.d.kept.Add(1)
 	case columns > 0 && kept.id == filterUnknown && len(data) >= leastRows:
 		out, filtered := s.enc.Rows(pool.Get(len(data)/8+1<<16), data, (columns+7)/8)
@@ -198,17 +202,25 @@ func (j *job) convert(s *scratch, bits *jbig2.Decoder) {
 		if !filtered {
 			columns = 0
 		}
-		j.tail = appendRows(j.tail, columns)
+		tail = appendRows(tail, columns)
 	case p.begun || len(data) > 64:
 		replace(p.finish(data))
-		j.tail = append(j.tail, "/Filter/FlateDecode"...)
-		j.tail = j.d.appendParms(j.tail, kept)
+		tail = append(tail, "/Filter/FlateDecode"...)
+		tail = j.d.appendParms(tail, kept)
 	default:
 		if p := j.d.predictor(kept.parms); p.Kind > 1 {
 			data = p.Undo(data)
 		}
 	}
-	j.out, j.owned = data, owned
+	if owned {
+		data = pool.Snug(data) // it may have to wait
+	}
+	if j.shared != nil {
+		j.shared.done(j.d)
+	}
+	j.d.spend(len(data) + len(tail))
+	j.out, j.tail, j.owned = data, tail, owned
+	return true
 }
 
 // bilevel reports whether the samples of the image v take one bit each.
@@ -221,21 +233,19 @@ const leastRows = 4096
 
 // recodeCCITT compresses the image that data holds row by row, without going through its
 // pixels, and returns how many a row has. If that is not possible or not worthwhile, it
-// returns the pixels and 0. The buffer is a pooled one.
-func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte, columns int) {
+// returns the pixels and 0. The buffer is a pooled one, and nil if limit is not enough for them.
+func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val, limit int) (out []byte, columns int, err error) {
 	p := d.faxParams(parms, v)
-	if !p.Fits(d.limit) {
-		return nil, 0
-	}
 	size := (p.Columns + 7) / 8
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
-	if !c.Start(data, p, d.limit) {
-		out, _, err := c.Decode(pool.Get(p.Rows*size+size+64), data, p, d.limit)
+	if !p.Fits(d.limit) || !c.Start(data, p, d.limit) {
+		out, err := d.decodeCCITT(parms, data, v, limit)
 		if tooLarge(err) {
-			return nil, 0
+			pool.Put(out)
+			return nil, 0, err
 		}
-		return out, 0
+		return out, 0, nil
 	}
 	var part ccitt.Part
 	parts := 0
@@ -247,9 +257,12 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 	if size*p.Rows >= leastRows {
 		out, ok := s.enc.Sparse(pool.Get(2*len(data)+4096), size+1, next)
 		if ok {
-			return out, p.Columns
+			return out, p.Columns, nil
 		}
 		pool.Put(out)
+	}
+	if !p.Fits(limit) {
+		return nil, 0, ccitt.ErrTooLarge
 	}
 	if parts > 1 {
 		c.Start(data, p, d.limit)
@@ -262,28 +275,28 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val) (out []byte
 		next()
 		out = part.Append(out, size)
 	}
-	return out, 0
+	return out, 0, nil
 }
 
 // recodeJBIG2 does so for a JBIG2 image. c may be nil.
-func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, v val) (out []byte, columns int) {
+func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, v val, limit int) (out []byte, columns int, err error) {
 	if c == nil {
 		c = jbig2.NewDecoder()
 		defer c.Close()
 	}
-	b, w, h, err := d.bitmap(c, parms, data, v)
+	b, w, h, err := d.bitmap(c, parms, data, v, limit)
 	if b == nil || tooLarge(err) {
-		return nil, 0
+		return nil, 0, err
 	}
 	size := (w + 7) / 8
 	if size*h >= leastRows && w == b.W && h == b.H {
 		out, ok := b.Zlib(&s.enc, pool.Get(size*h/8+1<<16))
 		if ok {
-			return out, w
+			return out, w, nil
 		}
 		pool.Put(out)
 	}
-	return b.Append(pool.Get(size*h+8), w, h), 0
+	return b.Append(pool.Get(size*h+8), w, h), 0, nil
 }
 
 // appendRows describes an image that the encoder compressed, with filters for its rows

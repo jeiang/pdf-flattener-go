@@ -106,10 +106,11 @@ func (b *batch) some(s *scratch) {
 			return
 		}
 		if left < jbig2.Enough()*s.share() {
-			j.convert(s, nil)
+			j.convert(s)
 			b.finish(j)
 			continue
 		}
+		var large []*job // for later, since nobody may wait in here
 		jbig2.Together(mostBitmaps, func() func(*jbig2.Decoder) {
 			own := j
 			if j = nil; own == nil {
@@ -120,10 +121,17 @@ func (b *batch) some(s *scratch) {
 			}
 			return func(d *jbig2.Decoder) {
 				defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
-				own.convert(s, d)
-				b.finish(own)
+				if own.try(s, d, min(usual, own.d.limit)) {
+					b.finish(own)
+				} else {
+					large = append(large, own)
+				}
 			}
 		})
+		for _, j := range large {
+			j.d.alone(func() { j.try(s, nil, j.d.limit) })
+			b.finish(j)
+		}
 	}
 }
 

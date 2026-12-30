@@ -246,10 +246,13 @@ func (d *doc) face(font val) *face {
 		key = num
 	}
 	read, _ := d.faces.LoadOrStore(key, sync.OnceValue(func() *face {
+		read := d.simpleFace
 		if string(d.get(d.deref(font), "Subtype").name()) == "Type0" {
-			return d.wideFace(font)
+			read = d.wideFace
 		}
-		return d.simpleFace(font)
+		f := read(font)
+		d.hold(20 * (len(f.codes) + len(f.chars) + len(f.widths)))
+		return f
 	}))
 	return read.(func() *face)()
 }
@@ -354,7 +357,7 @@ func (d *doc) wideFace(font val) *face {
 			from = append(from, max(n, 0))
 		}
 	}
-	d.hold(16 * (mostCodes - left))
+	d.spend(12 * (mostCodes - left))
 	return f
 }
 

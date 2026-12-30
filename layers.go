@@ -68,7 +68,7 @@ func (d *doc) visible(v val) bool {
 	if d.off == nil {
 		return true
 	}
-	d.hold(100) // it takes time, which many pages can share the resources for
+	d.spend(100) // it takes time, which many pages can share the resources for
 	if d.off[uint32(v.ref())] {
 		return false
 	}
@@ -97,7 +97,7 @@ func (d *doc) visible(v val) bool {
 	} else {
 		count(groups)
 	}
-	if d.hold(10 * (on + hidden)); on+hidden == 0 {
+	if d.spend(10 * (on + hidden)); on+hidden == 0 {
 		return true
 	}
 	switch string(d.get(m, "P").name()) {

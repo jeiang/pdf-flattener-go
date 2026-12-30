@@ -12,7 +12,7 @@ import (
 
 const (
 	maxBlocks    = 1 << 24 // code-blocks in one tile
-	maxPrecincts = 1 << 22 // precincts beyond one for each byte of data, shared by the tiles
+	maxPrecincts = 1 << 18 // precincts beyond one for each byte of data, shared by the tiles
 	maxIdle      = 1 << 24 // packets to go over again, shared by the tiles
 	usualBlocks  = 1 << 14 // code-blocks that there is memory for from the start
 )

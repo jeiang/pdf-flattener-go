@@ -29,7 +29,7 @@ type sketch struct {
 
 // sketch draws what the annotation a says it looks like.
 func (d *doc) sketch(a *annotation) *sketch {
-	d.hold(5000)
+	d.spend(5000)
 	s := &sketch{d: d, v: a.v, rect: a.rect, box: a.rect}
 	if !a.placed {
 		s.box = [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
@@ -171,7 +171,7 @@ func (d *doc) numbers(v val) (all []float64) {
 		f, _ := d.deref(e).number()
 		all = append(all, max(-1e6, min(1e6, f)))
 	}
-	d.hold(8 * len(all))
+	d.spend(8 * len(all))
 	return all
 }
 
@@ -595,6 +595,7 @@ func (d *doc) field(v val) map[string]val {
 		}
 	}
 	d.fields.Store(&v.b[v.i], f)
+	d.hold(1000)
 	return f
 }
 
@@ -886,7 +887,7 @@ func (d *doc) text(v val) (s string) {
 	} else {
 		s = decodeText(d.textIn(v))
 	}
-	d.hold(16 + len(s))
+	d.spend(16 + len(s))
 	return s
 }
 

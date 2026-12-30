@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"unsafe"
 )
 
 var (
@@ -16,6 +17,7 @@ var (
 const (
 	maxLevels     = 32
 	maxComponents = 64
+	unusual       = 1 << 24 // bytes that parameters for single tiles may add without being counted
 )
 
 // Component describes the samples of one component.
@@ -462,6 +464,29 @@ func (cs *codestream) levels(p *params) int {
 	return n * len(cs.tiles) * levelCost
 }
 
+// memory returns about how many bytes it takes to know where everything is in the tiles that
+// are in memory at the same time, if these are as p says.
+func (cs *codestream) memory(p *params) int {
+	const perPrecinct, perBlock = int(unsafe.Sizeof(precinct{})), int(unsafe.Sizeof(block{}) + 3*unsafe.Sizeof(node{}))
+	n := 0
+	for i := range p.comps {
+		c, sc := &p.comps[i], cs.comps[i]
+		w, h := min(cs.tw, cs.x1-cs.x0)/sc.dx, min(cs.th, cs.y1-cs.y0)/sc.dy
+		for r := range c.levels + 1 {
+			// Sub-bands are half as large as their resolution, except for the lowest one.
+			bands, half := 3, uint(1)
+			if r == 0 {
+				bands, half = 1, 0
+			}
+			down, ppx, ppy := uint(c.levels-r), uint(c.precincts[r]&15), uint(c.precincts[r]>>4)
+			cbw, cbh := min(uint(c.cbw), ppx-half)+down+half, min(uint(c.cbh), ppy-half)+down+half
+			n += perPrecinct * (w>>(down+ppx) + 1) * (h>>(down+ppy) + 1)
+			n += perBlock * bands * (w>>cbw + 1) * (h>>cbh + 1)
+		}
+	}
+	return n * min(len(cs.tiles), 2*cs.across)
+}
+
 // tileParams returns the parameters of tile t and its packed packet headers, if any.
 func (cs *codestream) tileParams(t *tileParts) (*params, []byte, error) {
 	p := &cs.main
@@ -491,7 +516,7 @@ func (cs *codestream) tileParams(t *tileParts) (*params, []byte, error) {
 			}
 		}
 	}
-	if own && cs.levels(p) > cs.limit {
+	if own && (cs.levels(p) > cs.limit || cs.memory(p) > max(unusual, 2*cs.memory(&cs.main))) {
 		return nil, nil, ErrTooLarge
 	}
 	if own && p.volumes == nil {

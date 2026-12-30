@@ -64,6 +64,8 @@ type doc struct {
 	lacking bool         // the page tree names objects that do not exist
 	kept    atomic.Int64 // streams that stay as they are because they cannot be converted
 	held    atomic.Int64 // bytes, see hold
+	spent   atomic.Int64 // likewise, see spend
+	large   sync.Mutex   // see alone
 
 	mu     sync.Mutex
 	stms   map[int]*objStm // nil hides members of object streams, see flat
@@ -98,25 +100,46 @@ func (d *doc) keep(b []byte) []byte {
 	return b
 }
 
-// hold counts n more bytes that stay in memory until the document is finished or go into the
-// result, and gives up once that is too much for a document of its size. What only takes time
-// counts as if it left a byte for every one or two nanoseconds, if it can come up many times.
+// hold counts n more bytes that stay in memory until the document is finished, and gives up once
+// that is too much for a document of its size.
 func (d *doc) hold(n int) {
-	if d.held.Add(int64(n)) > int64(d.budget()) {
+	if d.held.Add(int64(n)) > int64(d.most()) {
+		panic(ErrTooLarge)
+	}
+	d.spend(n)
+}
+
+func (d *doc) most() int { return max(d.limit, usual) + 16*len(d.data) }
+
+// spend counts n more bytes that are decoded or go into the result, and gives up in the same way.
+// What only takes time counts as if it left a byte for every one or two nanoseconds, if it can
+// come up many times.
+func (d *doc) spend(n int) {
+	if d.spent.Add(int64(n)) > int64(d.limit+64*len(d.data)) {
 		panic(ErrTooLarge)
 	}
 }
 
 // toil counts n nanoseconds that go into the data of a stream. They weigh less, because real
 // images take up to some microseconds for each byte.
-func (d *doc) toil(n int) { d.hold(n / 128) }
+func (d *doc) toil(n int) { d.spend(n / 128) }
 
-func (d *doc) budget() int { return d.limit + 64*len(d.data) }
+// usual is how many bytes a stream may take while others are converted.
+const usual = 32 << 20
+
+// alone calls f, which converts a stream that takes more than the usual. There is one at a time,
+// so that their number does not matter for the memory that a document needs. f must not wait for
+// anybody who may be about to call alone.
+func (d *doc) alone(f func()) {
+	d.large.Lock()
+	defer d.large.Unlock()
+	f()
+}
 
 // structure returns the same file seen without object streams, to read those that it consists
-// of. They cannot stay as they are, so what limits them is only the budget.
+// of. They cannot stay as they are, so what limits them is only what may stay in memory.
 func (d *doc) structure() *doc {
-	return &doc{data: d.data, base: d.base, xref: d.xref, limit: d.budget()}
+	return &doc{data: d.data, base: d.base, xref: d.xref, limit: d.most()}
 }
 
 var decoders = sync.Pool{New: func() any { return new(flate.Decoder) }}
@@ -386,7 +409,7 @@ func (d *doc) readXrefStream(v val) bool {
 	s := d.structure()
 	data, err := s.streamBytes(v)
 	defer pool.Put(data)
-	d.hold(int(s.held.Load()) / 2) // for the time this takes
+	d.spend(int(s.spent.Load()) / 2) // for the time this takes
 	if err != nil && len(data) == 0 || tooLarge(err) {
 		return false // which leads to a search for the objects themselves
 	}
@@ -484,7 +507,7 @@ func (d *doc) object(num int) val {
 		}
 		idx := int(uint32(e >> 2))
 		if idx >= len(s.nums) || s.nums[idx] != uint32(num) {
-			d.hold(len(s.nums)) // for the time this takes
+			d.spend(len(s.nums)) // for the time this takes
 			idx = -1
 			for k, n := range s.nums {
 				if n == uint32(num) {
@@ -627,7 +650,17 @@ func skipEOL(b []byte, i int) int {
 
 // streamBytes returns the decrypted and fully decoded data of the stream object
 // whose dictionary is v and which is no image, in a buffer the caller owns.
-func (d *doc) streamBytes(v val) ([]byte, error) {
+func (d *doc) streamBytes(v val) (out []byte, err error) {
+	out, err = d.decoded(v, min(usual, d.limit))
+	if tooLarge(err) && d.limit > usual {
+		pool.Put(out)
+		d.alone(func() { out, err = d.decoded(v, d.limit) })
+	}
+	return out, err
+}
+
+// decoded does so with no more than limit bytes.
+func (d *doc) decoded(v val, limit int) ([]byte, error) {
 	raw, ok := d.rawStream(v.b, skipValue(v.b, v.i), v.raw("Length"))
 	if !ok {
 		return nil, errNotStream
@@ -639,11 +672,11 @@ func (d *doc) streamBytes(v val) ([]byte, error) {
 		}
 	}
 	raw, owned := d.decrypt(raw, v, &chain)
-	out, err := d.decodeAll(raw, &chain, v)
+	out, err := d.decodeAll(raw, &chain, v, limit)
 	if owned {
 		pool.Put(raw)
 	}
-	d.hold(1000 + len(out))
+	d.spend(1000 + len(out))
 	return out, err
 }
 
@@ -662,6 +695,7 @@ func (d *doc) forget() {
 	d.broken.Store(false)
 	d.kept.Store(0)
 	d.held.Store(0)
+	d.spent.Store(0)
 }
 
 // rebuild makes a new table by scanning the whole file for objects.

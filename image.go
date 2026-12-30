@@ -19,6 +19,7 @@ type picture struct {
 	once    sync.Once
 	im      *jpx.Image
 	open    func() (im *jpx.Image, data []byte) // has im anew if its data is not in memory, or nil
+	large   bool                                // that or decoding im takes more than the usual
 	limit   int                                 // for samples held in memory
 	colors  []jpx.Source
 	alpha   []jpx.Source // the one that becomes a soft mask, if any
@@ -38,26 +39,38 @@ type coded struct{ data, tail []byte }
 // written anew: much of what it needs to say is inside the image.
 func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 	d := w.d
-	im, data, owned := d.parseJPX(raw, v, c)
+	p := &picture{limit: d.limit, mask: d.get(v, "ImageMask").boolean()}
+	var icc []byte
+	parse := func(limit int) error {
+		im, data, owned, err := d.parseJPX(raw, v, c, limit)
+		if err != nil {
+			return err
+		}
+		w.made += len(data) + im.Parsed
+		p.im, icc = im, im.Color.ICC
+		p.large = im.Memory > usual || limit > usual
+		if owned {
+			icc = bytes.Clone(icc)
+			pool.Put(data)
+			p.open = func() (*jpx.Image, []byte) {
+				im, data, _, _ := d.parseJPX(raw, v, c, limit)
+				return im, data
+			}
+		}
+		return nil
+	}
+	if err := parse(min(usual, d.limit)); tooLarge(err) && d.limit > usual {
+		d.alone(func() { parse(d.limit) })
+	}
+	im := p.im
 	if im == nil {
 		r.job = &job{d: d, v: v, raw: raw, chain: c}
 		return
 	}
-	w.made += len(data) + im.Memory
 	d.toil(im.Work)
 
 	space := v.raw("ColorSpace")
 	n, indexed := d.colorants(space)
-	p := &picture{im: im, limit: d.limit, mask: d.get(v, "ImageMask").boolean()}
-	icc := im.Color.ICC
-	if owned {
-		icc = bytes.Clone(icc)
-		pool.Put(data)
-		p.open = func() (*jpx.Image, []byte) {
-			im, data, _ := d.parseJPX(raw, v, c)
-			return im, data
-		}
-	}
 	if indexed || p.mask {
 		n = 1
 		p.colors = []jpx.Source{{}}
@@ -153,12 +166,13 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 }
 
 // parseJPX undoes the filters in front of the one for JPEG 2000 and parses what is behind them.
-// The image is nil if that is not possible. With owned, it depends on data, a pooled buffer.
-func (d *doc) parseJPX(raw []byte, v val, c chain) (im *jpx.Image, data []byte, owned bool) {
+// With owned, the image depends on data, a pooled buffer.
+func (d *doc) parseJPX(raw []byte, v val, c chain, limit int) (im *jpx.Image, data []byte, owned bool, err error) {
 	data, owned = d.decrypt(raw, v, &c)
 	for c.n > 1 {
-		out := d.step(c.f[0], data, v, false, nil)
+		out, e := d.step(c.f[0], data, v, false, limit, nil)
 		if out == nil {
+			err = e
 			break
 		}
 		if owned {
@@ -167,18 +181,20 @@ func (d *doc) parseJPX(raw []byte, v val, c chain) (im *jpx.Image, data []byte, 
 		data, owned = d.unpredict(c.f[0], out), true
 		c.drop(1)
 	}
-	err := jpx.ErrFormat
-	if c.n == 1 {
+	if err == nil {
 		// Rows are converted as they are decoded, so what counts is the time that takes.
 		im, err = jpx.Parse(data, max(d.limit, 256*len(data)))
+	}
+	if err == nil && im.Memory > 4*d.limit {
+		err = jpx.ErrTooLarge
 	}
 	if err != nil && owned {
 		pool.Put(data)
 	}
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, false, err
 	}
-	return im, data, owned
+	return im, data, owned, nil
 }
 
 // extra writes a reference to a new object. Its dictionary is the job's tail.
@@ -290,15 +306,11 @@ func (p *picture) palette() (table []byte) {
 // deliver converts the image and hands the part that j is for to it.
 func (p *picture) deliver(j *job, s *scratch) {
 	p.once.Do(func() {
-		if p.open != nil {
-			im, data := p.open()
-			defer pool.Put(data)
-			p.im = im
+		if p.large {
+			j.d.alone(func() { p.convert(s) })
+		} else {
+			p.convert(s)
 		}
-		if p.exact || !p.inOrder() || max(p.im.Width, p.im.Height) > jpeg.MaxSize || !p.toJPEG(s) {
-			p.toFlate(s)
-		}
-		p.im = nil
 	})
 	c := &p.main
 	if j.soft {
@@ -306,8 +318,20 @@ func (p *picture) deliver(j *job, s *scratch) {
 	}
 	j.tail = append(j.tail, c.tail...)
 	j.out, j.owned = pool.Snug(c.data), true
-	j.d.hold(len(j.out))
+	j.d.spend(len(j.out))
 	c.data = nil
+}
+
+func (p *picture) convert(s *scratch) {
+	if p.open != nil {
+		im, data := p.open()
+		defer pool.Put(data)
+		p.im = im
+	}
+	if p.exact || !p.inOrder() || max(p.im.Width, p.im.Height) > jpeg.MaxSize || !p.toJPEG(s) {
+		p.toFlate(s)
+	}
+	p.im = nil
 }
 
 // slab returns how many rows to convert at a time, for many cores to have something to do.
