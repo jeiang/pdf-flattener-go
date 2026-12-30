@@ -68,7 +68,7 @@ type doc struct {
 	stms   map[int]*objStm // nil hides members of object streams, see flat
 	shared map[uint32]*sharedJBIG2
 	bufs   [][]byte // decoded data to recycle in release
-	scan   endScan
+	scans  [2]endScan
 	flat   *doc // the same file seen without object streams, to load those with
 }
 
@@ -532,29 +532,30 @@ func (d *doc) loadStream(num int, s *objStm) {
 	s.data = data
 }
 
-// endScan remembers the last search for "endstream", so that a file full of
-// unterminated streams is not searched over and over.
+// endScan remembers the last search for a word, so that a file full of unterminated
+// streams is not searched over and over.
 type endScan struct {
 	mu       sync.Mutex
 	from, at int
 	valid    bool
 }
 
-func (d *doc) findEnd(i int) int {
-	d.scan.mu.Lock()
-	if d.scan.valid && i >= d.scan.from && i <= d.scan.at {
-		at := d.scan.at
-		d.scan.mu.Unlock()
+// find returns where the word next is in b from i on, or else the length of b.
+func (s *endScan) find(b []byte, i int, word string) int {
+	s.mu.Lock()
+	if s.valid && i >= s.from && i <= s.at {
+		at := s.at
+		s.mu.Unlock()
 		return at
 	}
-	d.scan.mu.Unlock()
-	at := len(d.data)
-	if n := bytes.Index(d.data[i:], []byte("endstream")); n >= 0 {
+	s.mu.Unlock()
+	at := len(b)
+	if n := bytes.Index(b[i:], []byte(word)); n >= 0 {
 		at = i + n
 	}
-	d.scan.mu.Lock()
-	d.scan.from, d.scan.at, d.scan.valid = i, at, true
-	d.scan.mu.Unlock()
+	s.mu.Lock()
+	s.from, s.at, s.valid = i, at, true
+	s.mu.Unlock()
 	return at
 }
 
@@ -580,9 +581,9 @@ func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
 			return b[i : i+n], true
 		}
 	}
-	e := d.findEnd(i)
-	if n := bytes.Index(b[i:e], []byte("endobj")); n >= 0 && e == len(b) {
-		e = i + n
+	e := d.scans[0].find(d.data, i, "endstream")
+	if e == len(b) {
+		e = d.scans[1].find(d.data, i, "endobj")
 	}
 	if e > i && b[e-1] == '\n' {
 		e--
@@ -625,7 +626,7 @@ func (d *doc) forget() {
 	clear(d.xref)
 	d.xref = d.xref[:0]
 	d.stms, d.crypt, d.shared, d.bufs = nil, nil, nil, nil
-	d.scan.valid = false
+	d.scans[0].valid, d.scans[1].valid = false, false
 	d.broken.Store(false)
 	d.kept.Store(0)
 	d.held.Store(0)
@@ -650,7 +651,7 @@ func (d *doc) rebuild(password string) error {
 		n := bytes.Index(b[i:], []byte("obj"))
 		t := i
 		if n < 0 {
-			d.scanTrailers(b[t:], t)
+			d.scanTrailers(b, t)
 			break
 		}
 		at := i + n
@@ -659,7 +660,7 @@ func (d *doc) rebuild(password string) error {
 		if !ok {
 			continue
 		}
-		d.scanTrailers(b[t:start], t)
+		d.scanTrailers(b[:start], t)
 		if num > maxObject {
 			continue
 		}
@@ -769,15 +770,17 @@ func objectWithin(b []byte, i, end int) int {
 	}
 }
 
-// scanTrailers keeps the last trailer dictionary with a Root in the gap b between objects.
-func (d *doc) scanTrailers(b []byte, off int) {
-	for i := 0; ; {
-		n := bytes.Index(b[i:], []byte("trailer"))
-		if n < 0 {
-			return
+// scanTrailers keeps the last trailer dictionary with a Root in the gap between objects that
+// ends with b and starts at i.
+func (d *doc) scanTrailers(b []byte, i int) {
+	word := []byte("trailer")
+	n := bytes.Index(b[i:], word)
+	for n >= 0 {
+		i += n + len(word)
+		v := val{b: b, i: skipSpace(b, i)}
+		if n = bytes.Index(b[i:], word); n >= 0 {
+			v.b = b[:i+n]
 		}
-		i += n + len("trailer")
-		v := val{b: d.data, i: skipSpace(d.data, off+i)}
 		if v.isDict() && !v.raw("Root").isNull() {
 			d.trailer = v
 		}
