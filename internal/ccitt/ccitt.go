@@ -390,6 +390,9 @@ func (d *Decoder) row2D() (ok, same bool) {
 				}
 				a0 = min(a0+second, columns)
 				n = add(cur, n, a0)
+				if a0 == 0 && n == lead {
+					a0 = -1 // some encoders start rows with runs of no pixels
+				}
 				for ref[bi] <= a0 && ref[bi] < columns {
 					bi += 2
 				}

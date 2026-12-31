@@ -223,6 +223,9 @@ func encode(rows []byte, columns int, align bool, rng *rand.Rand) []byte {
 	above := make([]byte, stride)
 	for ; len(rows) > 0; rows = rows[stride:] {
 		row := rows[:stride]
+		if rng.IntN(20) == 0 {
+			w.put("001" + words[0][0] + words[1][0]) // some encoders start rows with runs of no pixels
+		}
 		for a0, color := -1, 0; a0 < columns; {
 			a1 := find(row, max(a0, 0), color^1)
 			b1 := a0 + 1
