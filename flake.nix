@@ -36,7 +36,7 @@
             hyperfine
             unzip
           ]
-          ++ lib.optionals stdenv.hostPlatform.isLinux [perf bubblewrap strace qemu-user];
+          ++ lib.optionals stdenv.hostPlatform.isLinux [perf bubblewrap strace qemu-user time];
       };
     });
 
