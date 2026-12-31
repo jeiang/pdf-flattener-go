@@ -828,6 +828,7 @@ func (d *doc) rebuild(password string) error {
 		if num >= len(d.xref) {
 			d.growXref(num + 1)
 		}
+		before := d.xref[num]
 		d.xref[num] = offsetEntry(start, gen)
 		v := all.at(skipNear(b, i))
 		if !v.isDict() {
@@ -836,6 +837,11 @@ func (d *doc) rebuild(password string) error {
 		end := skipValue(b, v.i)
 		if n := bytes.Index(b[v.i:end], []byte("endobj")); n >= 0 {
 			end = v.i + n // a damaged string can hide the end
+		}
+		i = max(i, end)
+		if before.kind() == entryOffset && string(b[end-2:end]) != ">>" && !hasAt(b, end, "endobj") {
+			d.xref[num] = before // this one is only a piece, which the next object cuts off
+			continue
 		}
 		v.end = end
 		kind := v.raw("Type").name()
@@ -849,7 +855,6 @@ func (d *doc) rebuild(password string) error {
 				d.trailer = v
 			}
 		}
-		i = max(i, end)
 		length := v.raw("Length")
 		if length.ref() != 0 {
 			length = val{} // the target may not be known yet

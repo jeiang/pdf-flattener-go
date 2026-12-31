@@ -855,6 +855,8 @@ func TestPageTrees(t *testing.T) {
 		{" 1", string(long[len(short):]), one},
 		// The last table is wrong, but about a new version of the page.
 		{" 6", update, one},
+		// The next object cuts off what would be a new version of the page.
+		{" 3", "3 0 obj<</MediaBox[0 0 7 9 0 obj<<>>endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
 		// A page has the number of the tree.
 		{" 2 3", "2 0 obj" + page(2) + "endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
 	} {
