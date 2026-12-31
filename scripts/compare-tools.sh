@@ -51,7 +51,7 @@ for class in "${classes[@]}"; do
   for tool in none pdfflatten "pdfflatten all cores" qpdf mutool-clean mutool-convert pdftocairo pdfcpu ghostscript; do
     cores=1
     [[ $tool == *cores ]] && cores=0-$(($(nproc) - 1))
-    line=$(taskset -c "$cores" bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind "$work" "$work" --setenv HOME /tmp \
+    line=$(taskset -c "$cores" bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind "$work" "$work" --setenv HOME /tmp --setenv TMPDIR /tmp --setenv TEMP /tmp \
       --unshare-all --die-with-parent bash "$work/loop.sh" "${tool%% *}" "$list" "$work" 2>&1 | tr '\n' ' ')
     printf '%s\t%s\t%s\n' "$class" "$tool" "$line"
   done

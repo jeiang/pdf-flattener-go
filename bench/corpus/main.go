@@ -222,6 +222,11 @@ func check(path string) (r result) {
 
 // sandboxed prepares an external program that can only read.
 func sandboxed(ctx context.Context, name string, args ...string) *exec.Cmd {
+	name, err := exec.LookPath(name) // which has no PATH
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	all := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
 	if home := os.Getenv("HOME"); home != "" {
 		all = append(all, "--tmpfs", filepath.Join(home, ".ssh"))
