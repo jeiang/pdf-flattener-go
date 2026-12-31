@@ -116,8 +116,9 @@ func (d *doc) stale(v, form val) bool {
 		if _, ok := d.rect(d.deref(form).raw("BBox")); !ok {
 			return true
 		}
-		data, _ := d.streamBytes(d.deref(form))
-		return len(bytes.TrimSpace(data)) == 0
+		empty := false
+		d.whileDecoded(d.deref(form), func(data []byte, _ error) { empty = len(bytes.TrimSpace(data)) == 0 })
+		return empty
 	case "Tx", "Ch":
 	default:
 		return false

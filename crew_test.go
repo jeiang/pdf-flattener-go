@@ -1,7 +1,9 @@
 package flatten
 
 import (
+	"bytes"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -86,4 +88,13 @@ func TestAttempt(t *testing.T) {
 		})
 	}
 	wg.Wait()
+
+	// Whoever reads a large stream has its part of the limit until that is done.
+	src := document(streamOf("/Filter/FlateDecode", pack(strings.Repeat(" ", usual+1))))
+	d = newDoc(src, d.limit)
+	d.whileDecoded(valueAt(src, bytes.Index(src, []byte("<<"))), func(data []byte, err error) {
+		if len(data) != usual+1 || d.large < len(data) {
+			t.Errorf("%d bytes and %v, with %d for all", len(data), err, d.large)
+		}
+	})
 }

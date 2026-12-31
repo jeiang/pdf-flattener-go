@@ -5,8 +5,6 @@ import (
 	"math"
 	"strconv"
 	"sync/atomic"
-
-	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
 // kind says how the keys of a dictionary are to be read. An object reached as two
@@ -211,16 +209,18 @@ func (w *walker) object(v val, k kind, r *rec) {
 				w.entry("/Resources", w.d.deref(w.d.form()["DR"]), kRes)
 			}
 		} else if hidden := w.d.hiddenProperties(h.val(h.res)); hidden != nil {
-			if data, err := w.d.streamBytes(v); tooLarge(err) {
-				w.d.kept.Add(1)
-			} else if data != nil {
-				s := settle(data, hidden, "")
-				pool.Put(data)
-				if s.data != nil {
-					w.made += len(s.data)
-					r.job = &job{d: w.d, raw: s.data}
-					return
+			var s settled
+			w.d.whileDecoded(v, func(data []byte, err error) {
+				if tooLarge(err) {
+					w.d.kept.Add(1)
+				} else {
+					s = settle(data, hidden, "")
 				}
+			})
+			if s.data != nil {
+				w.made += len(s.data)
+				r.job = &job{d: w.d, raw: s.data}
+				return
 			}
 		}
 		w.stream(raw, &h, k, r)

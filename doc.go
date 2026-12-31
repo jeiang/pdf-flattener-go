@@ -729,11 +729,27 @@ func skipEOL(b []byte, i int) int {
 // whose dictionary is v and which is no image, in a buffer the caller owns.
 func (d *doc) streamBytes(v val) (out []byte, err error) {
 	d.attempt(0, func(limit int) bool {
-		pool.Put(out)
-		out, err = d.decoded(v, limit)
-		return !tooLarge(err)
+		if out, err = d.decoded(v, limit); tooLarge(err) && limit < d.limit {
+			pool.Put(out)
+			return false
+		}
+		return true
 	})
 	return out, err
+}
+
+// whileDecoded calls f with what streamBytes would return, for f alone and until it returns. All
+// that time the data counts among the large streams, so f must not call attempt.
+func (d *doc) whileDecoded(v val, f func(data []byte, err error)) {
+	d.attempt(0, func(limit int) bool {
+		data, err := d.decoded(v, limit)
+		defer pool.Put(data)
+		if tooLarge(err) && limit < d.limit {
+			return false
+		}
+		f(data, err)
+		return true
+	})
 }
 
 // decoded does so with no more than limit bytes.
