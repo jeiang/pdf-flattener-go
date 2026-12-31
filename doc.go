@@ -131,7 +131,7 @@ func (d *doc) spend(n int) {
 
 // read counts the reading of n bytes of syntax if they are many, since much can lead there.
 func (d *doc) read(n int) {
-	if n > 1024 {
+	if n > 256 {
 		d.spend(n)
 	}
 }
@@ -355,10 +355,11 @@ func (d *doc) xrefAt(pos int) bool {
 		return false
 	}
 	i := skipSpace(d.data, pos)
-	if hasAt(d.data, i, "xref") {
-		return true
+	ok := hasAt(d.data, i, "xref")
+	if !ok {
+		_, _, i, ok = d.header(i)
 	}
-	_, _, _, ok := d.header(i)
+	d.read(i - pos) // which many tables can lead to
 	return ok
 }
 
@@ -372,7 +373,7 @@ func (d *doc) readSection(pos int) (val, bool) {
 		return d.readTable(i + 4)
 	}
 	_, _, i, _ = d.header(i)
-	v := valueAt(d.data, skipSpace(d.data, i))
+	v := val{src: &d.source, i: skipNear(d.data, i), end: len(d.data)}
 	return v, v.isDict() && d.readXrefStream(v)
 }
 
@@ -654,19 +655,24 @@ type endScan struct {
 	valid    bool
 }
 
-// find returns where the word next is in b from i on, or else the length of b.
-func (s *endScan) find(b []byte, i int, word string) int {
+// find returns where the word that s is for is next in the file from i on, or else its length.
+func (d *doc) find(s *endScan, i int, word string) int {
 	s.mu.Lock()
-	if s.valid && i >= s.from && i <= s.at {
-		at := s.at
-		s.mu.Unlock()
-		return at
-	}
+	from, at, valid := s.from, s.at, s.valid
 	s.mu.Unlock()
-	at := len(b)
-	if n := bytes.Index(b[i:], []byte(word)); n >= 0 {
-		at = i + n
+	end := len(d.data)
+	switch {
+	case !valid || i > at:
+		at = end
+	case i >= from:
+		return at
+	default: // from there on the last search has looked
+		end = min(from+len(word)-1, end)
 	}
+	if n := bytes.Index(d.data[i:end], []byte(word)); n >= 0 {
+		at, end = i+n, i+n
+	}
+	d.read((end - i) / 8) // which takes less time than most reading
 	s.mu.Lock()
 	s.from, s.at, s.valid = i, at, true
 	s.mu.Unlock()
@@ -681,9 +687,11 @@ func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
 		return nil, false
 	}
 	i += 6
+	start := i
 	for i < len(b) && b[i] == ' ' {
 		i++
 	}
+	d.read(i - start)
 	if i < len(b) && b[i] == '\r' {
 		i++
 	}
@@ -691,13 +699,15 @@ func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
 		i++
 	}
 	if n, ok := d.deref(length).integer(); ok && n >= 0 && n <= len(b)-i {
-		if j := skipEOL(b, i+n); len(b)-j >= 9 && string(b[j:j+9]) == "endstream" {
+		j := skipEOL(b, i+n)
+		d.read(j - i - n)
+		if len(b)-j >= 9 && string(b[j:j+9]) == "endstream" {
 			return b[i : i+n], true
 		}
 	}
-	e := d.scans[0].find(d.data, i, "endstream")
+	e := d.find(&d.scans[0], i, "endstream")
 	if e == len(b) {
-		e = d.scans[1].find(d.data, i, "endobj")
+		e = d.find(&d.scans[1], i, "endobj")
 	}
 	if e > i && b[e-1] == '\n' {
 		e--
@@ -728,6 +738,7 @@ func (d *doc) streamBytes(v val) (out []byte, err error) {
 
 // decoded does so with no more than limit bytes.
 func (d *doc) decoded(v val, limit int) ([]byte, error) {
+	d.spend(1000)
 	raw, ok := d.rawStream(v.buf(), skipValue(v.buf(), v.i), v.raw("Length"))
 	if !ok {
 		return nil, errNotStream
@@ -743,7 +754,7 @@ func (d *doc) decoded(v val, limit int) ([]byte, error) {
 	if owned {
 		pool.Put(raw)
 	}
-	d.spend(1000 + len(out))
+	d.spend(len(out))
 	return out, err
 }
 

@@ -107,20 +107,20 @@ func scanUint(b []byte, i int) (v, end int) {
 	return v, i
 }
 
-// scanRef reads "N G R" at i.
+// scanRef reads "N G R" at i. If that is not there, end is how far it looked.
 func scanRef(b []byte, i int) (num, end int, ok bool) {
 	num, j := scanUint(b, i)
 	if j == i || j >= len(b) || class[b[j]] != chSpace {
-		return 0, i, false
+		return 0, j, false
 	}
 	k := skipSpace(b, spaceEnd(b, j))
 	_, j = scanUint(b, k)
 	if j == k {
-		return 0, i, false
+		return 0, k, false
 	}
 	k = skipSpace(b, spaceEnd(b, j))
 	if k == j || !hasAt(b, k, "R") {
-		return 0, i, false
+		return 0, k, false
 	}
 	return num, k + 1, true
 }

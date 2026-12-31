@@ -68,6 +68,7 @@ type walker struct {
 	lost int     // drawn annotations with text that is not complete
 	made int     // bytes of stream data, in the input or not
 	held int     // bytes that the document knows of
+	from int     // size of what there was before the record in progress, and of what was counted of it
 }
 
 // jpxKeys says which entries of an image dictionary give way to new ones.
@@ -91,13 +92,25 @@ func (w *walker) reset(d *doc, mark []uint32, shared bool) {
 // weigh tells the document how much the walker holds, if that is over so many bytes more than
 // it knows of.
 func (w *walker) weigh(over int) {
-	n := len(w.out) + 12*len(w.refs) + 100*len(w.recs) + 1000*len(w.extras) + w.made
+	n := w.size() + 100*len(w.recs) + 1000*len(w.extras) + w.made
 	if n > w.held+over {
 		w.d.hold(n - w.held)
 		w.held = n
 	}
 	if len(w.out) > math.MaxUint32 {
 		panic(ErrTooLarge) // positions have 32 bits
+	}
+}
+
+// size is what the walker has written.
+func (w *walker) size() int { return len(w.out) + 12*len(w.refs) }
+
+// swell counts a record that becomes large while it is written, as nothing else does before the
+// end of it.
+func (w *walker) swell() {
+	if n := w.size() - w.from; n > 1<<20 {
+		w.d.spend(n)
+		w.from += n
 	}
 }
 
@@ -123,7 +136,7 @@ func (w *walker) claim(num uint32, k kind) {
 
 // begin opens a record at the end of the arena.
 func (w *walker) begin(num uint32, k kind) rec {
-	w.need = false
+	w.need, w.from = false, w.size()
 	return rec{num: num, kind: k, pos: uint32(len(w.out)), ref0: uint32(len(w.refs)), extra0: uint32(len(w.extras))}
 }
 
@@ -380,7 +393,7 @@ func (w *walker) entry(key string, v val, k kind) {
 	w.need = true
 	before := w.key
 	w.key = v.key
-	w.value(v.buf(), v.i, k, 1)
+	v.passed(w.value(v.buf(), v.i, k, 1))
 	w.key = before
 }
 
@@ -399,7 +412,10 @@ func (w *walker) property(b []byte, i, depth int) int {
 	return w.value(b, i, kAny, depth+1)
 }
 
-func (w *walker) null() { w.word("null") }
+func (w *walker) null() {
+	w.word("null")
+	w.swell()
+}
 
 func (w *walker) word(s string) {
 	if w.need {
@@ -416,6 +432,7 @@ func (w *walker) refer(num uint32, k kind) {
 	}
 	w.refs = append(w.refs, ref{uint32(len(w.out)), num, k})
 	w.need = true
+	w.swell()
 }
 
 // value copies the value at i and returns the position after it.

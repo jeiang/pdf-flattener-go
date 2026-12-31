@@ -511,6 +511,29 @@ func TestTooLarge(t *testing.T) {
 	lead := func(entry, value string) []byte {
 		return inStreams(0, "<</Type/Pages/Kids["+times("<</Annots[3 0 R]>>", 60)+"]>>", "<<"+entry+" 4 0 R"+shape, value)
 	}
+	// the same with 60 tables, each with another besides that starts where behind does
+	beside := func(behind string) []byte {
+		b := pages("", "")
+		at, prev := len(b), bytes.LastIndex(b, []byte("xref\n0 "))
+		b = append(b, behind...)
+		for range 60 {
+			next := len(b)
+			b = fmt.Appendf(b, "xref\n0 0\ntrailer<</Root 1 0 R/XRefStm %d/Prev %d>>\n", at, prev)
+			prev = next
+		}
+		return fmt.Appendf(b, "startxref\n%d\n%%%%EOF\n", prev)
+	}
+	// 1500 streams without a length and 1500 without an end, whose contents take turns
+	turns := "["
+	for i := range 1500 {
+		turns += fmt.Sprintf("%d 0 R %d 0 R ", 101+i, 1601+i)
+	}
+	endless := slices.Concat([]string{turns + "]"}, slices.Repeat([]string{"<<>>stream\nn\nendstream"}, 1500), slices.Repeat([]string{"<<>>stream\nn"}, 1500))
+	// a reference to a reference, and so on
+	chain := []string{"[" + times("102 0 R ", 100) + "]"}
+	for i := range 30 {
+		chain = append(chain, fmt.Sprintf("%d 0 R", 103+i))
+	}
 	// a megabyte in which an object has a comment in its header
 	commented := pages("", "/Annots 101 0 R", "    <</Subtype/Square/F 2>>", "["+times("100 0 R ", 40)+"]", "("+times("x", 1<<20)+")")
 	commented = bytes.Replace(commented, []byte("\n100 0 obj\n    "), []byte("\n100 %\n0 obj\n  "), 1)
@@ -557,7 +580,7 @@ func TestTooLarge(t *testing.T) {
 		"hidden annotations":          pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
 		"empty annotations":           pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
 		"a long name":                 lead("/Subtype", "/"+times("x", most)),
-		"a long number":               lead("/Subtype/Square/F", times("0", most)+"4"),
+		"a long number":               lead("/Subtype/Square/F", "-"+times("0", most)+"4"),
 		"a long text":                 lead("/Subtype/FreeText/DA", "("+times(" ", most)+")"),
 		"a long hexadecimal text":     lead("/Subtype/FreeText/DA", "<"+times(" ", most)+">"),
 		"a long array":                lead("/Subtype/Square/C", "["+times(" ", most)+"]"),
@@ -566,23 +589,86 @@ func TestTooLarge(t *testing.T) {
 		"what comes before an object": pages("", annots, times(" ", most)+"<</Subtype/Line"+shape),
 		"what comes before a member":  lead("/Subtype/Line/BS", times(" ", most)+"<<>>"),
 		"a header with a comment":     commented,
-		"look-ups":                    pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
-		"fields":                      document(append([]string{tree[0], "<</Type/Pages/Kids[" + times("<<>>", 59) + "<</Annots[" + widgets + "]>>]>>"}, fields...)...),
-		"options":                     pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 100)+"]"+shape, "("+times("t", 1000)+")"),
+		"space behind a number":       lead("/Subtype/Square/F", "4"+times(" ", most)+"x"),
+		"space before data":           pages("", annots, "<</Subtype/Stamp/AP<</N 101 0 R>>"+shape, "<</BBox[0 0 9 9]/Length 1>>stream"+times(" ", most)+"\nn\nendstream"),
+		"space behind data":           pages("", annots, "<</Subtype/Stamp/AP<</N 101 0 R>>"+shape, "<</BBox[0 0 9 9]/Length 1>>stream\nn"+times(" ", most)+"endstream"),
+		"space that pages inherit":    inStreams(0, "<</Type/Pages/Kids[<</Resources<<"+times(" ", most)+">>/Kids["+times("<<>>", 60)+"]>>]>>"),
+		"space in parameters": pages("", "/Contents 100 0 R", append([]string{list(102, 60), "<<" + times(" ", most) + ">>"},
+			slices.Repeat([]string{streamOf("/Filter/FlateDecode/DecodeParms 101 0 R", pack("n"))}, 60)...)...),
+		"space in front of a table": beside(times(" ", most)),
+		"a table that many share":   beside("999 0 obj<</Type/XRef/W[1 1 1]/Size 1/Length 3" + times(" ", most) + ">>stream\nabc\nendstream endobj\n"),
+		"streams without an end":    pages("", "/Contents 100 0 R", endless...),
+		"references to references":  pages("", annots, append([]string{"<</Subtype/Square/C 101 0 R" + shape}, chain...)...),
+		"what is no content":        pages("", annots+"/Contents 101 0 R", "<</Subtype/Square"+shape, "["+times("102 0 R ", 100)+"]", "<<>>"),
+		"items of a list box":       pages("", annots, "<</Subtype/Widget/FT/Ch/DA(/Helv .01 Tf)/Opt 101 0 R"+shape, "["+times("(a)", 60)+"]"),
+		"a text that has to fit":    lead("/Subtype/Widget/FT/Tx/Ff 4096/DA(/Helv 0 Tf)/V", "("+times("w ", 2500)+")"),
+		"fonts of an appearance": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/V(v)/AP<</N 101 0 R>>"+shape,
+			streamOf("/Subtype/Form/BBox[0 0 9 9]", times("/F 1 Tf ", 100))),
+		"look-ups": pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
+		"fields":   document(append([]string{tree[0], "<</Type/Pages/Kids[" + times("<<>>", 59) + "<</Annots[" + widgets + "]>>]>>"}, fields...)...),
+		"options":  pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 100)+"]"+shape, "("+times("t", 1000)+")"),
 		"appearances": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/AP<</N 101 0 R>>"+shape,
 			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack(times(" ", 1<<18)))),
 		"codes of a font": pages("/AcroForm<</DR<</Font<</F 101 0 R>>>>>>", annots, "<</Subtype/FreeText/DA(/F 9 Tf)/Contents(t)"+shape,
-			"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 102 0 R>>", streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))),
+			"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 102 0 R>>", streamOf("", times("1 beginbfrange <0000><0fff><0100> endbfrange ", 240))),
 		"codes of many fonts": padded(pages("/AcroForm<</DR<</Font "+named(110, 10)+">>>>", "/Annots"+list(100, 10), slices.Concat(comments,
 			slices.Repeat([]string{"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 120 0 R>>"}, 10), []string{streamOf("", "1 beginbfrange <0000><ffff><0100> endbfrange")})...)),
 		"layers":            pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 100 0 R", 600)+">>>>"),
 		"layers of a layer": pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 102 0 R", 60)+">>>>", "<</Type/OCMD/OCGs 103 0 R>>", "["+times("1 0 R ", 150)+"]"),
+		"usage of layers": pages("/OCProperties<</OCGs[]/D<</AS 100 0 R>>>>", "", "["+times("101 0 R ", 400)+"]",
+			"<</Event/Print/Category["+times("/P", 10)+"]/OCGs["+times("9 0 R ", 20)+"]>>"),
+		"expressions": pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 102 0 R", 5)+">>>>", "<</Type/OCMD/VE 103 0 R>>", "[/And 1 0 R 103 0 R 103 0 R]"),
 	} {
 		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages < 60 {
 			t.Errorf("%s: %+v, %v", what, r, err)
 		}
 		if _, r, err := Append(nil, src, Options{MaxStream: 1 << 20}); err != ErrTooLarge {
 			t.Errorf("%s, %d bytes: %+v, %v", what, len(src), r, err)
+		}
+	}
+	// Much memory must not go into something before that turns out to be too much.
+	one := func(page string, others ...string) []byte {
+		return inStreams(0, append([]string{"<</Type/Pages/Kids[<<" + page + ">>]>>"}, others...)...)
+	}
+	single := func(page string, others ...string) []byte {
+		return document(append([]string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]>>", "<</Parent 2 0 R" + page + ">>"}, others...)...)
+	}
+	const states = "/Resources<</ExtGState 3 0 R>>"
+	many := ""
+	for i := range 500 {
+		many += fmt.Sprintf("/P%d 101 0 R", i)
+	}
+	distinct := []byte("[")
+	for i := range 1 << 20 {
+		distinct = fmt.Appendf(distinct, "(%d)", i)
+	}
+	for what, c := range map[string]struct {
+		src []byte
+		max int
+	}{
+		"numbers":               {one("/Annots[3 0 R]", "<</Subtype/PolyLine/Vertices 4 0 R"+shape, "["+times("0 ", 4<<20)+"]"), 0},
+		"lines of a text":       {one("/Annots[3 0 R]", "<</Subtype/Widget/FT/Tx/Ff 4096/DA(/Helv .001 Tf)/V 4 0 R"+shape, "("+times("\n", 4<<20)+")"), 0},
+		"a stamp":               {one("/Annots[3 0 R]", "<</Subtype/Stamp/Name 4 0 R"+shape, "/"+times("x", 8<<20)), 0},
+		"options":               {one("/Annots[3 0 R]", "<</Subtype/Widget/FT/Ch/Opt 4 0 R"+shape, "["+times("(a)", 3<<20)+"]"), 0},
+		"numbers of options":    {one("/Annots[3 0 R]", "<</Subtype/Widget/FT/Ch/V(a)/Opt[(a)]/I 4 0 R"+shape, "["+times("0 ", 4<<20)+"]"), 0},
+		"references":            {one(states, "<</A["+times("9 0 R ", 2<<20)+"]>>"), 16 << 20},
+		"what is no value":      {one(states, "<</A["+times("x ", 6<<20)+"]>>"), 16 << 20},
+		"corners":               {pages("", annots, "<</Subtype/Squiggly/QuadPoints["+times("0 1 500 1 0 0 500 0 ", 2000)+"]"+shape), 1 << 20},
+		"a long name for forms": {pages("", "/Annots["+times("100 0 R ", 300)+"]/Resources<</XObject<</Flat"+times("_", 1e5)+" 101 0 R>>>>", "<</Subtype/Stamp/AP<</N 101 0 R>>"+shape, streamOf("/BBox[0 0 9 9]", "")), 1 << 20},
+		"names in parameters":   {pages("", "/Contents 100 0 R", streamOf("/Filter/What/DecodeParms<<"+many+">>", "x"), "/"+times("x", 1e5)), 1 << 20},
+		"text of a stream":      {single("/Annots[4 0 R]", "<</Subtype/Widget/FT/Tx/Ff 4096/DA(/Helv .001 Tf)/V 5 0 R"+shape, streamOf("/Filter/FlateDecode", pack(times("\n", 4<<20)))), 8 << 20},
+		"chosen options":        {one("/Annots[3 0 R]", "<</Subtype/Widget/FT/Ch/V 4 0 R"+shape, string(distinct)+"]"), 0},
+		"a text for many codes": {pages("/AcroForm<</DR<</Font<</F 101 0 R>>>>>>", annots, "<</Subtype/FreeText/DA(/F 9 Tf)/Contents(t)"+shape,
+			"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 102 0 R>>", streamOf("", "1 beginbfrange <0000><ffff><"+times("0020", 1<<16)+"> endbfrange")), 0},
+		"text that is shown": {pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/V(v)/AP<</N 101 0 R>>"+shape,
+			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack("/Helv 9 Tf("+times("x", 8<<20)+")Tj"))), 0},
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, _, err := Append(nil, c.src, Options{MaxStream: c.max})
+		runtime.ReadMemStats(&after)
+		if n := after.TotalAlloc - before.TotalAlloc; n > 1<<26 {
+			t.Errorf("%s: %d MB, %v", what, n>>20, err)
 		}
 	}
 	// Wherever a document is when it reaches the limit, that is an error.
@@ -605,7 +691,7 @@ func TestTooLarge(t *testing.T) {
 		t.Errorf("a palette for many colors: %+v, %v", r, err)
 	}
 	// What several goroutines ask for at once counts once.
-	fonts := []string{streamOf("", times("x", 1<<21)), streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))}
+	fonts := []string{streamOf("", times("x", 1<<21)), streamOf("", times("1 beginbfrange <0000><ffff><0100> endbfrange ", 15))}
 	fonts = append(fonts, slices.Repeat([]string{"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 101 0 R>>"}, 4)...)
 	for i := range 4 {
 		fonts = append(fonts, fmt.Sprintf("<</Subtype/FreeText/DA(/F%d 9 Tf)/Contents(t)", i)+shape)
@@ -667,6 +753,12 @@ func TestUnclosed(t *testing.T) {
 // TestProportion has a megabyte of what could be read from each place to the end, or to
 // something that is far away, before it is known not to matter.
 func TestProportion(t *testing.T) {
+	var refs []byte
+	for i := range 20000 {
+		refs = fmt.Appendf(refs, "%d 0 R ", 4+i)
+	}
+	endless := document(append([]string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]>>", "<</Contents[" + string(refs) + "]>>"},
+		slices.Repeat([]string{"<<>>stream\nq Q"}, 20000)...)...)
 	document := func(content, rest string) []byte {
 		return []byte("%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]>>endobj\n" +
 			"3 0 obj<</Type/Page/MediaBox[0 0 9 9]/Contents[4 0 R 4 0 R]/Annots[<</Subtype/Square/F 4/Rect[0 0 9 9]>>]>>endobj\n4 0 obj" + streamOf("", content) + "endobj\n" + rest + "\ntrailer<</Root 1 0 R>>")
@@ -677,6 +769,7 @@ func TestProportion(t *testing.T) {
 		"streams in comments":     document("", fill("%5 0 obj<<>>\n")),
 		"trailers in one comment": document("", fill("trailer%")),
 		"streams without an end":  document("", fill("5 0 obj<<>>stream\n")),
+		"contents without an end": endless,
 		"images without an end":   document(fill("xEI BI ID "), ""),
 	} {
 		start := time.Now()

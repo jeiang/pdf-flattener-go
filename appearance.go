@@ -25,6 +25,7 @@ type sketch struct {
 	state string     // graphics state that all of it is drawn in
 	faces []*face
 	lost  bool // some characters could not be shown
+	known int  // bytes of b that the document has counted
 }
 
 // sketch draws what the annotation a says it looks like.
@@ -112,6 +113,10 @@ func (s *sketch) op(name string, args ...float64) {
 		s.b = append(appendNumber(s.b, math.Round(f*1e4)/1e4), ' ')
 	}
 	s.b = append(append(s.b, name...), '\n')
+	if n := len(s.b) - s.known; n > 1<<16 { // or else it counts at the end
+		s.d.spend(2 * n) // since there are two of it when it has to move
+		s.known += n
+	}
 }
 
 // cover makes sure that p is inside the box.
@@ -166,8 +171,16 @@ func (p point) toward(q point) point {
 // turned returns p turned by a quarter to the left.
 func (p point) turned() point { return point{-p.y, p.x} }
 
+// mostValues is how many bytes of a text, numbers of a shape, or options of a field are read:
+// more than a page has room for.
+const mostValues = 1 << 18
+
+// numbers returns those in the array v.
 func (d *doc) numbers(v val) (all []float64) {
 	for e := range d.deref(v).elems() {
+		if len(all) == mostValues {
+			break
+		}
 		f, _ := d.deref(e).number()
 		all = append(all, max(-1e6, min(1e6, f)))
 	}
@@ -759,7 +772,7 @@ func (s *sketch) upright(degrees int, r [4]float64) [4]float64 {
 // stamp draws the name of a rubber stamp in a frame.
 func (s *sketch) stamp() {
 	name := string(s.d.get(s.v, "Name").name())
-	if name == "" {
+	if name == "" || len(name) > mostValues {
 		name = "Draft"
 	}
 	for _, group := range [...]string{"#D", "SB", "SH"} { // of the ones that come with Acrobat
@@ -876,13 +889,14 @@ func (s *sketch) bevel(b border, width, height float64) {
 // text returns what the text string or text stream v holds.
 func (d *doc) text(v val) (s string) {
 	if v.isDict() {
-		b, _ := d.streamBytes(v)
+		b, _ := d.decoded(v, mostValues)
 		s = decodeText(b)
 		pool.Put(b)
 	} else {
-		s = decodeText(d.textIn(v))
+		b := d.textIn(v)
+		s = decodeText(b[:min(len(b), mostValues)])
 	}
-	d.spend(16 + len(s))
+	d.spend(64 + len(s)) // which a list can have for each byte
 	return s
 }
 
@@ -904,20 +918,26 @@ func (s *sketch) value(text string, t style, r [4]float64, flags int) {
 	}
 }
 
-// options returns what the choice field v offers, which of it is chosen, and the text
-// of the choice.
+// options returns what the choice field v offers, which of it is chosen, in order, and the
+// text of the choice.
 func (d *doc) options(v val) (items []string, marked []int, text string) {
 	chosen := make(map[string]bool)
 	value := d.inherited(v, "V")
 	text = d.text(value)
 	if value.isArray() {
 		for e := range value.elems() {
+			if len(chosen) == mostValues {
+				break
+			}
 			chosen[d.text(d.deref(e))] = true
 		}
 	} else {
 		chosen[text] = true
 	}
 	for e := range d.inherited(v, "Opt").elems() {
+		if len(items) == mostValues {
+			break
+		}
 		e = d.deref(e)
 		export, shown := e, e
 		if e.isArray() {
@@ -929,8 +949,11 @@ func (d *doc) options(v val) (items []string, marked []int, text string) {
 		items = append(items, d.text(shown))
 	}
 	var index []int
+	seen := make([]bool, len(marked))
 	for e := range d.inherited(v, "I").elems() {
-		if i, ok := d.deref(e).integer(); ok && slices.Contains(marked, i) {
+		i, ok := d.deref(e).integer()
+		if at, chosen := slices.BinarySearch(marked, i); ok && chosen && !seen[at] {
+			seen[at] = true
 			index = append(index, i) // which tells apart those with the same value
 		}
 	}
@@ -943,6 +966,7 @@ func (d *doc) options(v val) (items []string, marked []int, text string) {
 	if len(marked) > 0 {
 		text = items[marked[0]]
 	}
+	slices.Sort(marked)
 	return items, marked, text
 }
 
@@ -962,7 +986,7 @@ func (s *sketch) choice(t style, r [4]float64, flags int) {
 	step := lineHeight * t.size
 	for i := max(0, top); i < len(items) && y > r[1]; i++ {
 		line := [4]float64{r[0], max(r[1], y-step), r[2], y}
-		if slices.Contains(marked, i) {
+		if _, chosen := slices.BinarySearch(marked, i); chosen {
 			s.op("rg", 0.6, 0.757, 0.855)
 			s.op("re", line[0], line[1], line[2]-line[0], line[3]-line[1])
 			s.op("f")

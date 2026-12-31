@@ -147,8 +147,11 @@ func withoutSpace(s string) string { return strings.Join(strings.Fields(s), "") 
 // shownText returns the text that a form shows, without spaces, and the codes it does
 // that with. ok is false if not all of it can be told.
 func (d *doc) shownText(form val) (text, codes string, ok bool) {
-	b, _ := d.streamBytes(form)
+	b, err := d.decoded(form, mostValues)
 	defer pool.Put(b)
+	if tooLarge(err) {
+		return "", "", false
+	}
 	var f *face
 	var out []rune
 	var raw []byte
@@ -157,6 +160,7 @@ func (d *doc) shownText(form val) (text, codes string, ok bool) {
 		case "Do":
 			return "", "", false
 		case "Tf":
+			d.spend(1000)
 			if o.args < 2 {
 				return "", "", false
 			}

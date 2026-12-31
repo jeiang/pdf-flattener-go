@@ -225,13 +225,17 @@ func (d *doc) get(v val, key string) val { return d.deref(v.raw(key)) }
 
 // deref follows references until it reaches a direct value.
 func (d *doc) deref(v val) val {
-	for range 32 {
+	for hops := range 32 {
 		if !isDigit(v.first()) {
 			return v
 		}
-		num, _, ok := scanRef(v.buf(), v.i)
+		num, end, ok := scanRef(v.buf(), v.i)
+		d.read(end - v.i)
 		if !ok {
 			return v
+		}
+		if hops > 0 {
+			d.spend(100)
 		}
 		v = d.object(num)
 	}

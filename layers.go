@@ -29,20 +29,16 @@ func (d *doc) loadLayers() {
 	if d.screen {
 		event = "View"
 	}
-	left := 1 << 20 // steps, for lists that name the same things over and over
 	for e := range d.get(config, "AS").elems() {
 		as := d.deref(e)
 		if string(d.get(as, "Event").name()) != event {
 			continue
 		}
 		for g := range d.get(as, "OCGs").elems() {
-			if left--; left < 0 {
-				break
-			}
 			usage := d.get(d.deref(g), "Usage")
 			said, hide := false, false
 			for c := range d.get(as, "Category").elems() {
-				left--
+				d.spend(50) // since the lists can name the same things over and over
 				category := string(d.deref(c).name())
 				switch string(d.get(d.get(usage, category), category+"State").name()) {
 				case "OFF":
@@ -78,7 +74,9 @@ func (d *doc) visible(v val) bool {
 	}
 	if e := d.get(m, "VE"); e.isArray() {
 		left := 1000
-		return d.express(e, &left)
+		shown := d.express(e, &left)
+		d.spend(10 * (1000 - max(left, 0)))
+		return shown
 	}
 	groups := m.raw("OCGs")
 	on, hidden := 0, 0
@@ -97,7 +95,7 @@ func (d *doc) visible(v val) bool {
 	} else {
 		count(groups)
 	}
-	if d.spend(10 * (on + hidden)); on+hidden == 0 {
+	if on+hidden == 0 {
 		return true
 	}
 	switch string(d.get(m, "P").name()) {

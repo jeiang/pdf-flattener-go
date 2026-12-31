@@ -26,7 +26,7 @@ func (w *walker) stream(raw []byte, h *held, k kind, r *rec) {
 		if c.n == 1 {
 			if p := c.f[0].parms; p.isDict() {
 				w.out = append(w.out, "/DecodeParms"...)
-				w.value(p.buf(), p.i, kAny, 1)
+				p.passed(w.value(p.buf(), p.i, kAny, 1))
 			}
 		}
 		r.data = raw
@@ -383,7 +383,9 @@ func (d *doc) appendOriginal(out []byte, c *chain) []byte {
 			if number {
 				out = strconv.AppendFloat(out, n, 'f', -1, 64)
 			} else {
-				out = append(out, v.buf()[v.i:regularEnd(v.buf(), v.i+1)]...)
+				end := regularEnd(v.buf(), v.i+1)
+				v.passed(end)
+				out = append(out, v.buf()[v.i:end]...)
 			}
 		}
 		out = append(out, ">>"...)

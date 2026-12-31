@@ -52,21 +52,20 @@ const (
 		"ĽľŃńŇňŐőŔŕŘřŚśŞşŤťŰűŪūŲųŮůŹźŻż"
 )
 
-var glyphs = sync.OnceValue(func() map[string]rune {
-	m := make(map[string]rune)
-	runes := []rune(glyphRunes)
+// glyphs returns both by the other.
+var glyphs = sync.OnceValues(func() (map[string]rune, map[rune]string) {
+	runes, names := make(map[string]rune), make(map[rune]string)
+	all := []rune(glyphRunes)
 	for i, name := range strings.Fields(glyphNames) {
-		m[name] = runes[i]
+		runes[name], names[all[i]] = all[i], name
 	}
-	return m
+	return runes, names
 })
 
 // glyphName returns the name of the glyph that shows r.
 func glyphName(r rune) string {
-	for name, g := range glyphs() {
-		if g == r {
-			return name
-		}
+	if _, names := glyphs(); names[r] != "" {
+		return names[r]
 	}
 	return fmt.Sprintf("uni%04X", r)
 }
@@ -76,8 +75,8 @@ func glyphNamed(name string) rune {
 	if len(name) == 1 {
 		return rune(name[0])
 	}
-	if r := glyphs()[name]; r != 0 {
-		return r
+	if runes, _ := glyphs(); runes[name] != 0 {
+		return runes[name]
 	}
 	if hex, ok := strings.CutPrefix(name, "uni"); ok && len(hex) == 4 {
 		r, _ := strconv.ParseUint(hex, 16, 16)
@@ -160,9 +159,10 @@ var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u
 
 // face is what has to be known of a font to lay out text in it.
 type face struct {
-	font    val    // its dictionary in the input, null for a standard font
-	base    string // name of that standard font
-	extra   []rune // characters it is made to have, at the codes from 1 on
+	font    val          // its dictionary in the input, null for a standard font
+	base    string       // name of that standard font
+	metrics *[224]uint16 // widths of that font from code 32 on, nil if all are the same
+	extra   []rune       // characters it is made to have, at the codes from 1 on
 	codes   map[rune]uint16
 	chars   map[uint16]rune
 	widths  map[uint16]float64 // in thousandths of the font size
@@ -184,38 +184,43 @@ func standardFace(name string) *face {
 	}
 	bold := has("Bold", "Bo", "BO", "BI")
 	italic := has("Italic", "It", "BI") || has("Oblique", "Ob", "BO")
-	f := &face{base: "Helvetica", other: 600}
-	style := map[[2]bool]string{{true, false}: "-Bold", {false, true}: "-Oblique", {true, true}: "-BoldOblique"}[[2]bool{bold, italic}]
-	metrics := &helvetica
-	if bold {
-		metrics = &helveticaBold
+	f := *winAnsi()
+	f.base, f.metrics = "Helvetica", &helvetica
+	style := ""
+	switch {
+	case bold && italic:
+		style, f.metrics = "-BoldOblique", &helveticaBold
+	case bold:
+		style, f.metrics = "-Bold", &helveticaBold
+	case italic:
+		style = "-Oblique"
 	}
 	switch {
 	case strings.Contains(name, "Cour") || strings.HasPrefix(name, "Co") && short != "":
-		f.base, metrics = "Courier", nil
+		f.base, f.metrics = "Courier", nil
 	case strings.Contains(name, "Times") || strings.HasPrefix(name, "Ti") && short != "":
 		f.base = "Times"
 		switch {
 		case bold && italic:
-			style, metrics = "-BoldItalic", &timesBoldItalic
+			style, f.metrics = "-BoldItalic", &timesBoldItalic
 		case bold:
-			metrics = &timesBold
+			f.metrics = &timesBold
 		case italic:
-			style, metrics = "-Italic", &timesItalic
+			style, f.metrics = "-Italic", &timesItalic
 		default:
-			style, metrics = "-Roman", &timesRoman
+			style, f.metrics = "-Roman", &timesRoman
 		}
 	}
 	f.base += style
-	f.index(encoding("WinAnsiEncoding"))
-	f.widths = make(map[uint16]float64, len(f.codes))
-	if metrics != nil {
-		for i, w := range metrics {
-			f.widths[uint16(i+' ')] = float64(w)
-		}
-	}
-	return f
+	return &f
 }
+
+// winAnsi returns what all standard fonts have in common.
+var winAnsi = sync.OnceValue(func() *face {
+	f := &face{other: 600}
+	f.index(encoding("WinAnsiEncoding"))
+	return f
+})
 
 // index notes the code of each character in t.
 func (f *face) index(t [256]rune) {
@@ -231,10 +236,8 @@ func (f *face) index(t [256]rune) {
 // use for the standard ones have more than those need to, so most of them will show.
 func (f *face) add(text string) {
 	for _, r := range text {
-		if _, ok := f.codes[r]; !ok && unicode.In(r, unicode.Latin, unicode.Greek, unicode.Cyrillic) && len(f.extra) < ' '-1 {
+		if _, ok := f.code(r); !ok && len(f.extra) < ' '-1 && unicode.In(r, unicode.Latin, unicode.Greek, unicode.Cyrillic) {
 			f.extra = append(f.extra, r)
-			c := uint16(len(f.extra))
-			f.codes[r], f.widths[c] = c, f.width(uint16(glyphName(r)[0])) // that of the letter without its accent
 		}
 	}
 }
@@ -384,9 +387,13 @@ func (f *face) readToUnicode(b []byte, left int) int {
 			lo, hi := args[0].text(), args[1].text()
 			if len(lo) == 2 && len(hi) == 2 {
 				first, last := binary.BigEndian.Uint16(lo), binary.BigEndian.Uint16(hi)
-				add := func(c uint16, to val, plus rune) {
-					if r := []rune(decodeText(append([]byte("\xfe\xff"), to.text()...))); len(r) == 1 {
-						f.codes[r[0]+plus], f.chars[c] = c, r[0]+plus
+				add := func(c uint16, to val, more int) {
+					r := []rune(decodeText(append([]byte("\xfe\xff"), to.text()...)))
+					for i := 0; i <= more && left > 0 && len(r) == 1; i++ {
+						f.codes[r[0]], f.chars[c] = c, r[0]
+						c++
+						r[0]++
+						left--
 					}
 				}
 				if to := args[2]; to.isArray() {
@@ -395,10 +402,7 @@ func (f *face) readToUnicode(b []byte, left int) int {
 						first++
 					}
 				} else {
-					for c := int(first); c <= int(last) && left > 0; c++ {
-						add(uint16(c), to, rune(c-int(first)))
-						left--
-					}
+					add(first, to, int(last)-int(first))
 				}
 			}
 			args = args[:0]
@@ -411,8 +415,11 @@ func (f *face) code(r rune) (uint16, bool) {
 	if f.unicode {
 		return uint16(r), r < 0xd800 || r >= 0xe000 && r < 0x10000
 	}
-	c, ok := f.codes[r]
-	return c, ok
+	if c, ok := f.codes[r]; ok {
+		return c, true
+	}
+	i := slices.Index(f.extra, r)
+	return uint16(i + 1), i >= 0
 }
 
 // decode returns the characters that codes show. ok is false if some are unknown.
@@ -437,8 +444,14 @@ func (f *face) decode(codes []byte) (text []rune, ok bool) {
 }
 
 func (f *face) width(c uint16) float64 {
+	if i := int(c) - 1; i >= 0 && i < len(f.extra) {
+		c = uint16(glyphName(f.extra[i])[0]) // the letter without its accent
+	}
 	if w, ok := f.widths[c]; ok {
 		return w
+	}
+	if i := int(c) - ' '; f.metrics != nil && i >= 0 && i < len(f.metrics) {
+		return float64(f.metrics[i])
 	}
 	return f.other
 }

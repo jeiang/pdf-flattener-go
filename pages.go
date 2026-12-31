@@ -328,6 +328,7 @@ func (w *walker) page(p *page, nodes []node) rec {
 	switch {
 	case len(forms) > 0:
 		prefix = freePrefix(d.get(d.deref(a.res), "XObject"))
+		d.spend(2 * len(forms) * len(prefix)) // which can be a long one
 		w.out = append(w.out, "/Resources"...)
 		w.resourcesWith(a.res, forms, prefix)
 	case !d.deref(a.res).isDict():
