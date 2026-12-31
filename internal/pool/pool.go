@@ -7,15 +7,19 @@ import (
 	"math/bits"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 )
 
 const (
-	least  = 10      // bytes of the smallest slices, as a power of two
-	most   = 1 << 26 // bytes of the largest ones that are kept, and of all together for each user
-	beyond = 4       // sizes further up from which a slice will do if there is none of the right one
-	fresh  = 1 << 26 // bytes of new memory until the shelves are searched for what nobody needs
-	large  = 1 << 20 // bytes of the smallest ones that are counted
+	least  = 10          // bytes of the smallest slices, as a power of two
+	most   = 1 << 26     // bytes of all large ones that are kept for each user, but for one larger than that
+	top    = 30          // bytes of the largest ones that are kept, as a power of two
+	beyond = 4           // sizes further up from which a slice will do if there is none of the right one
+	fresh  = 1 << 26     // bytes of new memory until the shelves are searched for what nobody needs
+	large  = 1 << 20     // bytes of the smallest ones that are counted
+	ample  = 1 << 24     // bytes from which on a slice grows faster
+	rest   = time.Second // from the last search on until one comes with the end of a user, too
 )
 
 // shelf has the free slices of one size.
@@ -28,10 +32,13 @@ type shelf struct {
 }
 
 var (
-	shelves [4*(26-3) + 8 + 1]shelf // by number
+	shelves [4*(top-3) + 8 + 1]shelf // by number, as size returns it
 	users   atomic.Int64
 	made    atomic.Int64 // bytes of new slices since the last call of trim
-	kept    atomic.Int64 // bytes of the large ones on all shelves
+	kept    atomic.Int64 // bytes of the large ones on all shelves, up to most each
+	huge    atomic.Int64 // how many there are with more than that
+	start   = time.Now()
+	trimmed atomic.Int64 // when trim was called last, in nanoseconds from start on
 )
 
 // size returns how many bytes the slices for n of them have, and the number of that size.
@@ -48,14 +55,22 @@ func size(n int) (room, number int) {
 func Use() (done func()) {
 	users.Add(1)
 	return func() {
-		if users.Add(-1) > 0 || checked {
+		if users.Add(-1) > 0 { // which may never end in a busy program
+			if last := trimmed.Load(); time.Since(start) > time.Duration(last)+rest {
+				trim(last)
+			}
+			return
+		}
+		if checked {
 			return
 		}
 		for i := range shelves {
 			s := &shelves[i]
 			s.mu.Lock()
 			for _, first := range s.free {
-				s.loose.Put(first)
+				if s.room <= most {
+					s.loose.Put(first)
+				}
 			}
 			count(-len(s.free), s.room)
 			clear(s.free)
@@ -65,11 +80,13 @@ func Use() (done func()) {
 	}
 }
 
-// trim leaves to the garbage collector what has not been used since the last call.
-func trim() {
-	if checked {
+// trim leaves to the garbage collector what has not been used since the last call, unless there
+// has been another one since then.
+func trim(last int64) {
+	if checked || !trimmed.CompareAndSwap(last, int64(time.Since(start))) {
 		return
 	}
+	made.Store(0)
 	for i := range shelves {
 		s := &shelves[i]
 		s.mu.Lock()
@@ -81,20 +98,24 @@ func trim() {
 	}
 }
 
-// count adds n slices of room bytes to what is on the shelves, and returns how much that is then.
-// Small ones do not count, since there are many and all of them together do not take much.
+// count adds n slices of room bytes to what is on the shelves, and returns for how many users that
+// is not too much then. Small ones do not count, since there are many and all of them together do
+// not take much.
 func count(n, room int) int {
-	if room < large {
+	switch {
+	case room < large:
 		return 0
+	case room > most:
+		return int(huge.Add(int64(n)))
 	}
-	return int(kept.Add(int64(n * room)))
+	return int((kept.Add(int64(n*room)) + most - 1) / most)
 }
 
 // Of returns an empty slice with room for at least n elements, in which there may be anything.
 func Of[T any](n int) []T {
 	each := int(unsafe.Sizeof(*new(T)))
 	room, number := size(n * each)
-	if room > most {
+	if number >= len(shelves) {
 		return make([]T, 0, n)
 	}
 	first, room := take(room, number)
@@ -103,7 +124,11 @@ func Of[T any](n int) []T {
 }
 
 func take(room, number int) (unsafe.Pointer, int) {
-	for i := number; i <= min(number+beyond, len(shelves)-1); i++ {
+	reach := beyond
+	if room > most {
+		reach = len(shelves) // there are few, and the garbage collector is too slow for them
+	}
+	for i := number; i <= min(number+reach, len(shelves)-1); i++ {
 		s := &shelves[i]
 		s.mu.Lock()
 		if last := len(s.free) - 1; last >= 0 {
@@ -120,9 +145,8 @@ func take(room, number int) (unsafe.Pointer, int) {
 	if first, _ := shelves[number].loose.Get().(unsafe.Pointer); first != nil {
 		return first, room
 	}
-	if made.Add(int64(room)) > fresh {
-		made.Store(0)
-		trim()
+	if last := trimmed.Load(); made.Add(int64(room)) > fresh {
+		trim(last)
 	}
 	return unsafe.Pointer(unsafe.SliceData(make([]uint64, room/8))), room
 }
@@ -132,17 +156,19 @@ func take(room, number int) (unsafe.Pointer, int) {
 func Put[T any](s []T) {
 	n := cap(s) * int(unsafe.Sizeof(*new(T)))
 	room, number := size(n)
-	if room != n || room > most {
+	if room != n || number >= len(shelves) {
 		return
 	}
 	first, to := unsafe.Pointer(unsafe.SliceData(s)), &shelves[number]
 	given(first, room)
 	n = int(users.Load())
 	if n == 0 && !checked {
-		to.loose.Put(first)
+		if room <= most {
+			to.loose.Put(first)
+		}
 		return
 	}
-	if count(1, room) > n*most && !checked {
+	if count(1, room) > n && !checked {
 		count(-1, room)
 		return
 	}
@@ -156,12 +182,17 @@ func Put[T any](s []T) {
 func More[T any](s []T, n int) []T { return MoreTo(s, n, math.MaxInt) }
 
 // MoreTo is like More, but does not make room for more than most elements in all beyond what n
-// asks for.
+// asks for. A large slice becomes four times as long, since there are two of it while it moves, and
+// memory that nobody has written to does not count.
 func MoreTo[T any](s []T, n, most int) []T {
 	if n <= cap(s)-len(s) {
 		return s
 	}
-	return move(s, max(len(s)+n, min(2*cap(s), most)))
+	by := 2
+	if cap(s)*int(unsafe.Sizeof(*new(T))) >= ample && most < math.MaxInt {
+		by = 4
+	}
+	return move(s, max(len(s)+n, min(by*cap(s), most)))
 }
 
 // Snug returns s in a slice that is not much larger, under the same condition as More.
