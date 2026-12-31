@@ -98,11 +98,12 @@ func (r *Reader) add(b *bandRows, first, n int) {
 	for range n {
 		r.jobs = append(r.jobs, job{row: b.cur}) // all of them, for settle to know
 	}
-	all := 0
+	all, work := 0, 60*n // nanoseconds
 	for i := range n {
 		j := &r.jobs[at+i]
 		b.describe(first+i, j)
 		all += j.w * j.h
+		work += j.w * j.h * j.passes
 		switch {
 		case j.passes > 0:
 			r.size += j.w * j.h
@@ -113,6 +114,7 @@ func (r *Reader) add(b *bandRows, first, n int) {
 		}
 	}
 	r.dec.left.Add(-int64(all))
+	r.dec.im.cs.extra.Add(int64(work))
 }
 
 // settle ends a round of jobs. After a panic, it tells the rows of what was not done, for

@@ -69,7 +69,6 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		r.job = &job{d: d, v: v, raw: raw, chain: c}
 		return
 	}
-	d.toil(im.Work)
 
 	space := v.raw("ColorSpace")
 	n, indexed := d.colorants(space)
@@ -95,6 +94,18 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 	if inData != 1 && inData != 2 || p.mask || !v.raw("SMask").isNull() {
 		p.alpha = nil
 	}
+	size := im.Width * im.Height * len(p.colors)
+	if len(p.colors) > len(im.Components) { // through a palette
+		p.memory += 2 * min(size, 128*im.Width*len(p.colors))
+		if size > max(d.limit, 256*len(raw)) || p.memory > max(d.limit, usual) {
+			r.job = &job{d: d, v: v, raw: raw, chain: c}
+			return
+		}
+	}
+	for _, s := range p.colors {
+		size += 3 << min(im.Components[s.Component].Depth, 15) // for the table that scales samples
+	}
+	d.toil(im.Work + size)
 	decode := d.get(v, "Decode")
 	lo, _ := d.deref(decode.elem(0)).number()
 	hi, _ := d.deref(decode.elem(1)).number()

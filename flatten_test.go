@@ -155,11 +155,20 @@ func jbig2Page(side uint32, flags string) string {
 	return long(0) + "\x30\x00\x01" + long(19, side, side, 0, 0) + flags + "\x00\x00"
 }
 
-// blankJPX returns a JPEG 2000 image without any data.
-func blankJPX(w, h, tile uint32) string {
+// codestream returns a JPEG 2000 image of square tiles, with its coding parameters and what
+// follows them.
+func codestream(w, h, tile uint32, coding, rest string) string {
 	return "\xff\x4f\xff\x51\x00\x29\x00\x00" + long(w, h, 0, 0, tile, tile, 0, 0) + "\x00\x01\x07\x01\x01" +
-		"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x00" + "\xff\x5c\x00\x05\x42\x48\x00" + "\xff\xd9"
+		"\xff\x5c\x00\x04\x40\xf0" + "\xff\x52" + coding + rest + "\xff\xd9"
 }
+
+// blankJPX returns one without any data.
+func blankJPX(w, h, tile uint32) string {
+	return codestream(w, h, tile, "\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x01", "")
+}
+
+// box returns one of those that can be around a codestream.
+func box(kind, body string) string { return long(uint32(8+len(body))) + kind + body }
 
 // widths returns those of the pages in what contents returns.
 func widths(contents string) (all string) {
@@ -224,7 +233,6 @@ func TestConversions(t *testing.T) {
 	const rows = "/Filter/FlateDecode/DecodeParms<</Predictor 15/BitsPerComponent 1/Columns 128>>>>\n"
 	above := strings.Repeat("\x02"+strings.Repeat("\x00", 16), 399)
 	// ISO 15444-1: 8 by 8 pixels of four components without data, of which a profile says that three are colors.
-	box := func(kind, body string) string { return long(uint32(8+len(body))) + kind + body }
 	jp2 := box("jp2h", box("colr", "\x02\x00\x00"+strings.Repeat("\x00", 16)+"RGB "+strings.Repeat("\x00", 112))) + box("jp2c",
 		"\xff\x4f\xff\x51\x00\x32\x00\x00"+long(8, 8, 0, 0, 8, 8, 0, 0)+"\x00\x04"+strings.Repeat("\x07\x01\x01", 4)+
 			"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x01"+"\xff\x5c\x00\x04\x40\x40"+"\xff\xd9")
@@ -291,6 +299,8 @@ func TestMaxStream(t *testing.T) {
 	io.WriteString(w, times(" ", 1500))
 	w.Close()
 	const image, sharing = "/Subtype/Image/Width 100/Height 100/ImageMask true", "/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>"
+	colored := "/ColorSpace[/DeviceN[" + times("/A", 32) + "]/DeviceGray 1 0 R]/Filter/JPXDecode"
+	palette := box("jp2h", box("pclr", "\x00\x02\x20"+times("\x0f", 32)+times("\x00", 128)))
 	for _, c := range []struct {
 		dict, data, shared string
 		err                error
@@ -312,6 +322,8 @@ func TestMaxStream(t *testing.T) {
 		{"/Filter[/FlateDecode/JPXDecode]", pack(blankJPX(8, 8, 8) + times(" ", 1500)), "", nil},
 		{"/Filter/JPXDecode", blankJPX(1400, 700, 1400), "", nil},
 		{"/Filter/JPXDecode", blankJPX(1<<16, 100, 1<<16) + times(" ", 30000), "", nil},
+		{colored, palette + box("jp2c", blankJPX(1024, 600, 1024)+times(" ", 3000)), "", nil},
+		{colored, palette + box("jp2c", blankJPX(270000, 1, 270000)+times(" ", 35000)), "", nil},
 	} {
 		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
 			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data), c.shared)
@@ -451,9 +463,27 @@ func TestTooLarge(t *testing.T) {
 	// place in it could be where the data goes on.
 	search := streamOf("/Filter[/FlateDecode/CCITTFaxDecode]/DecodeParms[null<</K -1/Columns 8/Rows 60000>>]",
 		pack(times(times(unhex("fcc71fe638ff31c7f98e3fcc71fe638ff31c7f98e3"), 50)+"\x00\x00", 60)))
-	// a JPEG 2000 image that has a precinct for each of its 256 x 256 samples
-	precincts := streamOf("/Subtype/Image/Filter/JPXDecode", unhex("ff4fff5100290000"+"00000100000001000000000000000000"+"00000100000001000000000000000000"+
-		"0001070101"+"ff52000d0100000100000404000000"+"ff5c0005424800"+"ff90000a0000000000000001"+"ff9300ffd9"))
+	// JPEG 2000 images, packed
+	jpx := func(n int, image string) []byte {
+		image = streamOf("/Subtype/Image/Filter[/FlateDecode/JPXDecode]", pack(image))
+		return pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(101, n)}, slices.Repeat([]string{image}, n)...)...)
+	}
+	part := func(tile int, packets string) string {
+		return "\xff\x90\x00\x0a" + string([]byte{byte(tile >> 8), byte(tile)}) + long(uint32(14+len(packets))) + "\x00\x01\xff\x93" + packets
+	}
+	tiles := ""
+	for i := range 256 {
+		tiles += part(i, "\x00")
+	}
+	// a thousand progressions: one that has no resolution, and one that goes by position
+	const none, position = "\x01\x00\xff\xff\x01\x01\x00", "\x00\x00\x00\x01\x01\x01\x03"
+	progressions := func(p string) string { return "\xff\x5f\x1b\x5a" + times(p, 1000) }
+	// 63 components of 15 bits, and one of 16
+	deep := strings.Replace(blankJPX(8, 8, 8), "\x00\x29\x00\x00", "\x00\xe6\x00\x00", 1)
+	deep = strings.Replace(deep, "\x00\x01\x07\x01\x01", "\x00\x40"+times("\x0e\x01\x01", 63)+"\x0f\x01\x01", 1)
+	deep = streamOf("/Subtype/Image/ColorSpace 101 0 R/Filter[/FlateDecode/JPXDecode]", pack(deep))
+	// what a precinct with one code-block has, whose 30 bit planes take ten bytes
+	const planes = "\xdf\xfb\x30\x28\x14\x00\x5c\xaf\xff\x7f\xe9\x89\x60\x8f"
 	hex := streamOf("/Filter[/CCITTFaxDecode/ASCIIHexDecode]/DecodeParms[<</K -1/Columns 8/Rows 1000000>>null]", "x")
 	const annots, layers = "/Annots[100 0 R]", "/OCProperties<</OCGs[100 0 R]/D<</OFF[100 0 R]>>>>"
 	const layer, shape = "<</Type/OCG/Name(n)>>", "/F 4/Rect[0 0 9 9]>>"
@@ -504,7 +534,14 @@ func TestTooLarge(t *testing.T) {
 		"what follows JPEG 2000 data":           trailing("/JPXDecode", "", blankJPX(8, 8, 8)),
 		"photographs that unpack":               trailing("/DCTDecode", "", ""),
 		"fax data that is searched for a start": pages("", "/Contents 100 0 R", search),
-		"precincts without data":                pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(101, 60)}, slices.Repeat([]string{precincts}, 60)...)...),
+		"precincts without data":                jpx(60, codestream(256, 256, 256, "\x00\x0d\x01\x00\x00\x01\x00\x00\x04\x04\x00\x01\x00", part(0, "\x00"))),
+		"precincts by position":                 jpx(60, codestream(16, 16, 16, "\x00\x0d\x01\x00\x00\x01\x00\x00\x04\x04\x00\x01\x00", progressions(position)+part(0, times("\x00", 256)))),
+		"progressions":                          jpx(60, codestream(16, 16, 1, "\x00\x0c\x00\x00\xff\xff\x00\x00\x04\x04\x00\x01", progressions(none)+tiles)),
+		"code-blocks without data":              jpx(60, codestream(1<<18, 1, 1<<18, "\x00\x0c\x00\x00\x00\x01\x00\x00\x00\x00\x00\x01", part(0, "\x00"))),
+		"code-blocks in many layers":            jpx(20, codestream(256, 256, 256, "\x00\x0c\x00\x00\x01\xf4\x00\x00\x00\x00\x00\x01", part(0, times("\x80", 500)))),
+		"bit planes":                            jpx(20, codestream(512, 512, 512, "\x00\x0d\x01\x00\x00\x01\x00\x00\x04\x04\x00\x01\x66", part(0, times(planes, 64)))),
+		"tables for samples": pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(102, 60), "[/DeviceN[" + times("/A", 64) + "]/DeviceGray 1 0 R]"},
+			slices.Repeat([]string{deep}, 60)...)...),
 		"what filters leave nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 100)},
 			slices.Repeat([]string{streamOf("/Filter[/FlateDecode/FlateDecode/ASCIIHexDecode]", pack(pack(times(" ", 1<<20))))}, 100)...)...),
 		"what the encoder leaves nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 80)},
@@ -560,6 +597,12 @@ func TestTooLarge(t *testing.T) {
 	src = padded(inStreams(0, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>"))
 	if _, r, err := Append(nil, src, Options{MaxStream: 1000}); err != nil || r.Pages != 2 {
 		t.Errorf("a large object stream: %+v, %v", r, err)
+	}
+	// A palette for more colors than an image can have does not get into the result.
+	src = pages("", "/Resources<</XObject<</I 100 0 R>>>>", streamOf("/Subtype/Image/ColorSpace[/DeviceN["+times("/A", 10000)+"]/DeviceGray 1 0 R]/Filter/JPXDecode",
+		box("jp2h", box("pclr", "\x01\x00\x01\x07"+times("\x00", 256))+box("cmap", times("\x00\x00\x01\x00", 10000)))+box("jp2c", blankJPX(8, 8, 8))))
+	if _, r, err := Append(nil, src, Options{MaxStream: 1 << 20}); err != nil || r.Unconverted != 0 {
+		t.Errorf("a palette for many colors: %+v, %v", r, err)
 	}
 	// What several goroutines ask for at once counts once.
 	fonts := []string{streamOf("", times("x", 1<<21)), streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))}

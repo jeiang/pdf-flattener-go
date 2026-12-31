@@ -14,7 +14,7 @@ import (
 const (
 	maxBlocks    = 1 << 24 // code-blocks in one tile
 	maxPrecincts = 1 << 18 // precincts beyond one for each byte of data, shared by the tiles
-	maxIdle      = 1 << 24 // packets to go over again, shared by the tiles
+	maxIdle      = 1 << 24 // see headerBits, beyond what the samples and the data of a tile allow; shared by the tiles
 	usualBlocks  = 1 << 14 // code-blocks that there is memory for from the start
 	keptBytes    = 1 << 20 // that a tile may have for the next image to use it
 )
@@ -305,6 +305,15 @@ type headerBits struct {
 	cur  byte
 	n    uint
 	over bool // read past the end
+	idle int  // how much longer to go over packets and code-blocks that have nothing new, in steps of 2 ns
+}
+
+// pass takes n steps from what is left for h to be idle.
+func (r *headerBits) pass(n int) error {
+	if r.idle -= n; r.idle < 0 {
+		return ErrTruncated
+	}
+	return nil
 }
 
 func (r *headerBits) bit() int {
@@ -449,6 +458,9 @@ func (t *tile) contributions(c *tileComp, g *grid, layer int, h *headerBits) boo
 		return true
 	}
 	blocks := t.blocks[g.blocks:][:nx*ny]
+	if h.pass(4*len(blocks)) != nil {
+		return false
+	}
 	inclusion, missing := t.nodes[g.inclusion:g.missing], t.nodes[g.missing:]
 	x, y := -1, 0
 	for i := range blocks {
@@ -511,9 +523,12 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 	share := float64(t.x1-t.x0) / float64(cs.x1-cs.x0) * float64(t.y1-t.y0) / float64(cs.y1-cs.y0)
 	most := len(t.data) + len(headers) + 1024 + int(share*maxPrecincts)
 	left := most
+	mostIdle := 64*(len(t.data)+len(headers)) + 1024 + int(share*maxIdle)
 	for i := range t.comps {
-		for r := range t.comps[i].res {
-			res := &t.comps[i].res[r]
+		c := &t.comps[i]
+		mostIdle += 4 * (c.x1 - c.x0) * (c.y1 - c.y0)
+		for r := range c.res {
+			res := &c.res[r]
 			if left -= res.nx * res.ny; left < 0 {
 				return ErrTooLarge
 			}
@@ -521,28 +536,19 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 			clear(res.precincts)
 		}
 	}
-	// Going over packets takes time also where an earlier progression had them.
-	mostIdle := 64*(len(t.data)+len(headers)) + 1024 + int(share*maxIdle)
-	idle := mostIdle
-	defer func() { cs.extra.Add(int64(150*(most-left) + 2*(mostIdle-idle))) }()
+	h := &headerBits{b: headers, idle: mostIdle}
+	defer func() { cs.extra.Add(int64(150*(most-left) + 2*(mostIdle-h.idle))) }()
 	if len(t.data) == 0 {
 		t.truncated = true
 		return nil
 	}
-	h := &headerBits{b: headers}
 	if len(headers) == 0 {
 		h.b = t.data
 	}
 	pos := 0
-	pass := func(n int) error {
-		if idle -= n; idle < 0 {
-			return ErrTruncated
-		}
-		return nil
-	}
 	take := func(c *tileComp, res *resolution, k, layer int) error {
 		if int(res.precincts[k].layer) != layer {
-			return pass(1)
+			return h.pass(1) // an earlier progression had it
 		}
 		if pos >= len(t.data) && len(headers) == 0 || h.pos >= len(h.b) {
 			return ErrTruncated
@@ -563,21 +569,25 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 			levels = max(levels, t.comps[i].levels+1)
 		}
 		v.res1 = min(v.res1, levels)
-		if err := t.progress(cs, v, pass, take); err != nil {
-			if err == ErrTruncated {
-				t.truncated = true
-				return nil
-			}
+		err := h.pass(16)
+		if err == nil && v.res0 < v.res1 {
+			err = t.progress(cs, v, h, take)
+		}
+		if err == ErrTruncated {
+			t.truncated = true
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (t *tile) progress(cs *codestream, v volume, pass func(n int) error, take func(c *tileComp, res *resolution, k, layer int) error) error {
+func (t *tile) progress(cs *codestream, v volume, h *headerBits, take func(c *tileComp, res *resolution, k, layer int) error) error {
 	// all takes a layer of every precinct of a resolution level.
 	all := func(r, layer int) error {
-		if err := pass(1 + max(0, v.comp1-v.comp0)); err != nil {
+		if err := h.pass(1 + max(0, v.comp1-v.comp0)); err != nil {
 			return err
 		}
 		for i := v.comp0; i < v.comp1; i++ {
@@ -629,10 +639,10 @@ func (t *tile) progress(cs *codestream, v volume, pass func(n int) error, take f
 			}
 		}
 	}
-	if err := pass(1 + len(steps)); err != nil {
+	if err := h.pass(32 * len(steps)); err != nil {
 		return err
 	}
-	slices.SortStableFunc(steps, func(a, b step) int {
+	slices.SortFunc(steps, func(a, b step) int {
 		byRes, byComp := cmp.Compare(a.r, b.r), cmp.Compare(a.comp, b.comp)
 		byPlace := cmp.Or(cmp.Compare(a.y, b.y), cmp.Compare(a.x, b.x))
 		switch v.order {

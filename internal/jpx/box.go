@@ -73,6 +73,7 @@ func (im *Image) Channels() (colors, opacity []Source) {
 			all = append(all, Source{Component: i})
 		}
 	}
+	all = all[:min(len(all), maxComponents)]
 	if c.Channels == nil {
 		return all, nil
 	}
@@ -223,7 +224,7 @@ func (c *Color) palette(b []byte) {
 	}
 	size := 0
 	for _, d := range b[:n] {
-		col := Column{Depth: int(d&0x7f) + 1, Signed: d&0x80 != 0, Values: make([]int32, p.Entries)}
+		col := Column{Depth: int(d&0x7f) + 1, Signed: d&0x80 != 0}
 		if col.Depth > 32 {
 			return
 		}
@@ -234,7 +235,7 @@ func (c *Color) palette(b []byte) {
 	if len(b) < size*p.Entries {
 		return
 	}
-	for i := range p.Entries {
+	for range p.Entries {
 		for k := range p.Columns {
 			col := &p.Columns[k]
 			v := uint32(0)
@@ -242,7 +243,7 @@ func (c *Color) palette(b []byte) {
 				v = v<<8 | uint32(b[0])
 				b = b[1:]
 			}
-			col.Values[i] = int32(v)
+			col.Values = append(col.Values, int32(v))
 		}
 	}
 	c.Palette = p
