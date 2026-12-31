@@ -62,6 +62,8 @@ type engine struct {
 	mark    []uint32
 	done    []pageRec
 	seq     []slot
+	parts   []part  // of seq
+	writers int     // goroutines for them
 	offs    []int64 // file position of each output object
 	failure atomic.Pointer[error]
 }
@@ -334,8 +336,8 @@ type part struct {
 	cost     int // estimated nanoseconds
 }
 
-// split cuts e.seq into parts and returns how many workers they are worth.
-func (e *engine) split() (parts []part, workers int) {
+// split cuts e.seq into parts and finds how many workers they are worth.
+func (e *engine) split() {
 	var p part
 	all := 0
 	spliced := 0
@@ -366,17 +368,16 @@ func (e *engine) split() (parts []part, workers int) {
 		if p.size+spliced >= partBytes || p.cost >= partCost || p.to-p.from >= partRecords || p.to == len(e.seq) {
 			all += p.cost
 			p.memory += p.size
-			parts = append(parts, p)
+			e.parts = append(e.parts, p)
 			p = part{from: p.to}
 			spliced = 0
 		}
 	}
-	workers = min(e.limit, 1+all/workerCost)
+	e.writers = min(e.limit, 1+all/workerCost)
 	if !divides {
-		workers = min(workers, len(parts))
+		e.writers = min(e.writers, len(e.parts))
 	}
-	makeBatches(images, workers)
-	return parts, workers
+	makeBatches(images, e.writers)
 }
 
 // order returns the numbers of parts in the order to render them in: within each run of n
@@ -417,11 +418,7 @@ type writer struct {
 
 // writeTo renders all objects and writes the complete file to out.
 func (e *engine) writeTo(out sink) error {
-	parts, workers := e.split()
-	return e.writeParts(out, parts, workers)
-}
-
-func (e *engine) writeParts(out sink, parts []part, workers int) error {
+	parts, workers := e.parts, e.writers
 	c := newCrew(workers)
 	ahead := windowPer * workers
 	o := &writer{e: e, out: out, parts: parts, pos: int64(len(header)), taken: make([]bool, len(parts)), room: roomPer * workers}
@@ -517,7 +514,7 @@ func grown(b []byte, n int) []byte {
 // appendTo renders all objects and appends the complete file to dst.
 func (e *engine) appendTo(dst []byte) ([]byte, error) {
 	base := len(dst)
-	parts, workers := e.split()
+	parts, workers := e.parts, e.writers
 	most := 0
 	for _, p := range parts {
 		most += p.memory
@@ -534,7 +531,7 @@ func (e *engine) appendTo(dst []byte) ([]byte, error) {
 		dst = grown(dst, total)
 		if workers > 1 {
 			m := memory{dst}
-			err := e.writeParts(&m, parts, workers)
+			err := e.writeTo(&m)
 			return m.b, err
 		}
 		c := chunk{buf: append(dst, header...), base: base}

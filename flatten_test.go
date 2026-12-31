@@ -351,8 +351,16 @@ func TestTooLarge(t *testing.T) {
 			t.Errorf("%s, %d bytes: %+v, %v", what, len(src), r, err)
 		}
 	}
+	// Wherever a document is when it reaches the limit, that is an error.
+	src := pages("", annots+"/Resources<</XObject<</I 101 0 R>>>>", "<</Subtype/Line/X("+times("x", 20000)+")"+shape,
+		streamOf("/Subtype/Image/Width 999/Height 999/Filter/JBIG2Decode/X("+times("x", 40000)+")", "x"))
+	for limit, err := 1, ErrTooLarge; err != nil; limit += 50000 {
+		if _, _, err = Append(nil, src, Options{MaxStream: limit}); err != nil && err != ErrTooLarge {
+			t.Fatalf("limit %d: %v", limit, err)
+		}
+	}
 	// The limit for a stream is not for those that hold the objects of the document.
-	src := inStreams(0, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>")
+	src = inStreams(0, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>")
 	if _, r, err := Append(nil, src, Options{MaxStream: 1000}); err != nil || r.Pages != 2 {
 		t.Errorf("a large object stream: %+v, %v", r, err)
 	}

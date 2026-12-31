@@ -100,24 +100,13 @@ const walkerKeeps = 4 << 20
 // run flattens src and has finish put the result where it belongs.
 func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	defer pool.Use()()
-	src = src[:len(src):len(src)]
 	limit := o.MaxStream
 	if limit <= 0 {
 		limit = 1 << 28
 	}
-	limit = min(limit, 1<<40)
-	d := &doc{data: src, limit: limit, screen: o.Screen}
+	d := &doc{data: src[:len(src):len(src)], limit: min(limit, 1<<40), screen: o.Screen}
 	defer d.release()
-	e := &engine{d: d}
-	var err error
-	e.parallel(1, func(int) { err = d.load(o.Password) })
-	if err == nil {
-		err = e.err()
-	}
-	if err != nil {
-		return Report{}, err
-	}
-	e.limit = runtime.GOMAXPROCS(0)
+	e := &engine{d: d, limit: runtime.GOMAXPROCS(0)}
 	if o.Workers > 0 {
 		e.limit = min(e.limit, o.Workers)
 	}
@@ -131,31 +120,15 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 			}
 		}
 	}()
-	for {
-		e.parallel(1, func(int) { e.collect(o.Password) })
-		if err := e.err(); err != nil {
-			return Report{}, err
-		}
-		if !d.broken.Load() || d.rebuilt {
-			break
-		}
-		// An object was not where the table says: start over with a table made
-		// from the objects themselves.
-		e.parallel(1, func(int) { err = d.rebuild(o.Password) })
-		if err == nil {
-			err = e.err()
-		}
-		if err != nil {
-			return Report{}, err
-		}
+	var err error
+	e.parallel(1, func(int) { err = e.plan(o.Password) })
+	if err == nil {
+		err = e.err()
 	}
-	if len(e.pages) == 0 {
-		return Report{}, ErrNoPages
+	if err == nil {
+		err = finish(e)
 	}
-	if err := e.assign(); err != nil {
-		return Report{}, err
-	}
-	if err := finish(e); err != nil {
+	if err != nil {
 		return Report{}, err
 	}
 	r := Report{Pages: len(e.pages), Objects: len(e.offs) - 1, Rebuilt: d.rebuilt, Decrypted: d.crypt != nil, Unconverted: int(d.kept.Load())}
@@ -163,6 +136,36 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 		r.Incomplete += w.lost
 	}
 	return r, nil
+}
+
+// plan does all that comes before the first stream is converted. Reading the document can panic,
+// so this is for parallel to call, like everything else that does it.
+func (e *engine) plan(password string) error {
+	if err := e.d.load(password); err != nil {
+		return err
+	}
+	for {
+		e.collect(password)
+		if err := e.err(); err != nil {
+			return err
+		}
+		if !e.d.broken.Load() || e.d.rebuilt {
+			break
+		}
+		// An object was not where the table says: start over with a table made
+		// from the objects themselves.
+		if err := e.d.rebuild(password); err != nil {
+			return err
+		}
+	}
+	if len(e.pages) == 0 {
+		return ErrNoPages
+	}
+	if err := e.assign(); err != nil {
+		return err
+	}
+	e.split()
+	return nil
 }
 
 // collect finds the pages and copies them with all they need.
