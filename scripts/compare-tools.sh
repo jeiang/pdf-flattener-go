@@ -4,7 +4,8 @@
 # `nix develop .#verify` opens, on a machine that does nothing else.
 #
 # Prints class, tool, seconds, seconds in user mode and in the kernel, documents that failed,
-# and MB written. The other programs run without network and can write only their results.
+# MB written, and the most MB of memory that a process held: the median and the largest. The
+# other programs run without network and can write only their results.
 set -uo pipefail
 
 usage="usage: compare-tools.sh CORPORA [class...]"
@@ -36,12 +37,14 @@ one() {
 export -f one
 export TIMEFORMAT='%R %U %S'
 bytes=0
+rm -f "$3/peaks"
 time while read -r f; do
   rm -f "$3/out.pdf"
-  timeout 120 bash -c 'one "$@"' _ "$1" "$f" "$3" > /dev/null 2>&1 || failed=$((failed + 1))
+  command time -q -a -o "$3/peaks" -f %M timeout 120 bash -c 'one "$@"' _ "$1" "$f" "$3" > /dev/null 2>&1 || failed=$((failed + 1))
   [ -e "$3/out.pdf" ] && bytes=$((bytes + $(stat -c %s "$3/out.pdf")))
 done < "$2"
-echo "$failed $((bytes / 1000000))" >&2
+mapfile -t kb < <(sort -n "$3/peaks")
+echo "$failed $((bytes / 1000000)) $((kb[${#kb[@]} / 2] / 1024)) $((kb[-1] / 1024))" >&2
 EOF
 
 cd "$corpora" || exit 1
