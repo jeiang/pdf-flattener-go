@@ -10,8 +10,9 @@ func space(c byte) bool {
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' || c == 0
 }
 
-// ASCII85 appends the decoded form of src to dst.
-func ASCII85(dst, src []byte) ([]byte, error) {
+// ASCII85 appends the decoded form of src to dst, up to limit bytes of it.
+func ASCII85(dst, src []byte, limit int) ([]byte, error) {
+	limit += len(dst)
 	i := 0
 	for i < len(src) && space(src[i]) {
 		i++
@@ -20,10 +21,13 @@ func ASCII85(dst, src []byte) ([]byte, error) {
 		i += 2
 	}
 	var group [5]byte
+	var err error
 	n := 0
-	for i < len(src) {
+read:
+	for i < len(src) && len(dst) <= limit {
 		if n == 0 {
-			for len(src)-i >= 5 {
+			dst = pool.MoreTo(dst, 8, limit+8)
+			for range min(len(src)-i, cap(dst)-len(dst)-4) / 5 { // which leaves room for one more group
 				a, b, c, d, e := src[i]-'!', src[i+1]-'!', src[i+2]-'!', src[i+3]-'!', src[i+4]-'!'
 				if a > 84 || b > 84 || c > 84 || d > 84 || e > 84 {
 					break
@@ -50,12 +54,16 @@ func ASCII85(dst, src []byte) ([]byte, error) {
 			dst = append(dst, 0, 0, 0, 0)
 		case space(c):
 		case c == '~':
-			return tail85(dst, group, n), nil
+			break read
 		default:
-			return tail85(dst, group, n), ErrCorrupt
+			err = ErrCorrupt
+			break read
 		}
 	}
-	return tail85(dst, group, n), nil
+	if dst = tail85(dst, group, n); len(dst) > limit {
+		return dst[:limit], ErrTooLarge
+	}
+	return dst, err
 }
 
 // tail85 decodes a final group of n characters into n-1 bytes.

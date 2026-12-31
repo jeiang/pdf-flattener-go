@@ -214,6 +214,7 @@ func TestUnconverted(t *testing.T) {
 		{"/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>", " and damaged", "/Filter/JBIG2Decode/DecodeParms<<>>>>\nshared and damaged"},
 		{"/Width 8/Height 8/Filter/JBIG2Decode", large, "/Width 8/Height 8/Filter/JBIG2Decode/DecodeParms<<>>>>\n" + large},
 		{"/Filter/RunLengthDecode", strings.Repeat("\x81a", 9), "/Filter/RunLengthDecode/DecodeParms<<>>>>\n" + strings.Repeat("\x81a", 9)},
+		{"/Filter/ASCII85Decode", strings.Repeat("z", 251), "/Filter/ASCII85Decode/DecodeParms<<>>>>\n" + strings.Repeat("z", 251)},
 		{"/Filter[" + strings.Repeat("/AHx", 9) + "]", "61>", "/Filter[/Unknown" + strings.Repeat("/AHx", 7) + "]/DecodeParms[" + strings.Repeat("<<>>", 8) + "]>>\n61>"},
 		{"/Width 8/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8>>", strings.Repeat("\xff", 200),
 			"/Width 8/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8>>>>\n" + strings.Repeat("\xff", 200)},

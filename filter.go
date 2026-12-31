@@ -222,7 +222,7 @@ func (d *doc) decodeOne(f filter, data []byte, v val, last bool, limit int, drai
 		early, ok := d.get(f.parms, "EarlyChange").integer()
 		return codec.LZW(pool.Get(size), data, !ok || early != 0, limit, drain)
 	case filterA85:
-		return codec.ASCII85(pool.Get(len(data)+8), data)
+		return codec.ASCII85(pool.Get(min(len(data), limit)+8), data, limit)
 	case filterHex:
 		return codec.Hex(pool.Get(len(data)/2+8), data)
 	case filterRun:

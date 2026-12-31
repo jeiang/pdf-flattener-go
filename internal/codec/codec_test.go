@@ -146,7 +146,7 @@ func TestDecoders(t *testing.T) {
 			e.Write(b)
 			e.Close()
 			return append(w.Bytes(), "~>"...)
-		}, func(dst, src []byte, _ int) ([]byte, error) { return ASCII85(dst, src) }},
+		}, ASCII85},
 		"hexadecimal": {func(b []byte) []byte { return append(hex.AppendEncode(nil, b), '>') },
 			func(dst, src []byte, _ int) ([]byte, error) { return Hex(dst, src) }},
 		"run lengths":         {runs, whole(RunLength)},
