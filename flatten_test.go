@@ -177,6 +177,11 @@ func TestConversions(t *testing.T) {
 	const image = "/Type/XObject/Subtype/Image/Width 128/Height 400/BitsPerComponent 1/ColorSpace/DeviceGray"
 	const rows = "/Filter/FlateDecode/DecodeParms<</Predictor 15/BitsPerComponent 1/Columns 128>>>>\n"
 	above := strings.Repeat("\x02"+strings.Repeat("\x00", 16), 399)
+	// ISO 15444-1: 8 by 8 pixels of four components without data, of which a profile says that three are colors.
+	box := func(kind, body string) string { return size(uint32(8+len(body))) + kind + body }
+	jp2 := box("jp2h", box("colr", "\x02\x00\x00"+strings.Repeat("\x00", 16)+"RGB "+strings.Repeat("\x00", 112))) + box("jp2c",
+		"\xff\x4f\xff\x51\x00\x32\x00\x00"+size(8, 8, 0, 0, 8, 8, 0, 0)+"\x00\x04"+strings.Repeat("\x07\x01\x01", 4)+
+			"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x01"+"\xff\x5c\x00\x04\x40\x40"+"\xff\xd9")
 	white := "\x01\xff\x01\xff" + strings.Repeat("\x00", 13) + above
 	black := "\x01\x00\xff\x01" + strings.Repeat("\x00", 13) + above
 
@@ -190,6 +195,8 @@ func TestConversions(t *testing.T) {
 		{"/Filter/LZWDecode", "\x80\x0b\x60\x50\x22\x0c\x0c\x85\x01", ">>\n-----A---B"},
 		{"/Filter[/AHx/RL]/DecodeParms[null null]", "00 41 80>", ">>\nA"},
 		{"/Filter[/ASCIIHexDecode/DCTDecode]", "FFD8FFD9>", "/Filter/DCTDecode>>\n\xff\xd8\xff\xd9"},
+		{"/Filter[/AHx/JPXDecode]", fmt.Sprintf("%x>", jp2), "/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode" +
+			"/DecodeParms<</Predictor 15/Colors 3/BitsPerComponent 8/Columns 8>>>>\n\x00" + strings.Repeat("\x80", 24) + strings.Repeat("\x02"+strings.Repeat("\x00", 24), 7)},
 	} {
 		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
 			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data))

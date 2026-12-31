@@ -43,19 +43,18 @@ type coded struct {
 func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 	d := w.d
 	p := &picture{limit: d.limit, mask: d.get(v, "ImageMask").boolean()}
-	var icc []byte
 	parse := func(limit int) error {
 		im, data, owned, err := d.parseJPX(raw, v, c, limit)
 		if err != nil {
 			return err
 		}
 		w.made += len(data) + im.Parsed
-		p.im, icc = im, im.Color.ICC
+		p.im = im
 		if p.memory = im.Memory; limit > usual {
 			p.memory = max(p.memory, limit)
 		}
 		if owned {
-			icc = bytes.Clone(icc)
+			im.Color.ICC = bytes.Clone(im.Color.ICC) // nothing else that is needed of im is part of data
 			pool.Put(data)
 			p.open = func() (*jpx.Image, []byte) {
 				im, data, _, _ := d.parseJPX(raw, v, c, limit)
@@ -130,10 +129,10 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		switch {
 		case !space.isNull():
 			w.value(space.b, space.i, kAny, 1)
-		case iccColorants(icc) == n:
+		case iccColorants(im.Color.ICC) == n:
 			head := strconv.AppendInt([]byte("<</N "), int64(n), 10)
 			w.out = append(w.out, "[/ICCBased"...)
-			w.extra(&job{d: d, raw: icc, tail: head})
+			w.extra(&job{d: d, raw: im.Color.ICC, tail: head})
 			w.out = append(w.out, ']')
 			w.need = false
 		case im.Color.Enum == 14:
