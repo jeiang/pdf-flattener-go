@@ -2,6 +2,7 @@ package flatten
 
 import (
 	"bytes"
+	"compress/lzw"
 	"compress/zlib"
 	"encoding/binary"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +33,34 @@ func document(objects ...string) []byte {
 func streamOf(dict, data string) string {
 	return fmt.Sprintf("<<%s/Length %d>>\nstream\n%s\nendstream", dict, len(data), data)
 }
+
+// pack returns s as Flate data.
+func pack(s string) string {
+	var b bytes.Buffer
+	w := zlib.NewWriter(&b)
+	io.WriteString(w, s)
+	w.Close()
+	return b.String()
+}
+
+// long returns numbers of 32 bits the way JBIG2 and JPEG 2000 have them.
+func long(v ...uint32) (s string) {
+	for _, v := range v {
+		s += string(binary.BigEndian.AppendUint32(nil, v))
+	}
+	return s
+}
+
+func unhex(s string) string {
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// symbol is a JBIG2 dictionary with one symbol of 40000 x 100 pixels.
+var symbol = unhex("000000000001000000002600010000000100000001f8000000c7c000137ebfe81030ffffffffffffffffffffffffff0040")
 
 // objects takes a result apart by its cross-reference table, which has to fit exactly.
 func objects(t *testing.T, b []byte) (all []string) {
@@ -165,22 +195,16 @@ func TestConversions(t *testing.T) {
 		b, _ := strconv.ParseUint(bits[:8], 2, 8)
 		fax += string([]byte{byte(b)})
 	}
-	size := func(v ...uint32) (s string) {
-		for _, v := range v {
-			s += string([]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
-		}
-		return s
-	}
 	// T.88: a page and a region coded like above, each behind the header of its segment.
-	jbig2 := size(0) + "\x30\x00\x01" + size(19) + size(128, 400, 0, 0) + "\x00\x00\x00" +
-		size(1) + "\x26\x00\x01" + size(uint32(18+len(fax))) + size(128, 400, 0, 0) + "\x00\x01" + fax
+	jbig2 := long(0) + "\x30\x00\x01" + long(19) + long(128, 400, 0, 0) + "\x00\x00\x00" +
+		long(1) + "\x26\x00\x01" + long(uint32(18+len(fax))) + long(128, 400, 0, 0) + "\x00\x01" + fax
 	const image = "/Type/XObject/Subtype/Image/Width 128/Height 400/BitsPerComponent 1/ColorSpace/DeviceGray"
 	const rows = "/Filter/FlateDecode/DecodeParms<</Predictor 15/BitsPerComponent 1/Columns 128>>>>\n"
 	above := strings.Repeat("\x02"+strings.Repeat("\x00", 16), 399)
 	// ISO 15444-1: 8 by 8 pixels of four components without data, of which a profile says that three are colors.
-	box := func(kind, body string) string { return size(uint32(8+len(body))) + kind + body }
+	box := func(kind, body string) string { return long(uint32(8+len(body))) + kind + body }
 	jp2 := box("jp2h", box("colr", "\x02\x00\x00"+strings.Repeat("\x00", 16)+"RGB "+strings.Repeat("\x00", 112))) + box("jp2c",
-		"\xff\x4f\xff\x51\x00\x32\x00\x00"+size(8, 8, 0, 0, 8, 8, 0, 0)+"\x00\x04"+strings.Repeat("\x07\x01\x01", 4)+
+		"\xff\x4f\xff\x51\x00\x32\x00\x00"+long(8, 8, 0, 0, 8, 8, 0, 0)+"\x00\x04"+strings.Repeat("\x07\x01\x01", 4)+
 			"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x01"+"\xff\x5c\x00\x04\x40\x40"+"\xff\xd9")
 	white := "\x01\xff\x01\xff" + strings.Repeat("\x00", 13) + above
 	black := "\x01\x00\xff\x01" + strings.Repeat("\x00", 13) + above
@@ -231,17 +255,94 @@ func TestUnconverted(t *testing.T) {
 	}
 }
 
+// TestMaxStream has data that takes more than a low limit somewhere on its way through the filters.
+// With a high one it is converted.
+func TestMaxStream(t *testing.T) {
+	const low, high = 1000, 64 << 20
+	times := strings.Repeat
+	var short bytes.Buffer
+	w := lzw.NewWriter(&short, lzw.MSB, 8)
+	io.WriteString(w, times(" ", 1500))
+	w.Close()
+	page := func(side uint32, flags string) string {
+		return long(1) + "\x30\x00\x01" + long(19, side, side, 0, 0) + flags + "\x00\x00"
+	}
+	blank := func(w, h, tile uint32) string { // a JPEG 2000 image without any data
+		return "\xff\x4f\xff\x51\x00\x29\x00\x00" + long(w, h, 0, 0, tile, tile, 0, 0) + "\x00\x01\x07\x01\x01" +
+			"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x00" + "\xff\x5c\x00\x05\x42\x48\x00" + "\xff\xd9"
+	}
+	const image, sharing = "/Subtype/Image/Width 100/Height 100/ImageMask true", "/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>"
+	for _, c := range []struct {
+		dict, data, shared string
+		err                error
+	}{
+		{"/Filter[/FlateDecode/AHx]", pack(times(" ", 1500)), "", nil},
+		{"/Filter[/BrotliDecode/AHx]", "\x1f\xdb\x05\xf8\x25\x6c\xc2\xb1\x40\xa0\x32", "", nil},
+		{"/Filter/LZWDecode/DecodeParms<</EarlyChange 0>>", short.String(), "", nil},
+		{"/Filter[/LZWDecode/AHx]/DecodeParms[<</EarlyChange 0>>]", short.String(), "", nil},
+		{"/Filter[/RunLengthDecode/AHx]", times("\x81 ", 12), "", nil},
+		{"/Filter[/ASCII85Decode/AHx]", times("z", 400), "", nil},
+		{"/Filter[/CCITTFaxDecode/AHx]/DecodeParms[<</K -1/Columns 8/BlackIs1 true>>]", times("\xff", 200), "", nil},
+		{"/Filter[/CCITTFaxDecode/AHx]/DecodeParms[<</K -1/Columns 8/Rows 1500/BlackIs1 true>>]", times("\xff", 200), "", nil},
+		{image + "/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 100>>", times("\xff", 13), "", nil},
+		{image + "/Filter/RunLengthDecode", times("\x81 ", 12), "", nil},
+		{"/Width 8/Height 8/Filter[/JBIG2Decode/AHx]", page(8, "\x04") + long(2) + "\x26\x00\x01" + long(18, 1<<16, 256, 0, 0) + "\x00\x01", "", nil},
+		{image + "/Filter/JBIG2Decode", page(8, "\x00"), "", nil},
+		{sharing, page(8, "\x00"), streamOf("", symbol), nil},
+		{sharing, page(8, "\x00"), streamOf("/Filter/FlateDecode", pack(long(0)+"\x3e\x00\x00"+long(1500)+times(" ", 1500))), ErrTooLarge},
+		{"/Filter[/FlateDecode/JPXDecode]", pack(blank(8, 8, 8) + times(" ", 1500)), "", nil},
+		{"/Filter/JPXDecode", blank(1400, 700, 1400), "", nil},
+		{"/Filter/JPXDecode", blank(1<<16, 100, 1<<16) + times(" ", 30000), "", nil},
+	} {
+		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
+			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data), c.shared)
+		if _, r, err := Append(nil, src, Options{MaxStream: low}); err != c.err || err == nil && r.Unconverted != 1 {
+			t.Errorf("%s, low limit: %+v, %v", c.dict, r, err)
+		}
+		if _, r, err := Append(nil, src, Options{MaxStream: high}); err != nil || r.Unconverted != 0 {
+			t.Errorf("%s, high limit: %+v, %v", c.dict, r, err)
+		}
+		// Between the two it has to ask for more, for all large streams to share the high one. LZW
+		// data goes through in pieces, and JPEG 2000 images take another way.
+		d := &doc{data: src, limit: high}
+		if err := d.load(""); err != nil {
+			t.Fatal(err)
+		}
+		v := d.object(4)
+		j := &job{d: d, v: v, raw: []byte(c.data), chain: d.filters(v)}
+		if last := j.chain.f[j.chain.n-1].id; last != filterLZW && last != filterJPX && j.try(new(scratch), nil, low) {
+			t.Errorf("%s takes more than it was given", c.dict)
+		}
+	}
+
+	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>"}
+	// Contents that are only read to find out how they end, one of them and all together.
+	for _, contents := range []string{"5 0 R", "[" + times("6 0 R ", 40) + "]"} {
+		src := document(append(tree, "<</Type/Page/Parent 2 0 R/Contents "+contents+"/Annots[4 0 R]>>", "<</Subtype/Square/F 4/Rect[0 0 9 9]>>",
+			streamOf("/Filter/FlateDecode", pack(times(" ", 1<<17))), streamOf("", times(" ", 900)))...)
+		if _, _, err := Append(nil, src, Options{MaxStream: low}); err != nil {
+			t.Errorf("contents %s: %v", contents, err)
+		}
+	}
+	// What the document consists of has limits that only the memory shows.
+	zeros := pack(times("\x00", 1<<26))
+	for dict, limit := range map[string]int{"/Type/XRef/W[1 0 0]/Size 1/Root 1 0 R": high, "/Type/ObjStm/N 1/First 9": low} {
+		src := document(append(tree, "<</Type/Page/Parent 2 0 R/Contents 4 0 R>>")...)
+		src = fmt.Appendf(src, "4 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF\n", streamOf(dict+"/Filter/FlateDecode", zeros), len(src))
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		Append(nil, src, Options{MaxStream: limit})
+		runtime.ReadMemStats(&after)
+		if n := after.TotalAlloc - before.TotalAlloc; n > 1<<26 {
+			t.Errorf("%s: %d MB", dict, n>>20)
+		}
+	}
+}
+
 // TestTooLarge has small documents that take a lot of memory, time, or space in the result,
 // because much of them unpacks to more, or leads to the same thing over and over.
 func TestTooLarge(t *testing.T) {
 	times := strings.Repeat
-	pack := func(s string) string {
-		var b bytes.Buffer
-		w := zlib.NewWriter(&b)
-		io.WriteString(w, s)
-		w.Close()
-		return b.String()
-	}
 	list := func(first, n int) string {
 		s := "["
 		for i := range n {
@@ -305,27 +406,19 @@ func TestTooLarge(t *testing.T) {
 	}
 	tables = fmt.Appendf(tables, "startxref\n%d\n%%%%EOF\n", at)
 
-	bin := func(s string) string {
-		b, err := hex.DecodeString(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	symbol := bin("000000000001000000002600010000000100000001f8000000c7c000137ebfe81030ffffffffffffffffffffffffff0040")
-	var images, symbols []string // each with a dictionary of one symbol of 40000 x 100 pixels
+	var images, symbols []string // each with a dictionary of its own
 	for i := range 60 {
 		images = append(images, streamOf(fmt.Sprintf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals %d 0 R>>", 161+i), "x"))
 		symbols = append(symbols, streamOf("", symbol))
 	}
 	// 1024 x 1024 white pixels, with one of the template away from its usual place
-	white := bin("000000003000010000001300000400000004000000000000000000000000" +
+	white := unhex("000000003000010000001300000400000004000000000000000000000000" +
 		"0000000126000100000023000004000000040000000000000000000000" + "04fffdff02fefefeac01ff7fff7fffffac")
 
 	// the same region for images to share
 	shared := streamOf("", "\x00\x00\x00\x01\x24\x00\x00"+white[37:])
 	// a JPEG 2000 image of 1400 x 700 samples without any data
-	blank := streamOf("/Subtype/Image/Filter/JPXDecode", bin("ff4fff5100290000"+"00000578000002bc0000000000000000"+"00000578000002bc0000000000000000"+
+	blank := streamOf("/Subtype/Image/Filter/JPXDecode", unhex("ff4fff5100290000"+"00000578000002bc0000000000000000"+"00000578000002bc0000000000000000"+
 		"0001070101"+"ff52000c00000001000004040000"+"ff5c0005424800"+"ffd9"))
 	named := func(first, n int) string {
 		s := "<<"

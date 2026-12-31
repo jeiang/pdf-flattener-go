@@ -1,6 +1,7 @@
 package flatten
 
 import (
+	"cmp"
 	"errors"
 	"sync"
 
@@ -366,7 +367,17 @@ func (d *doc) decodeJBIG2(parms val, data []byte, v val, limit int) ([]byte, err
 	if b == nil {
 		return nil, err
 	}
-	return b.Append(pool.Get((w+7)/8*h+8), w, h), err
+	out, tooMany := pixels(b, w, h, limit)
+	return out, cmp.Or(tooMany, err)
+}
+
+// pixels returns w x h pixels of b in a pooled buffer, unless they take more than limit bytes.
+func pixels(b *jbig2.Bitmap, w, h, limit int) ([]byte, error) {
+	size := (w + 7) / 8 * h
+	if size > limit {
+		return nil, jbig2.ErrTooLarge
+	}
+	return b.Append(pool.Get(size+8), w, h), nil
 }
 
 // bitmap decodes the JBIG2 image v and returns the size it should have. The bitmap can

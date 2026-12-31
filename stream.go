@@ -299,7 +299,8 @@ func (d *doc) recodeJBIG2(s *scratch, c *jbig2.Decoder, parms val, data []byte, 
 		}
 		pool.Put(out)
 	}
-	return b.Append(pool.Get(size*h+8), w, h), 0, nil
+	out, err = pixels(b, w, h, limit)
+	return out, 0, err
 }
 
 // appendRows describes an image that the encoder compressed, with filters for its rows

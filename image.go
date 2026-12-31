@@ -20,7 +20,7 @@ type picture struct {
 	im      *jpx.Image
 	open    func() (im *jpx.Image, data []byte) // has im anew if its data is not in memory, or nil
 	memory  int                                 // bytes that this or decoding im takes
-	limit   int                                 // for samples held in memory
+	limit   int                                 // for the samples that Flate gets
 	colors  []jpx.Source
 	alpha   []jpx.Source // the one that becomes a soft mask, if any
 	exact   bool         // samples are looked up or compared, so none may change
