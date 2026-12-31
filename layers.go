@@ -143,14 +143,17 @@ func (d *doc) express(v val, left *int) bool {
 }
 
 // hiddenProperties returns the names under which the resources res have layers that
-// are hidden.
-func (d *doc) hiddenProperties(res val) (names []string) {
+// are hidden, nil if there are none.
+func (d *doc) hiddenProperties(res val) (names map[string]bool) {
 	if d.off == nil {
 		return nil
 	}
 	for key, e := range d.get(d.deref(res), "Properties").entries() {
 		if !d.visible(e) {
-			names = append(names, string(decodeName(key)))
+			if names == nil {
+				names = make(map[string]bool)
+			}
+			names[string(decodeName(key))] = true
 		}
 	}
 	return names

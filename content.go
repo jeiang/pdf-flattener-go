@@ -2,7 +2,6 @@ package flatten
 
 import (
 	"bytes"
-	"slices"
 	"strconv"
 )
 
@@ -127,7 +126,7 @@ type settled struct {
 // only if there is some that depends on it.
 //
 // If there is something to change, the result begins with start.
-func settle(b []byte, hidden []string, start string) settled {
+func settle(b []byte, hidden map[string]bool, start string) settled {
 	e := editor{src: b, start: start}
 	var (
 		marks   []bool // for each open marked content whether it is a hidden layer
@@ -156,7 +155,7 @@ func settle(b []byte, hidden []string, start string) settled {
 		case "BMC", "BDC":
 			hide := false
 			if op == "BDC" && o.args == 2 && len(hidden) > 0 && hasAt(b, o.prev, "/OC") {
-				hide = slices.Contains(hidden, string(valueAt(b, o.last).name()))
+				hide = hidden[string(valueAt(b, o.last).name())]
 			}
 			marks = append(marks, hide)
 			if hide {
