@@ -26,6 +26,20 @@ func surveyWide(s *lines, words int, p *placement) bool {
 	return cpu.AVX2
 }
 
+// uniformAVX2 takes a multiple of four words.
+//
+//go:noescape
+func uniformAVX2(above *uint64, stride, words int) int
+
+// uniformWide returns how many of the first words behind a row are as busy says not to count,
+// and how many it looked at.
+func uniformWide(pix []uint64, stride int) (n, words int) {
+	if words = (len(pix) - stride) &^ 3; words <= 0 || !cpu.AVX2 {
+		return 0, 0
+	}
+	return uniformAVX2(&pix[0], stride, words), words
+}
+
 // surroundAVX2 writes up to 15 entries more.
 //
 //go:noescape

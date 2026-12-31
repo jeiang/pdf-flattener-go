@@ -46,7 +46,7 @@ func (d *Decoder) refine(b, ref *Bitmap, dx, dy int, m *mq.Decoder, cx []uint8, 
 	if b.W == 0 || b.H == 0 {
 		return
 	}
-	d.usually(b)
+	d.time += perPixel * b.W * b.H
 	d.unlist(ref)
 	if moved := r.template == 0 && r.at != nominalRefinement; moved || r.typical || b.W > mq.MaxRefined {
 		if d.slowly(b) {

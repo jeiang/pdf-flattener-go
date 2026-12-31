@@ -151,8 +151,10 @@ func (j *job) try(s *scratch, bits *jbig2.Decoder, limit int) bool {
 		var out []byte
 		var err error
 		if f.id == filterCCITT && c.n == 1 {
+			j.d.enter(f, data)
 			out, packed, err = j.d.recodeCCITT(s, f.parms, data, j.v, limit)
 		} else if f.id == filterJBIG2 && c.n == 1 {
+			j.d.enter(f, data)
 			out, packed, err = j.d.recodeJBIG2(s, bits, f.parms, data, j.v, limit)
 		} else if c.n > 1 || f.id == filterRun && j.d.bilevel(j.v) {
 			out, err = j.d.step(f, data, j.v, c.n == 1, limit, nil)
@@ -242,7 +244,7 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val, limit int) 
 	size := (p.Columns + 7) / 8
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
-	if !p.Fits(d.limit) || !c.Start(data, p, d.limit) {
+	if !p.Fits(d.limit) || !c.Start(data, p) {
 		out, err := d.decodeCCITT(parms, data, v, limit)
 		if tooLarge(err) {
 			pool.Put(out)
@@ -250,6 +252,7 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val, limit int) 
 		}
 		return out, 0, nil
 	}
+	defer func() { d.toil(c.Work) }()
 	var part ccitt.Part
 	parts := 0
 	next := func() flate.Sparse {
@@ -268,7 +271,7 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val, limit int) 
 		return nil, 0, ccitt.ErrTooLarge
 	}
 	if parts > 1 {
-		c.Start(data, p, d.limit)
+		c.Start(data, p)
 	}
 	if parts != 1 {
 		next()

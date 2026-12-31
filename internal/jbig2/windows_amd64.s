@@ -182,6 +182,35 @@ blank:
 	VZEROUPPER
 	RET
 
+// func uniformAVX2(above *uint64, stride, words int) int
+TEXT ·uniformAVX2(SB), NOSPLIT, $0-32
+	MOVQ     above+0(FP), SI
+	MOVQ     stride+8(FP), DX
+	MOVQ     words+16(FP), CX
+	LEAQ     (SI)(DX*8), DX
+	VPXOR    Y0, Y0, Y0
+	VPCMPEQQ Y1, Y1, Y1
+	VPXOR    Y2, Y2, Y2
+
+four:
+	SUBQ     $4, CX
+	VMOVDQU  (DX)(CX*8), Y3
+	VPCMPEQQ (SI)(CX*8), Y3, Y4
+	VPCMPEQQ Y0, Y3, Y5
+	VPCMPEQQ Y1, Y3, Y6
+	VPOR     Y5, Y6, Y5
+	VPAND    Y4, Y5, Y4
+	VPSUBQ   Y4, Y2, Y2
+	JNZ      four
+
+	VEXTRACTI128 $1, Y2, X3
+	VPADDQ       X3, X2, X2
+	VPSRLDQ      $8, X2, X3
+	VPADDQ       X3, X2, X2
+	VMOVQ        X2, ret+24(FP)
+	VZEROUPPER
+	RET
+
 // Which bytes of a word hold pixels x-1 to x+1, where the leftmost is that left of the
 // first, for 64 pixels.
 DATA near<>+0(SB)/8, $0x0706070607060706

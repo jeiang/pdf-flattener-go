@@ -272,10 +272,6 @@ func (d *Decoder) toil(start *image) int {
 	return d.time + start.work - d.work + 8*(start.slow-max(d.slow, 0))
 }
 
-// usually counts the pixels of b as decoded in the usual way. Most take less than a tenth of
-// a nanosecond, but those that are hard to skip up to two.
-func (d *Decoder) usually(b *Bitmap) { d.time += b.W * b.H / 4 }
-
 func (d *Decoder) result(num uint32) *result {
 	if r := d.results[num]; r != nil {
 		return r
@@ -346,9 +342,10 @@ func (d *Decoder) outline(w, h int) (*Bitmap, error) {
 		return nil, errCorrupt
 	}
 	stride := (w + 63) / 64
-	if d.area -= stride * h; d.area < 0 {
+	if d.area -= max(stride, 1) * h; d.area < 0 {
 		return nil, ErrTooLarge
 	}
+	d.time += h // without words, too
 	wider := max(stride-d.widest, 0)
 	d.charge(perBitmap + wider*perColumn)
 	d.widest += wider

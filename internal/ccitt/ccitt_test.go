@@ -359,9 +359,9 @@ func picture(rng *rand.Rand, columns, count int) []byte {
 	return rows
 }
 
-// all returns the parts that Next gives, or nil if Start refuses the data.
+// all returns the parts that Next gives, or nil if there are too many or Start refuses the data.
 func all(d *Decoder, src []byte, p Params, limit int) (parts []Part) {
-	if !d.Start(src, p, limit) {
+	if !p.Fits(limit) || !d.Start(src, p) {
 		return nil
 	}
 	for {

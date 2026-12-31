@@ -137,7 +137,7 @@ func main() {
 		measure("changes between rows", func(int) int {
 			for i := range list {
 				p := &list[i]
-				if d.Start(p.data, ccitt.Params{K: -1, Columns: p.w, Rows: p.h, BlackIs1: true}, limit) {
+				if d.Start(p.data, ccitt.Params{K: -1, Columns: p.w, Rows: p.h, BlackIs1: true}) {
 					for !d.Next().Last {
 					}
 				}

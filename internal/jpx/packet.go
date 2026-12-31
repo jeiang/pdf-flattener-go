@@ -509,7 +509,8 @@ type step struct {
 // (B.12). What cannot be read is left out.
 func (t *tile) packets(cs *codestream, headers []byte) error {
 	share := float64(t.x1-t.x0) / float64(cs.x1-cs.x0) * float64(t.y1-t.y0) / float64(cs.y1-cs.y0)
-	left := len(t.data) + len(headers) + 1024 + int(share*maxPrecincts)
+	most := len(t.data) + len(headers) + 1024 + int(share*maxPrecincts)
+	left := most
 	for i := range t.comps {
 		for r := range t.comps[i].res {
 			res := &t.comps[i].res[r]
@@ -520,6 +521,10 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 			clear(res.precincts)
 		}
 	}
+	// Going over packets takes time also where an earlier progression had them.
+	mostIdle := 64*(len(t.data)+len(headers)) + 1024 + int(share*maxIdle)
+	idle := mostIdle
+	defer func() { cs.extra.Add(int64(150*(most-left) + 2*(mostIdle-idle))) }()
 	if len(t.data) == 0 {
 		t.truncated = true
 		return nil
@@ -529,8 +534,6 @@ func (t *tile) packets(cs *codestream, headers []byte) error {
 		h.b = t.data
 	}
 	pos := 0
-	// Going over packets takes time also where an earlier progression had them.
-	idle := 64*(len(t.data)+len(headers)) + 1024 + int(share*maxIdle)
 	pass := func(n int) error {
 		if idle -= n; idle < 0 {
 			return ErrTruncated

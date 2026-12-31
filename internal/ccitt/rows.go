@@ -73,11 +73,12 @@ const (
 
 // Start prepares Next for Group 4 data. It reports whether Next can deal with it, which
 // it can unless the number of rows is unknown or they are very wide.
-func (d *Decoder) Start(src []byte, p Params, limit int) bool {
+func (d *Decoder) Start(src []byte, p Params) bool {
 	stride := (p.Columns + 7) / 8
-	if p.K >= 0 || p.Columns <= 0 || p.Columns > widest || p.Rows <= 0 || p.Rows > limit/stride {
+	if p.K >= 0 || p.Columns <= 0 || p.Columns > widest || p.Rows <= 0 {
 		return false
 	}
+	d.Work = 16 * p.Rows // even those that are not in the data
 	d.reset(src, p)
 	if d.list == nil {
 		d.list = new(list)

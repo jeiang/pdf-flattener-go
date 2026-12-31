@@ -309,7 +309,8 @@ func (p *picture) palette() (table []byte) {
 func (p *picture) deliver(j *job, s *scratch) {
 	p.once.Do(func() {
 		j.d.attempt(p.memory, func(int) bool {
-			p.convert(s)
+			im := p.convert(s)
+			j.d.toil(im.Extra())
 			return true
 		})
 	})
@@ -323,7 +324,7 @@ func (p *picture) deliver(j *job, s *scratch) {
 	c.data = nil
 }
 
-func (p *picture) convert(s *scratch) {
+func (p *picture) convert(s *scratch) *jpx.Image {
 	if p.open != nil {
 		im, data := p.open()
 		defer pool.Put(data)
@@ -332,7 +333,9 @@ func (p *picture) convert(s *scratch) {
 	if p.exact || !p.inOrder() || max(p.im.Width, p.im.Height) > jpeg.MaxSize || !p.toJPEG(s) {
 		p.toFlate(s)
 	}
+	im := p.im
 	p.im = nil
+	return im
 }
 
 // slab returns how many rows to convert at a time, for many cores to have something to do.

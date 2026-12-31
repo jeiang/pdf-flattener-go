@@ -497,6 +497,11 @@ func words(v ...uint32) (b []byte) {
 // sized returns the first fields of a region.
 func sized(w, h uint32) []byte { return append(words(w, h, 0, 0), 0) }
 
+// whole returns a page with one region, which can become a list.
+func whole(w, h uint32, data []byte) []byte {
+	return append(segmentOf(0, 48, nil, append(words(w, h, 0, 0), 0, 0, 0)), segmentOf(1, 38, nil, append(sized(w, h), data...))...)
+}
+
 // zeros is arithmetic code for as many of them as anybody asks for.
 var zeros = append([]byte{0xff, 0xac}, make([]byte, 100<<10)...)
 
@@ -510,6 +515,12 @@ func TestMemory(t *testing.T) {
 	table := slices.Concat([]byte{0}, words(1<<31, 1<<31-1), make([]byte, 1<<20))
 	// 32 symbols of 1024 x 1024 pixels: their size in the codes of standard tables, then a bit for each white row
 	symbols := slices.Concat([]byte{0, 1}, words(32, 32, 0xf800001d, 0xa7c00000, 0x76a00000, 0x3f9c00), bytes.Repeat([]byte{0xff}, 128))
+	noise := append([]byte{0, 3, 0xff, 0xfd, 0xff, 2, 0xfe, 0xfe, 0xfe}, make([]byte, 1<<20)...)
+	rand.New(rand.NewSource(1)).Read(noise[9:])
+	dots := &Bitmap{W: 2048, H: 6000, stride: 32, pix: make([]uint64, 32*6000)} // in the first quarter
+	for i := range 32 * 1500 {
+		dots.pix[i] = 0x5555555555555555 << (i / 32 % 2)
+	}
 	for name, data := range map[string][]byte{
 		"contexts for later":     bytes.Repeat(segmentOf(1, 0, nil, slices.Concat([]byte{0x0e, 0, 0, 0}, words(0, 0))), 30000),
 		"symbols without pixels": segmentOf(1, 0, nil, slices.Concat([]byte{0x0c, 0, 0, 0}, words(0, 512*100<<10), zeros)),
@@ -522,6 +533,8 @@ func TestMemory(t *testing.T) {
 		"symbols of 4 MB":        segmentOf(1, 0, nil, symbols),
 		"a dictionary of others": slices.Concat(segmentOf(1, 0, nil, dataOf(file, 0)), segmentOf(2, 0, bytes.Repeat([]byte{1}, 1<<20), slices.Concat([]byte{0, 1}, words(0, 0)))),
 		"rows from fax codes":    segmentOf(1, 36, nil, slices.Concat(sized(2048, 2400), []byte{1}, bytes.Repeat([]byte{0xff}, 300))),
+		"a long list":            whole(2048, 1<<14, noise),
+		"a list of tiny data":    whole(2048, 6000, append(noise[:9:9], encodeGeneric(dots)...)),
 	} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -552,6 +565,7 @@ func TestWork(t *testing.T) {
 			segmentOf(2, 22, []byte{1}, slices.Concat(sized(64, 64), []byte{1}, words(1<<13, 1<<13, 0, 0, 0))))},
 		"a large letter over and over": {1 << 20, slices.Concat(letter, page, text)},
 		"letters that do not exist":    {1 << 20, slices.Concat(none, page, endless)},
+		"rows without a width":         {1 << 20, segmentOf(1, 36, nil, slices.Concat(sized(0, 1<<26), []byte{6, 2, 0xff}, zeros))},
 		"pixels one at a time":         {64 << 20, segmentOf(1, 36, nil, slices.Concat(sized(1<<14, 1<<14+1), []byte{4, 5, 0xff}, zeros))},
 	} {
 		start := time.Now()
@@ -568,6 +582,40 @@ func TestWork(t *testing.T) {
 		start := time.Now()
 		if _, err := new(Decoder).Decode(data, nil, 64, 64, 1<<20); err != errCorrupt || time.Since(start) > 5*time.Second {
 			t.Errorf("%s: %v after %v", name, err, time.Since(start))
+		}
+	}
+}
+
+// TestWorkCounts checks that Work tells of what takes long, however little data it comes from,
+// but not of blank areas.
+func TestWorkCounts(t *testing.T) {
+	usual := []byte{0, 3, 0xff, 0xfd, 0xff, 2, 0xfe, 0xfe, 0xfe}
+	blank := append(usual, encodeGeneric(&Bitmap{W: 1024, H: 1024, stride: 16, pix: make([]uint64, 1<<14)})...)
+	noise := append(usual, make([]byte, 1<<18)...)
+	rand.New(rand.NewSource(1)).Read(noise[len(usual):])
+	quarter := &Bitmap{W: 1024, H: 1024, stride: 16, pix: make([]uint64, 1<<14)}
+	for i := range 1 << 12 {
+		quarter.pix[i] = binary.BigEndian.Uint64(noise[8*i:])
+	}
+	region := func(w, h uint32, data []byte) []byte { return segmentOf(1, 36, nil, append(sized(w, h), data...)) }
+	for _, lists := range []bool{false, true} {
+		useLists(t, lists)
+		for name, c := range map[string]struct {
+			data        []byte
+			least, most int
+		}{
+			"blank":           {whole(1024, 1024, blank), 0, 200000},
+			"noise":           {whole(1024, 1024, noise), 3e6, 1e7},
+			"a quarter noise": {whole(1024, 1024, append(usual, encodeGeneric(quarter)...)), 1e6, 2e6},
+			"narrow":          {region(64, 1<<14, blank), 4e6, 1e7},
+			"without a width": {bytes.Repeat(region(0, 1<<16, blank), 30), 1.9e6, 1e7},
+			"in fax codes":    {region(8, 1<<19, []byte{1, 0xff}), 2e6, 1e7},
+			"refined":         {append(region(32, 1<<14, blank), segmentOf(2, 40, []byte{1}, slices.Concat(sized(32, 1<<14), []byte{1}, zeros))...), 4e6, 1e7},
+		} {
+			d := new(Decoder)
+			if _, err := d.Decode(c.data, nil, 64, 64, 16<<20); d.Work < c.least || d.Work > c.most {
+				t.Errorf("%s: %d, %v", name, d.Work, err)
+			}
 		}
 	}
 }

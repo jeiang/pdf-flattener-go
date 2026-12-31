@@ -33,10 +33,13 @@ const (
 	leastBlank = 6       // blank rows that search goes on behind
 	proof      = 1 << 14 // bits that hardly make sense by chance
 	trials     = 64      // how often search may read as much as there is
+	mostTrial  = 1 << 28 // bits that it may read for one image, which takes about two seconds
 )
 
 // Decoder holds buffers that decoding reuses. The zero value is ready.
 type Decoder struct {
+	Work int // about how many nanoseconds the last image took, besides some for each byte of its data
+
 	src []byte
 	pos int
 	buf uint64 // unread bits, highest first
@@ -72,8 +75,8 @@ type Decoder struct {
 
 // reset prepares for the rows in src.
 func (d *Decoder) reset(src []byte, p Params) {
-	*d = Decoder{src: src, columns: int32(p.Columns), ref: d.ref, cur: d.cur, row: d.row, list: d.list}
-	d.align, d.trial = p.ByteAlign, 8*trials*len(src)
+	*d = Decoder{Work: d.Work, src: src, columns: int32(p.Columns), ref: d.ref, cur: d.cur, row: d.row, list: d.list}
+	d.align, d.trial = p.ByteAlign, min(8*trials*len(src), mostTrial)
 	size := p.Columns + lead + padding
 	if cap(d.ref) < size {
 		// The vector code tells colors by the address, for which Go aligns these to 8 bytes.
@@ -142,6 +145,7 @@ func (p Params) Fits(limit int) bool {
 // It returns the position in src after the last row. When the data ends before
 // p.Rows rows, the missing ones are white.
 func (d *Decoder) Decode(dst, src []byte, p Params, limit int) (out []byte, used int, err error) {
+	d.Work = 0
 	if !p.Fits(limit) {
 		return dst, 0, ErrCorrupt
 	}
@@ -174,6 +178,7 @@ func (d *Decoder) decode(dst, src []byte, p Params, limit, way int) (out []byte,
 		white = 0
 	}
 	start := len(dst)
+	defer func() { d.Work += 4 * (len(out) - start) }()
 	dst = pool.More(dst, p.Rows*stride+8*len(d.row)+8)
 	most := p.Rows
 	if most == 0 {
@@ -590,7 +595,11 @@ func (d *Decoder) seek(at int) {
 // before it, otherwise 0.
 func (d *Decoder) try(at, left int) int {
 	d.seek(at)
-	defer func() { d.trial -= 8*d.pos - int(d.n) - at }()
+	defer func() {
+		read := 8*d.pos - int(d.n) - at
+		d.trial -= read
+		d.Work += 8 * read
+	}()
 	for rows := range left {
 		if d.refill(); d.n == 0 {
 			return rows

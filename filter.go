@@ -193,10 +193,21 @@ func (d *doc) predictor(parms val) codec.Predictor {
 	}
 }
 
+// nsPerInput is how many nanoseconds it takes at most to go through a byte behind each filter, from
+// which nothing may come: a Flate block can consist of its codes, for example.
+var nsPerInput = [...]int{
+	filterFlate: 45, filterLZW: 5, filterA85: 1, filterHex: 1, filterRun: 2, filterCCITT: 140,
+	filterJBIG2: 40, filterBrotli: 1700, filterCrypt: 0,
+}
+
+// enter counts the time that filter f may take for data, whatever comes out of it.
+func (d *doc) enter(f filter, data []byte) { d.toil(nsPerInput[f.id] * len(data)) }
+
 // decodeOne applies one filter of the stream v, leaving any prediction in place. The result is
 // a pooled buffer of no more than limit bytes. last says that no other filter follows. drain can
 // be nil, or take what LZW and RunLength data decodes to before all of it is there.
 func (d *doc) decodeOne(f filter, data []byte, v val, last bool, limit int, drain codec.Drain) (out []byte, err error) {
+	d.enter(f, data)
 	defer func() { d.toil(4 * len(out)) }() // another filter or the limit can leave nothing of it
 	size := 4*len(data) + 512
 	if !last {
@@ -273,14 +284,12 @@ func (d *doc) faxParams(parms, v val) ccitt.Params {
 
 func (d *doc) decodeCCITT(parms val, data []byte, v val, limit int) ([]byte, error) {
 	p := d.faxParams(parms, v)
-	if !p.Fits(d.limit) {
-		return nil, errFilter
-	}
 	if !p.Fits(limit) {
 		return nil, ccitt.ErrTooLarge
 	}
 	c := faxDecoders.Get().(*ccitt.Decoder)
 	defer faxDecoders.Put(c)
+	defer func() { d.toil(c.Work) }()
 	out, _, err := c.Decode(pool.Get(p.Rows*((p.Columns+7)/8)+p.Columns/8+64), data, p, limit)
 	return out, err
 }
@@ -373,11 +382,11 @@ func (d *doc) decodeJBIG2(parms val, data []byte, v val, limit int) ([]byte, err
 
 // pixels returns w x h pixels of b in a pooled buffer, unless they take more than limit bytes.
 func pixels(b *jbig2.Bitmap, w, h, limit int) ([]byte, error) {
-	size := (w + 7) / 8 * h
-	if size > limit {
+	size := (w + 7) / 8
+	if h > 0 && size > limit/h {
 		return nil, jbig2.ErrTooLarge
 	}
-	return b.Append(pool.Get(size+8), w, h), nil
+	return b.Append(pool.Get(size*h+8), w, h), nil
 }
 
 // bitmap decodes the JBIG2 image v and returns the size it should have. The bitmap can
@@ -394,9 +403,6 @@ func (d *doc) bitmap(c *jbig2.Decoder, parms val, data []byte, v val, limit int)
 	d.toil(c.Work)
 	if b != nil && (w <= 0 || h <= 0) {
 		w, h = b.W, b.H
-	}
-	if b != nil && h > 0 && (w+7)/8 > d.limit/h {
-		return nil, 0, 0, errFilter
 	}
 	return b, w, h, err
 }

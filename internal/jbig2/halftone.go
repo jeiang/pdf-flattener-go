@@ -11,7 +11,6 @@ func (d *Decoder) patterns(s *segment) (*result, error) {
 	if f.short || w == 0 || h == 0 || most >= maxSide {
 		return nil, errCorrupt
 	}
-	d.charge((most + 1) * perBitmap)
 	all, err := d.bitmap((most+1)*w, h)
 	if err != nil {
 		return nil, err
@@ -29,14 +28,14 @@ func (d *Decoder) patterns(s *segment) (*result, error) {
 		d.gb = d.contexts(d.gb, 1<<16)
 		d.generic(all, &m, d.gb, &g)
 	}
-	res := &result{patterns: make([]*Bitmap, most+1)}
-	for i := range res.patterns {
+	res := new(result)
+	for i := range most + 1 {
 		p, err := d.bitmap(w, h)
 		if err != nil {
 			return nil, err
 		}
 		p.combine(all, -i*w, 0, opOr)
-		res.patterns[i] = p
+		res.patterns = append(res.patterns, p)
 	}
 	return res, nil
 }

@@ -59,6 +59,10 @@ func Parse(data []byte, limit int) (*Image, error) {
 	return im, nil
 }
 
+// Extra returns about how many nanoseconds decoding the image has taken so far for parts that
+// neither its size nor its data tell of.
+func (im *Image) Extra() int { return int(im.cs.extra.Load()) }
+
 // Form selects what Decode delivers.
 type Form int
 

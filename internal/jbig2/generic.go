@@ -100,19 +100,47 @@ func (d *Decoder) generic(b *Bitmap, m *mq.Decoder, cx []uint8, g *generic) {
 	if b.W == 0 || b.H == 0 {
 		return
 	}
-	d.usually(b)
+	d.time += b.W * b.H / 16
 	for y := d.genericRows(b, m, cx, g); y < b.H; y++ {
 		clear(d.line(b, y))
 	}
-	if b.list != nil {
+	listed := b.list != nil
+	if listed {
 		d.pass(b, b.H)
 	}
 	if d.err == ErrTooLarge {
 		panic(d.err)
 	}
+	if b.stride == 1 {
+		d.time += (perPixel*b.W + 10) * b.H
+	} else if !listed {
+		n := busy(b.pix, b.stride)
+		for _, w := range b.row(0) {
+			if w != 0 {
+				n++
+			}
+		}
+		d.time += 64 * perPixel * n
+	}
 }
 
-const bandRows = 32 // rows of a bitmap with a list that are in memory
+const (
+	bandRows = 32 // rows of a bitmap with a list that are in memory
+	perPixel = 4  // nanoseconds that it takes to decode one, unless it is part of a blank area
+)
+
+// busy returns how many words of pix do not continue one color from the row above. It takes the
+// first row only for what is above the second.
+func busy(pix []uint64, stride int) int {
+	uniform, words := uniformWide(pix, stride)
+	n := words - uniform
+	for i, w := range pix[stride+words:] {
+		if w != pix[words+i] || w != 0 && w != ^uint64(0) {
+			n++
+		}
+	}
+	return n
+}
 
 // leastList is how many words a bitmap has at least, in a row and in all, to get a list instead.
 var leastList = struct{ row, all int }{8, large}
@@ -147,6 +175,7 @@ func (d *Decoder) line(b *Bitmap, y int) []uint64 {
 func (d *Decoder) pass(b *Bitmap, y int) {
 	if b.list != nil {
 		b.list.Add(b.pix[b.stride:cap(b.pix)], b.stride, y-b.top-2)
+		d.time += 64 * perPixel * busy(b.pix[b.stride:(y-b.top)*b.stride], b.stride)
 		pixels, size := b.stride*b.H, b.list.Memory()/8
 		full := size > pixels
 		more := max(size-d.listed, 0)
@@ -498,6 +527,9 @@ func (d *Decoder) mmr(b *Bitmap, src []byte) (int, error) {
 	stride := (b.W + 7) / 8
 	out, used, err := d.ccitt.Decode(nil, src, ccitt.Params{K: -1, Columns: b.W, Rows: b.H, BlackIs1: true}, len(b.pix)*8)
 	defer pool.Put(out)
+	if d.slow -= d.ccitt.Work / 8; d.slow < 0 {
+		panic(ErrTooLarge)
+	}
 	if len(out) < stride*b.H {
 		return used, errCorrupt
 	}

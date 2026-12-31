@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -88,7 +89,8 @@ type codestream struct {
 	tiles            []tileParts
 	complete         bool // the data ends the way it should
 	packedHeaders    []numbered
-	limit            int // of the work, in samples
+	limit            int          // of the work, in samples
+	extra            atomic.Int64 // nanoseconds, see Image.Extra
 }
 
 type numbered struct {

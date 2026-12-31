@@ -147,6 +147,25 @@ func check(t *testing.T, out []byte, want string) {
 	}
 }
 
+// jbig2Page returns the first segment of a JBIG2 image.
+func jbig2Page(side uint32, flags string) string {
+	return long(0) + "\x30\x00\x01" + long(19, side, side, 0, 0) + flags + "\x00\x00"
+}
+
+// blankJPX returns a JPEG 2000 image without any data.
+func blankJPX(w, h, tile uint32) string {
+	return "\xff\x4f\xff\x51\x00\x29\x00\x00" + long(w, h, 0, 0, tile, tile, 0, 0) + "\x00\x01\x07\x01\x01" +
+		"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x00" + "\xff\x5c\x00\x05\x42\x48\x00" + "\xff\xd9"
+}
+
+// widths returns those of the pages in what contents returns.
+func widths(contents string) (all string) {
+	for _, m := range regexp.MustCompile(`/MediaBox\[0 0( \d+)`).FindAllStringSubmatch(contents, -1) {
+		all += m[1]
+	}
+	return all
+}
+
 func contents(t *testing.T, out []byte) (all string) {
 	t.Helper()
 	for _, o := range objects(t, out) {
@@ -244,6 +263,10 @@ func TestUnconverted(t *testing.T) {
 			"/Width 8/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8>>>>\n" + strings.Repeat("\xff", 200)},
 		{"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>", "fax",
 			"/Width 99999999/Height 99999999/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999>>>>\nfax"},
+		{"/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8/Rows 99999999>>", "fax",
+			"/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 8/Rows 99999999>>>>\nfax"},
+		{"/Width 4503599627370496/Height 32768/Filter/JBIG2Decode", large[:30], // 2^64 bytes
+			"/Width 4503599627370496/Height 32768/Filter/JBIG2Decode/DecodeParms<<>>>>\n" + large[:30]},
 	} {
 		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
 			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data), streamOf("", "shared"))
@@ -264,13 +287,6 @@ func TestMaxStream(t *testing.T) {
 	w := lzw.NewWriter(&short, lzw.MSB, 8)
 	io.WriteString(w, times(" ", 1500))
 	w.Close()
-	page := func(side uint32, flags string) string {
-		return long(1) + "\x30\x00\x01" + long(19, side, side, 0, 0) + flags + "\x00\x00"
-	}
-	blank := func(w, h, tile uint32) string { // a JPEG 2000 image without any data
-		return "\xff\x4f\xff\x51\x00\x29\x00\x00" + long(w, h, 0, 0, tile, tile, 0, 0) + "\x00\x01\x07\x01\x01" +
-			"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x00\x04\x04\x00\x00" + "\xff\x5c\x00\x05\x42\x48\x00" + "\xff\xd9"
-	}
 	const image, sharing = "/Subtype/Image/Width 100/Height 100/ImageMask true", "/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 5 0 R>>"
 	for _, c := range []struct {
 		dict, data, shared string
@@ -286,13 +302,13 @@ func TestMaxStream(t *testing.T) {
 		{"/Filter[/CCITTFaxDecode/AHx]/DecodeParms[<</K -1/Columns 8/Rows 1500/BlackIs1 true>>]", times("\xff", 200), "", nil},
 		{image + "/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 100>>", times("\xff", 13), "", nil},
 		{image + "/Filter/RunLengthDecode", times("\x81 ", 12), "", nil},
-		{"/Width 8/Height 8/Filter[/JBIG2Decode/AHx]", page(8, "\x04") + long(2) + "\x26\x00\x01" + long(18, 1<<16, 256, 0, 0) + "\x00\x01", "", nil},
-		{image + "/Filter/JBIG2Decode", page(8, "\x00"), "", nil},
-		{sharing, page(8, "\x00"), streamOf("", symbol), nil},
-		{sharing, page(8, "\x00"), streamOf("/Filter/FlateDecode", pack(long(0)+"\x3e\x00\x00"+long(1500)+times(" ", 1500))), ErrTooLarge},
-		{"/Filter[/FlateDecode/JPXDecode]", pack(blank(8, 8, 8) + times(" ", 1500)), "", nil},
-		{"/Filter/JPXDecode", blank(1400, 700, 1400), "", nil},
-		{"/Filter/JPXDecode", blank(1<<16, 100, 1<<16) + times(" ", 30000), "", nil},
+		{"/Width 8/Height 8/Filter[/JBIG2Decode/AHx]", jbig2Page(8, "\x04") + long(2) + "\x26\x00\x01" + long(18, 1<<16, 256, 0, 0) + "\x00\x01", "", nil},
+		{image + "/Filter/JBIG2Decode", jbig2Page(8, "\x00"), "", nil},
+		{sharing, jbig2Page(8, "\x00"), streamOf("", symbol), nil},
+		{sharing, jbig2Page(8, "\x00"), streamOf("/Filter/FlateDecode", pack(long(0)+"\x3e\x00\x00"+long(1500)+times(" ", 1500))), ErrTooLarge},
+		{"/Filter[/FlateDecode/JPXDecode]", pack(blankJPX(8, 8, 8) + times(" ", 1500)), "", nil},
+		{"/Filter/JPXDecode", blankJPX(1400, 700, 1400), "", nil},
+		{"/Filter/JPXDecode", blankJPX(1<<16, 100, 1<<16) + times(" ", 30000), "", nil},
 	} {
 		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>",
 			"<</Type/Page/Parent 2 0 R/Resources<</XObject<</I 4 0 R>>>>>>", streamOf(c.dict, c.data), c.shared)
@@ -349,6 +365,13 @@ func TestTooLarge(t *testing.T) {
 			s += fmt.Sprintf("%d 0 R ", first+i)
 		}
 		return s + "]"
+	}
+	named := func(first, n int) string {
+		s := "<<"
+		for i := range n {
+			s += fmt.Sprintf("/N%d %d 0 R", i, first+i)
+		}
+		return s + ">>"
 	}
 	tree := []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 60/Kids" + list(3, 60) + ">>"}
 	pages := func(catalog, page string, others ...string) []byte { // others have the numbers from 100 on
@@ -417,17 +440,18 @@ func TestTooLarge(t *testing.T) {
 
 	// the same region for images to share
 	shared := streamOf("", "\x00\x00\x00\x01\x24\x00\x00"+white[37:])
-	// a JPEG 2000 image of 1400 x 700 samples without any data
-	blank := streamOf("/Subtype/Image/Filter/JPXDecode", unhex("ff4fff5100290000"+"00000578000002bc0000000000000000"+"00000578000002bc0000000000000000"+
-		"0001070101"+"ff52000c00000001000004040000"+"ff5c0005424800"+"ffd9"))
-	named := func(first, n int) string {
-		s := "<<"
-		for i := range n {
-			s += fmt.Sprintf("/N%d %d 0 R", i, first+i)
-		}
-		return s + ">>"
+	blank := streamOf("/Subtype/Image/Filter/JPXDecode", blankJPX(1400, 700, 1400))
+	fax := func(k string) string { // a million rows without any data
+		return streamOf("/Width 8/Height 1000000/BitsPerComponent 1/Filter/CCITTFaxDecode/DecodeParms<</Columns 8/K "+k+">>", "x")
 	}
-
+	// Six blank rows and two more, over and over, with a fault behind each thousand bytes: any
+	// place in it could be where the data goes on.
+	search := streamOf("/Filter[/FlateDecode/CCITTFaxDecode]/DecodeParms[null<</K -1/Columns 8/Rows 60000>>]",
+		pack(times(times(unhex("fcc71fe638ff31c7f98e3fcc71fe638ff31c7f98e3"), 50)+"\x00\x00", 60)))
+	// a JPEG 2000 image that has a precinct for each of its 256 x 256 samples
+	precincts := streamOf("/Subtype/Image/Filter/JPXDecode", unhex("ff4fff5100290000"+"00000100000001000000000000000000"+"00000100000001000000000000000000"+
+		"0001070101"+"ff52000d0100000100000404000000"+"ff5c0005424800"+"ff90000a0000000000000001"+"ff9300ffd9"))
+	hex := streamOf("/Filter[/CCITTFaxDecode/ASCIIHexDecode]/DecodeParms[<</K -1/Columns 8/Rows 1000000>>null]", "x")
 	const annots, layers = "/Annots[100 0 R]", "/OCProperties<</OCGs[100 0 R]/D<</OFF[100 0 R]>>>>"
 	const layer, shape = "<</Type/OCG/Name(n)>>", "/F 4/Rect[0 0 9 9]>>"
 	var comments []string // each in another font
@@ -436,6 +460,19 @@ func TestTooLarge(t *testing.T) {
 	}
 	// With a megabyte that nobody needs, a document may decode more than it may keep.
 	padded := func(b []byte) []byte { return append(b, "\n%"+times("x", 1<<20)...) }
+	// 60 images of a few bytes, with a quarter of a megabyte behind each that packs well
+	trailing := func(filter, entries, start string) []byte {
+		image := streamOf("/Subtype/Image/Filter[/FlateDecode"+filter+"]"+entries, pack(start+times("x", 1<<18)))
+		return pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(101, 60)}, slices.Repeat([]string{image}, 60)...)...)
+	}
+	// widgets below 25600 fields, each under 32 of them
+	widgets, fields := "", make([]string, 25600)
+	for i := range fields {
+		fields[i] = fmt.Sprintf("<</Parent %d 0 R>>", 4+i)
+		if i%32 == 0 {
+			widgets += fmt.Sprintf("<</Subtype/Widget/Parent %d 0 R", 3+i) + shape
+		}
+	}
 	for what, src := range map[string][]byte{
 		"contents":       pages("", "/Contents 101 0 R", streamOf("", "n"), "["+times("100 0 R ", 20000)+"]"),
 		"nested streams": pages("", "/Contents 100 0 R", append([]string{list(101, 800)}, nested...)...),
@@ -443,10 +480,20 @@ func TestTooLarge(t *testing.T) {
 			slices.Repeat([]string{streamOf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 101 0 R>>", "x")}, 200)...)...),
 		"parameters": pages("", "/Contents 100 0 R", append([]string{list(102, 200), "<<" + times("/P 1", 10000) + ">>"},
 			slices.Repeat([]string{streamOf("/Filter/What/DecodeParms 101 0 R", "x")}, 200)...)...),
-		"symbols":                     pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
-		"pixels one at a time":        pages("", "/Contents 100 0 R", append([]string{list(101, 60)}, slices.Repeat([]string{streamOf("/Filter/JBIG2Decode", white)}, 60)...)...),
-		"shared pixels one at a time": pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, slices.Repeat([]string{shared}, 8))...),
-		"blank images":                pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(101, 300)}, slices.Repeat([]string{blank}, 300)...)...),
+		"symbols":                               pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
+		"pixels one at a time":                  pages("", "/Contents 100 0 R", append([]string{list(101, 60)}, slices.Repeat([]string{streamOf("/Filter/JBIG2Decode", white)}, 60)...)...),
+		"shared pixels one at a time":           pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, slices.Repeat([]string{shared}, 8))...),
+		"blank images":                          pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(101, 300)}, slices.Repeat([]string{blank}, 300)...)...),
+		"blank fax rows":                        pages("", "/Contents 100 0 R", append([]string{list(101, 60)}, slices.Repeat([]string{fax("-1")}, 60)...)...),
+		"blank fax rows, group 3":               pages("", "/Contents 100 0 R", append([]string{list(101, 60)}, slices.Repeat([]string{fax("4")}, 60)...)...),
+		"blank fax rows for another filter":     pages("", "/Contents 100 0 R", append([]string{list(101, 30)}, slices.Repeat([]string{hex}, 30)...)...),
+		"what follows Flate data":               trailing("/FlateDecode/ASCIIHexDecode", "", pack(">")),
+		"what follows fax data":                 trailing("/CCITTFaxDecode", "/DecodeParms[null<</K -1/Columns 8/Rows 8>>]", "\xff"),
+		"what follows JBIG2 data":               trailing("/JBIG2Decode", "", jbig2Page(8, "\x00")),
+		"what follows JPEG 2000 data":           trailing("/JPXDecode", "", blankJPX(8, 8, 8)),
+		"photographs that unpack":               trailing("/DCTDecode", "", ""),
+		"fax data that is searched for a start": pages("", "/Contents 100 0 R", search),
+		"precincts without data":                pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(101, 60)}, slices.Repeat([]string{precincts}, 60)...)...),
 		"what filters leave nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 100)},
 			slices.Repeat([]string{streamOf("/Filter[/FlateDecode/FlateDecode/ASCIIHexDecode]", pack(pack(times(" ", 1<<20))))}, 100)...)...),
 		"what the encoder leaves nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 80)},
@@ -462,8 +509,8 @@ func TestTooLarge(t *testing.T) {
 		"hidden annotations":       pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
 		"empty annotations":        pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
 		"look-ups":                 pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
-		"numbers":                  pages("", annots, "<</Subtype/Square/C 101 0 R"+shape, "["+times("0 ", 20000)+"]"),
-		"options":                  pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 200)+"]"+shape, "("+times("t", 1000)+")"),
+		"fields":                   document(append([]string{tree[0], "<</Type/Pages/Kids[" + times("<<>>", 59) + "<</Annots[" + widgets + "]>>]>>"}, fields...)...),
+		"options":                  pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 100)+"]"+shape, "("+times("t", 1000)+")"),
 		"appearances": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/AP<</N 101 0 R>>"+shape,
 			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack(times(" ", 1<<18)))),
 		"codes of a font": pages("/AcroForm<</DR<</Font<</F 101 0 R>>>>>>", annots, "<</Subtype/FreeText/DA(/F 9 Tf)/Contents(t)"+shape,
@@ -471,7 +518,7 @@ func TestTooLarge(t *testing.T) {
 		"codes of many fonts": padded(pages("/AcroForm<</DR<</Font "+named(110, 10)+">>>>", "/Annots"+list(100, 10), slices.Concat(comments,
 			slices.Repeat([]string{"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 120 0 R>>"}, 10), []string{streamOf("", "1 beginbfrange <0000><ffff><0100> endbfrange")})...)),
 		"layers":            pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 100 0 R", 600)+">>>>"),
-		"layers of a layer": pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 102 0 R", 20)+">>>>", "<</Type/OCMD/OCGs 103 0 R>>", "["+times("1 0 R ", 2000)+"]"),
+		"layers of a layer": pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 102 0 R", 60)+">>>>", "<</Type/OCMD/OCGs 103 0 R>>", "["+times("1 0 R ", 150)+"]"),
 	} {
 		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages < 60 {
 			t.Errorf("%s: %+v, %v", what, r, err)
@@ -489,7 +536,7 @@ func TestTooLarge(t *testing.T) {
 		}
 	}
 	// The limit for a stream is not for those that hold the objects of the document.
-	src = inStreams(0, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>")
+	src = padded(inStreams(0, "<</Type/Pages/Kids["+times(" ", 3000)+"<<>><<>>]>>"))
 	if _, r, err := Append(nil, src, Options{MaxStream: 1000}); err != nil || r.Pages != 2 {
 		t.Errorf("a large object stream: %+v, %v", r, err)
 	}
@@ -577,11 +624,7 @@ func TestPageTrees(t *testing.T) {
 		{" 2 3", "2 0 obj" + page(2) + "endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
 	} {
 		out := flattened(t, append(document(append([]string{catalog}, c.objects...)...), c.tail...), Options{})
-		got := ""
-		for _, m := range regexp.MustCompile(`/MediaBox\[0 0( \d+)`).FindAllStringSubmatch(contents(t, out), -1) {
-			got += m[1]
-		}
-		if got != c.want {
+		if got := widths(contents(t, out)); got != c.want {
 			t.Errorf("%q: got pages%s, want%s", c.objects, got, c.want)
 		}
 	}
