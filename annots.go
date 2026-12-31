@@ -152,12 +152,7 @@ func (d *doc) shownText(form val) (text, codes string, ok bool) {
 	var f *face
 	var out []rune
 	var raw []byte
-	for i := 0; ; {
-		o, more := nextOperator(b, i)
-		if !more {
-			break
-		}
-		i = o.end
+	for o := (operators{b: b}); o.next(); {
 		switch string(b[o.at:o.stop]) {
 		case "Do":
 			return "", "", false

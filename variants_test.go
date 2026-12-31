@@ -253,11 +253,11 @@ func tokens(b []byte) (all [][2]int) {
 		end := i + 1
 		switch c := b[i]; {
 		case c == '(':
-			end = stringEnd(b, i)
+			end, _ = textEnd(b, i)
 		case hasAt(b, i, "<<"), hasAt(b, i, ">>"):
 			end = i + 2
 		case c == '<':
-			end = hexStringEnd(b, i)
+			end, _ = textEnd(b, i)
 		case c == '/' || class[c] == chRegular:
 			end = regularEnd(b, i+1)
 		}

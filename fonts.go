@@ -367,12 +367,7 @@ const mostCodes = 1 << 20
 // readToUnicode notes the two-byte codes that the CMap b gives a character. It looks at no
 // more than so many that are left and returns how many are then.
 func (f *face) readToUnicode(b []byte, left int) int {
-	for i := 0; ; {
-		o, ok := nextOperator(b, i)
-		if !ok {
-			return left
-		}
-		i = o.end
+	for o := (operators{b: b}); o.next(); {
 		ranges := string(b[o.at:o.stop]) == "endbfrange"
 		if !ranges && string(b[o.at:o.stop]) != "endbfchar" {
 			continue
@@ -408,6 +403,7 @@ func (f *face) readToUnicode(b []byte, left int) int {
 			args = args[:0]
 		}
 	}
+	return left
 }
 
 func (f *face) code(r rune) (uint16, bool) {

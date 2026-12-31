@@ -2,11 +2,13 @@ package flatten
 
 import (
 	"bytes"
+	"cmp"
 	"compress/lzw"
 	"compress/zlib"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // document returns a PDF of the given objects, numbered from 1 on. The first is the catalog.
@@ -473,6 +476,14 @@ func TestTooLarge(t *testing.T) {
 			widgets += fmt.Sprintf("<</Subtype/Widget/Parent %d 0 R", 3+i) + shape
 		}
 	}
+	// 60 pages with one annotation that leads to a value of 128 kB
+	const most = 1 << 17
+	lead := func(entry, value string) []byte {
+		return inStreams(0, "<</Type/Pages/Kids["+times("<</Annots[3 0 R]>>", 60)+"]>>", "<<"+entry+" 4 0 R"+shape, value)
+	}
+	// a megabyte in which an object has a comment in its header
+	commented := pages("", "/Annots 101 0 R", "    <</Subtype/Square/F 2>>", "["+times("100 0 R ", 40)+"]", "("+times("x", 1<<20)+")")
+	commented = bytes.Replace(commented, []byte("\n100 0 obj\n    "), []byte("\n100 %\n0 obj\n  "), 1)
 	for what, src := range map[string][]byte{
 		"contents":       pages("", "/Contents 101 0 R", streamOf("", "n"), "["+times("100 0 R ", 20000)+"]"),
 		"nested streams": pages("", "/Contents 100 0 R", append([]string{list(101, 800)}, nested...)...),
@@ -498,19 +509,29 @@ func TestTooLarge(t *testing.T) {
 			slices.Repeat([]string{streamOf("/Filter[/FlateDecode/FlateDecode/ASCIIHexDecode]", pack(pack(times(" ", 1<<20))))}, 100)...)...),
 		"what the encoder leaves nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 80)},
 			slices.Repeat([]string{streamOf("/Filter[/FlateDecode/RunLengthDecode]", pack(times("\x81n", 8000)))}, 80)...)...),
-		"a large object stream":    padded(inStreams(22<<20, "<</Type/Pages/Kids["+times("<<>>", 60)+"]>>")),
-		"object streams":           inStreams(1<<20, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...),
-		"object streams that stay": padded(inStreams(1<<19, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...)),
-		"misplaced members":        members,
-		"tables":                   tables,
-		"nodes":                    inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
-		"pages":                    inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
-		"missing nodes":            padded(inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("9 0 R ", 210000)+"]>>")),
-		"hidden annotations":       pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
-		"empty annotations":        pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
-		"look-ups":                 pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
-		"fields":                   document(append([]string{tree[0], "<</Type/Pages/Kids[" + times("<<>>", 59) + "<</Annots[" + widgets + "]>>]>>"}, fields...)...),
-		"options":                  pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 100)+"]"+shape, "("+times("t", 1000)+")"),
+		"a large object stream":       padded(inStreams(22<<20, "<</Type/Pages/Kids["+times("<<>>", 60)+"]>>")),
+		"object streams":              inStreams(1<<20, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...),
+		"object streams that stay":    padded(inStreams(1<<19, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...)),
+		"misplaced members":           members,
+		"tables":                      tables,
+		"nodes":                       inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
+		"pages":                       inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
+		"missing nodes":               padded(inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("9 0 R ", 210000)+"]>>")),
+		"hidden annotations":          pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
+		"empty annotations":           pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
+		"a long name":                 lead("/Subtype", "/"+times("x", most)),
+		"a long number":               lead("/Subtype/Square/F", times("0", most)+"4"),
+		"a long text":                 lead("/Subtype/FreeText/DA", "("+times(" ", most)+")"),
+		"a long hexadecimal text":     lead("/Subtype/FreeText/DA", "<"+times(" ", most)+">"),
+		"a long array":                lead("/Subtype/Square/C", "["+times(" ", most)+"]"),
+		"a long dictionary":           lead("/Subtype/Square/BS", "<<"+times(" ", most)+">>"),
+		"a long list of names":        pages("", annots+"/Resources<</XObject 101 0 R>>", "<</Subtype/Square"+shape, "<<"+times(" ", most)+">>"),
+		"what comes before an object": pages("", annots, times(" ", most)+"<</Subtype/Line"+shape),
+		"what comes before a member":  lead("/Subtype/Line/BS", times(" ", most)+"<<>>"),
+		"a header with a comment":     commented,
+		"look-ups":                    pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
+		"fields":                      document(append([]string{tree[0], "<</Type/Pages/Kids[" + times("<<>>", 59) + "<</Annots[" + widgets + "]>>]>>"}, fields...)...),
+		"options":                     pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 100)+"]"+shape, "("+times("t", 1000)+")"),
 		"appearances": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/AP<</N 101 0 R>>"+shape,
 			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack(times(" ", 1<<18)))),
 		"codes of a font": pages("/AcroForm<</DR<</Font<</F 101 0 R>>>>>>", annots, "<</Subtype/FreeText/DA(/F 9 Tf)/Contents(t)"+shape,
@@ -550,6 +571,74 @@ func TestTooLarge(t *testing.T) {
 	for range 10 {
 		if _, r, err := Append(nil, src, Options{MaxStream: 1 << 20, Workers: 4}); err != nil {
 			t.Errorf("fonts that many pages share: %+v, %v", r, err)
+		}
+	}
+}
+
+// TestUnclosed has documents whose every object has something that nothing closes. It ends with
+// its object then, or else each could hide all that follow, which takes long to go through.
+func TestUnclosed(t *testing.T) {
+	const n = 1000
+	for _, open := range []string{"/T(x", "/T((x)", "/T<41", "%x", "/T[(x", "/T<</T[", "/T[1 2"} {
+		for _, end := range []string{"endobj ", "\nendobj\n", " ", "\n"} {
+			want, kids, all, members := "", "", "", ""
+			var places []string
+			for i := range n {
+				kids += fmt.Sprintf("%d 0 R ", 3+i)
+				page := fmt.Sprintf("<</Type/Page/MediaBox[0 0 %d 9]%s", 1+i, open)
+				all += fmt.Sprintf("%d 0 obj%s%s", 3+i, page, end)
+				places = append(places, fmt.Sprintf("%d %d ", 3+i, len(members)))
+				members += page + " "
+				want += fmt.Sprint(" ", 1+i)
+			}
+			ordered := strings.Join(places, "")
+			slices.SortFunc(places, func(a, b string) int {
+				return cmp.Compare(crc32.ChecksumIEEE([]byte(a)), crc32.ChecksumIEEE([]byte(b)))
+			})
+			stream := func(places string) string {
+				return "9999 0 obj" + streamOf(fmt.Sprintf("/Type/ObjStm/N %d/First %d", n, len(places)), places+members)
+			}
+			for what, c := range map[string]struct {
+				objects string
+				max     int
+			}{
+				"objects":              {all, 1 << 20},
+				"members":              {stream(ordered), 8 << 20},
+				"members in any order": {stream(strings.Join(places, "")), 8 << 20},
+			} {
+				src := "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[" + kids + "]>>endobj\n" +
+					c.objects + strings.Repeat(" ", 1<<13) + "trailer<</Root 1 0 R>>"
+				out, _, err := Append(nil, []byte(src), Options{MaxStream: c.max})
+				if err != nil {
+					t.Errorf("%s, %q, %q: %v", what, open, end, err)
+					continue
+				}
+				if got := widths(contents(t, out)); got != want {
+					t.Errorf("%s, %q, %q: got pages%.100s", what, open, end, got)
+				}
+			}
+		}
+	}
+}
+
+// TestProportion has a megabyte of what could be read from each place to the end, or to
+// something that is far away, before it is known not to matter.
+func TestProportion(t *testing.T) {
+	document := func(content, rest string) []byte {
+		return []byte("%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]>>endobj\n" +
+			"3 0 obj<</Type/Page/MediaBox[0 0 9 9]/Contents[4 0 R 4 0 R]/Annots[<</Subtype/Square/F 4/Rect[0 0 9 9]>>]>>endobj\n4 0 obj" + streamOf("", content) + "endobj\n" + rest + "\ntrailer<</Root 1 0 R>>")
+	}
+	fill := func(s string) string { return strings.Repeat(s, 1<<20/len(s)) }
+	for what, src := range map[string][]byte{
+		"objects in comments":     document("", fill("%5 0 obj \n")),
+		"streams in comments":     document("", fill("%5 0 obj<<>>\n")),
+		"trailers in one comment": document("", fill("trailer%")),
+		"streams without an end":  document("", fill("5 0 obj<<>>stream\n")),
+		"images without an end":   document(fill("xEI BI ID "), ""),
+	} {
+		start := time.Now()
+		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages != 1 || time.Since(start) > 5*time.Second {
+			t.Errorf("%s: %+v, %v after %v", what, r, err, time.Since(start))
 		}
 	}
 }

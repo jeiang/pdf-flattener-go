@@ -3,6 +3,7 @@ package flatten
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -85,6 +86,7 @@ type objStm struct {
 	data []byte
 	nums []uint32
 	offs []uint32
+	ends []uint32 // where the next object after each starts
 }
 
 func (d *doc) release() {
@@ -118,6 +120,13 @@ func (d *doc) most() int { return max(d.limit, usual) + 4*len(d.data) }
 func (d *doc) spend(n int) {
 	if d.spent.Add(int64(n)) > int64(d.limit+32*len(d.data)) {
 		panic(ErrTooLarge)
+	}
+}
+
+// read counts the reading of n bytes of syntax if they are many, since much can lead there.
+func (d *doc) read(n int) {
+	if n > 1024 {
+		d.spend(n)
 	}
 }
 
@@ -255,7 +264,7 @@ func (d *doc) front() int {
 func (d *doc) whole() bool {
 	for num, e := range d.xref {
 		if e.kind() == entryOffset {
-			if n, _, _, ok := scanHeader(d.data, min(int(e>>18), len(d.data))); !ok || n != num {
+			if n, _, _, ok := d.header(min(int(e>>18), len(d.data))); !ok || n != num {
 				return false
 			}
 		}
@@ -341,7 +350,7 @@ func (d *doc) xrefAt(pos int) bool {
 	if hasAt(d.data, i, "xref") {
 		return true
 	}
-	_, _, _, ok := scanHeader(d.data, i)
+	_, _, _, ok := d.header(i)
 	return ok
 }
 
@@ -354,7 +363,7 @@ func (d *doc) readSection(pos int) (val, bool) {
 	if hasAt(d.data, i, "xref") {
 		return d.readTable(i + 4)
 	}
-	_, _, i, _ = scanHeader(d.data, i)
+	_, _, i, _ = d.header(i)
 	v := val{b: d.data, i: skipSpace(d.data, i)}
 	return v, v.isDict() && d.readXrefStream(v)
 }
@@ -523,8 +532,12 @@ func (d *doc) object(num int) val {
 	case entryOffset:
 		off := int(e >> 18)
 		if off < len(d.data) {
-			if n, gen, i, ok := scanHeader(d.data, off); ok && n == num {
-				return val{b: d.data, i: skipSpace(d.data, i), num: uint32(num), gen: uint16(gen)}
+			n, gen, i, ok := d.header(off)
+			if ok = ok && n == num; ok {
+				i = skipSpace(d.data, spaceEnd(d.data, i))
+			}
+			if d.read(i - off); ok {
+				return val{b: d.data, i: i, num: uint32(num), gen: uint16(gen), d: d}
 			}
 		}
 		d.broken.Store(true)
@@ -547,7 +560,11 @@ func (d *doc) object(num int) val {
 			}
 		}
 		if idx >= 0 {
-			return val{b: s.data, i: skipSpace(s.data, int(s.offs[idx]))}
+			off := int(s.offs[idx])
+			b := s.data[:min(int(s.ends[idx])+longText, len(s.data))] // offsets can be wrong by a little
+			i := skipSpace(b, spaceEnd(b, off))
+			d.read(i - off)
+			return val{b: b, i: i, d: d}
 		}
 	}
 	return val{}
@@ -590,10 +607,10 @@ func (d *doc) loadStream(num int, s *objStm) {
 	}
 	d.keep(data)
 	n = min(max(n, 0), first/2+1)
-	d.hold(len(data) + 8*n)
+	d.hold(len(data) + 12*n)
 	s.nums = make([]uint32, 0, n)
-	s.offs = make([]uint32, 0, n)
-	i := 0
+	s.offs = make([]uint32, 0, n+1)
+	i, last, ordered := 0, -1, true
 	for range n {
 		num, end := scanUint(data[:first], skipSpace(data[:first], i))
 		off, end := scanUint(data[:first], skipSpace(data[:first], end))
@@ -606,6 +623,17 @@ func (d *doc) loadStream(num int, s *objStm) {
 		}
 		s.nums = append(s.nums, uint32(min(num, maxObject+1)))
 		s.offs = append(s.offs, uint32(off))
+		last, ordered = off, ordered && off > last
+	}
+	s.offs = append(s.offs, uint32(len(data)))
+	s.ends = s.offs[1:]
+	if !ordered {
+		starts := slices.Sorted(slices.Values(s.offs))
+		s.ends = make([]uint32, len(s.nums))
+		for i := range s.ends {
+			next, _ := slices.BinarySearch(starts, s.offs[i]+1)
+			s.ends[i] = starts[min(next, len(starts)-1)]
+		}
 	}
 	s.data = data
 }
@@ -640,7 +668,7 @@ func (s *endScan) find(b []byte, i int, word string) int {
 // rawStream returns the undecoded data of the stream whose dictionary is v and
 // ends at end, without the dictionary's Length being trusted.
 func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
-	i := skipSpace(b, end)
+	i := skipNear(b, end)
 	if len(b)-i < 6 || string(b[i:i+6]) != "stream" {
 		return nil, false
 	}
@@ -765,7 +793,7 @@ func (d *doc) rebuild(password string) error {
 			d.growXref(num + 1)
 		}
 		d.xref[num] = offsetEntry(start, gen)
-		v := val{b: b, i: skipSpace(b, i)}
+		v := val{b: b, i: skipNear(b, i)}
 		if !v.isDict() {
 			continue
 		}
@@ -861,7 +889,7 @@ func objectWithin(b []byte, i, end int) int {
 		}
 		at += n
 		_, _, start, ok := headerBefore(b, at)
-		if ok && start > i && (b[start-1] == '\n' || b[start-1] == '\r') && (val{b: b, i: skipSpace(b, at+3)}).isDict() {
+		if ok && start > i && (b[start-1] == '\n' || b[start-1] == '\r') && (val{b: b, i: skipNear(b, at+3)}).isDict() {
 			return start
 		}
 	}
@@ -874,14 +902,42 @@ func (d *doc) scanTrailers(b []byte, i int) {
 	n := bytes.Index(b[i:], word)
 	for n >= 0 {
 		i += n + len(word)
-		v := val{b: b, i: skipSpace(b, i)}
+		v := val{b: b}
 		if n = bytes.Index(b[i:], word); n >= 0 {
 			v.b = b[:i+n]
 		}
-		if v.isDict() && !v.raw("Root").isNull() {
+		if v.i = skipSpace(v.b, i); v.isDict() && !v.raw("Root").isNull() {
 			d.trailer = v
 		}
 	}
+}
+
+// header reads "N G obj" at or after i in the file and returns the position after it, or after
+// what there is of it. One with a comment in it is counted, because headerBefore does not see
+// it, so that others may be read past it each time.
+func (d *doc) header(i int) (num, gen, end int, ok bool) {
+	b := d.data
+	i = skipSpace(b, spaceEnd(b, i))
+	num, j := scanUint(b, i)
+	if j == i {
+		return 0, 0, i, false
+	}
+	at := spaceEnd(b, j)
+	k := skipSpace(b, at)
+	plain := k == at
+	gen, j = scanUint(b, k)
+	if j == k {
+		return 0, 0, k, false
+	}
+	at = spaceEnd(b, j)
+	k = skipSpace(b, at)
+	if len(b)-k < 3 || string(b[k:k+3]) != "obj" || k == j && !hasAt(b, k, "obj") {
+		return 0, 0, k, false
+	}
+	if !plain || k != at {
+		d.toil(4 * len(b))
+	}
+	return num, gen, k + 3, true
 }
 
 // headerBefore reads backwards from "obj" at i over the generation and object numbers.
@@ -891,7 +947,7 @@ func headerBefore(b []byte, i int) (num, gen, start int, ok bool) {
 			i--
 		}
 		end := i
-		for i > 0 && isDigit(b[i-1]) && end-i < 12 {
+		for i > 0 && isDigit(b[i-1]) {
 			i--
 		}
 		return i, end

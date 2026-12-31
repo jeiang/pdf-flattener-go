@@ -6,19 +6,23 @@ import (
 	"strconv"
 )
 
-// operator is one operator of a content stream with its operands.
-type operator struct {
+// operators goes through a content stream. All but b is about the operator that next has read.
+type operators struct {
+	b          []byte
 	start, end int // span with operands, and with the data of an inline image
 	at, stop   int // span of the operator itself
 	last, prev int // the last two operands
 	args       int // number of operands
+	ei         int // the next EI after a space, see imageEnd
 }
 
-// nextOperator reads the operator at or after i, together with the data of an
-// inline image. ok is false if there is no complete one left.
-func nextOperator(b []byte, i int) (o operator, ok bool) {
-	i = skipSpace(b, i)
+// next reads the next operator, together with the data of an inline image, or only sets start
+// if there is no complete one left.
+func (o *operators) next() bool {
+	b := o.b
+	i := skipSpace(b, spaceEnd(b, o.end))
 	o.start = i
+	last, prev, args := 0, 0, 0
 	for i < len(b) {
 		c := b[i]
 		at := i
@@ -36,45 +40,57 @@ func nextOperator(b []byte, i int) (o operator, ok bool) {
 			word := string(b[at:i])
 			if word != "true" && word != "false" && word != "null" {
 				o.at, o.stop = at, i
+				o.last, o.prev, o.args = last, prev, args
 				if word == "BI" {
-					i = imageEnd(b, i)
+					i = o.imageEnd(i)
 				}
 				o.end = i
-				return o, true
+				return true
 			}
 		}
-		o.prev, o.last = o.last, at
-		o.args++
-		i = skipSpace(b, i)
+		prev, last = last, at
+		args++
+		i = skipSpace(b, spaceEnd(b, i))
 	}
-	return o, false
+	return false
 }
 
 // imageEnd returns the position after the inline image whose dictionary starts at i.
-func imageEnd(b []byte, i int) int {
+func (o *operators) imageEnd(i int) int {
+	b := o.b
 	for i = skipSpace(b, i); i < len(b) && !hasAt(b, i, "ID"); i = skipSpace(b, i) {
 		i = max(skipNested(b, i, 0), i+1)
 	}
-	data := min(i+3, len(b))
-	for _, strict := range []bool{true, false} { // some leave out the space before EI
-		for i = data; i < len(b); {
-			n := bytes.Index(b[i:], []byte("EI"))
-			if n < 0 {
-				break
-			}
-			at := i + n
-			i = at + 2
-			if strict && class[b[at-1]] != chSpace || i < len(b) && class[b[i]] != chSpace {
-				continue
-			}
-			// The two letters can come up in the data. What follows the real ones is text.
-			text := true
-			for _, c := range b[i:min(i+12, len(b))] {
-				text = text && (c >= ' ' && c < 0x7f || class[c] == chSpace && c != 0)
-			}
-			if text {
-				return i
-			}
+	i = min(i+3, len(b))
+	if o.ei < i { // else it is still the next one, which can be far away from many images
+		o.ei = findEI(b, i, true)
+	}
+	at := o.ei
+	if at == len(b) {
+		at = findEI(b, i, false) // some leave out the space before it
+	}
+	return min(at+2, len(b))
+}
+
+// findEI returns where the first EI in b[i:] is that can end an image, or the length of b.
+func findEI(b []byte, i int, strict bool) int {
+	for ; i < len(b); i += 2 {
+		n := bytes.Index(b[i:], []byte("EI"))
+		if n < 0 {
+			break
+		}
+		i += n
+		end := i + 2
+		if strict && class[b[i-1]] != chSpace || end < len(b) && class[b[end]] != chSpace {
+			continue
+		}
+		// The two letters can come up in the data. What follows the real ones is text.
+		text := true
+		for _, c := range b[end:min(end+12, len(b))] {
+			text = text && (c >= ' ' && c < 0x7f || class[c] == chSpace && c != 0)
+		}
+		if text {
+			return i
 		}
 	}
 	return len(b)
@@ -121,16 +137,8 @@ func settle(b []byte, hidden []string, start string) settled {
 		text    bool
 		skipped []byte // hidden text since the last operator that set a position
 	)
-	i := 0
-	for {
-		o, ok := nextOperator(b, i)
-		if !ok {
-			if o.start < len(b) {
-				e.replace(o.start, len(b), "") // operands without an operator
-			}
-			break
-		}
-		i = o.end
+	o := operators{b: b}
+	for o.next() {
 		op := string(b[o.at:min(o.stop, o.at+8)])
 		switch op {
 		case "q":
@@ -205,6 +213,9 @@ func settle(b []byte, hidden []string, start string) settled {
 				skipped = append(append(skipped, b[o.start:o.end]...), '\n')
 			}
 		}
+	}
+	if o.start < len(b) {
+		e.replace(o.start, len(b), "") // operands without an operator
 	}
 	if e.out != nil {
 		e.out = append(e.out, b[e.from:]...)

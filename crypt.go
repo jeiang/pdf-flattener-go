@@ -358,15 +358,20 @@ func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte
 
 // text returns the bytes of a string value, still encrypted if the document is.
 func (v val) text() []byte {
-	b := v.b
 	switch {
 	case v.first() == '(':
-		end := stringEnd(b, v.i)
-		return unescape(b[v.i+1 : max(end-1, v.i+1)])
+		end, closed := textEnd(v.b, v.i)
+		v.passed(end)
+		if closed {
+			end--
+		}
+		return unescape(v.b[v.i+1 : end])
 	case v.first() == '<' && !v.isDict():
+		end, _ := textEnd(v.b, v.i)
+		v.passed(end)
 		var out []byte
 		half, have := byte(0), false
-		for _, c := range b[v.i+1 : hexStringEnd(b, v.i)] {
+		for _, c := range v.b[v.i+1 : end] {
 			h := hexVal(c)
 			if h > 15 {
 				continue

@@ -12,9 +12,17 @@ type val struct {
 	i   int
 	num uint32 // object whose key encrypts strings here, 0 when they are plain
 	gen uint16
+	d   *doc // that counts what takes long, nil if it can come up only once
 }
 
 func (v val) at(i int) val { v.i = i; return v }
+
+// passed counts the reading of v up to end.
+func (v val) passed(end int) {
+	if v.d != nil {
+		v.d.read(end - v.i)
+	}
+}
 
 func (v val) first() byte {
 	if v.i < len(v.b) {
@@ -36,7 +44,9 @@ func (v val) name() []byte {
 	if v.first() != '/' {
 		return nil
 	}
-	return decodeName(v.b[v.i+1 : regularEnd(v.b, v.i+1)])
+	end := regularEnd(v.b, v.i+1)
+	v.passed(end)
+	return decodeName(v.b[v.i+1 : end])
 }
 
 func decodeName(n []byte) []byte {
@@ -92,6 +102,7 @@ func (v val) number() (float64, bool) {
 	if neg {
 		f = -f
 	}
+	v.passed(i)
 	return f, digits > 0
 }
 
@@ -105,25 +116,24 @@ func (v val) integer() (int, bool) {
 
 func (v val) boolean() bool { return hasAt(v.b, v.i, "true") }
 
-// next returns the key and the place of the next value in a dictionary from i on, nil after
-// the last one, and where to go on.
-func (v val) next(i int) (key []byte, at, end int) {
-	b := v.b
+// nextEntry returns the key and the place of the next value in a dictionary from i on, nil
+// after the last one, and where to go on.
+func nextEntry(b []byte, i int) (key []byte, at, end int) {
 	for {
-		i = skipSpace(b, i)
-		if i >= len(b) || b[i] == '>' && (i+1 >= len(b) || b[i+1] == '>') || hasAt(b, i, "endobj") {
-			return nil, i, i
-		}
-		if b[i] != '/' {
-			i = max(skipNested(b, i, 0), i+1)
+		i = skipSpace(b, spaceEnd(b, i))
+		if i < len(b) && b[i] == '/' {
+			j := regularEnd(b, i+1)
+			at := skipSpace(b, spaceEnd(b, j))
+			if end := skipNested(b, at, 0); end > at {
+				return b[i+1 : j], at, end
+			}
+			i = at
 			continue
 		}
-		j := regularEnd(b, i+1)
-		at := skipSpace(b, j)
-		if end := skipNested(b, at, 0); end > at {
-			return b[i+1 : j], at, end
+		if i >= len(b) || b[i] == '>' && (i+1 >= len(b) || b[i+1] == '>') || objectEnds(b, i) {
+			return nil, i, i
 		}
-		i = at
+		i = max(skipNested(b, i, 0), i+1)
 	}
 }
 
@@ -133,9 +143,11 @@ func (v val) entries() iter.Seq2[[]byte, val] {
 		if !v.isDict() {
 			return
 		}
-		for key, at, i := v.next(v.i + 2); key != nil && yield(key, v.at(at)); {
-			key, at, i = v.next(i)
+		key, at, i := nextEntry(v.b, v.i+2)
+		for key != nil && yield(key, v.at(at)) {
+			key, at, i = nextEntry(v.b, i)
 		}
+		v.passed(i)
 	}
 }
 
@@ -148,8 +160,8 @@ func (v val) elems() iter.Seq[val] {
 		b, i := v.b, v.i+1
 		for {
 			i = skipSpace(b, i)
-			if i >= len(b) || b[i] == ']' || hasAt(b, i, "endobj") {
-				return
+			if i >= len(b) || b[i] == ']' || objectEnds(b, i) {
+				break
 			}
 			j := skipNested(b, i, 0)
 			if j == i {
@@ -157,41 +169,34 @@ func (v val) elems() iter.Seq[val] {
 				continue
 			}
 			if !yield(v.at(i)) {
-				return
+				break
 			}
 			i = j
 		}
+		v.passed(i)
 	}
 }
 
 // raw returns the unresolved value of key. The last of duplicate keys wins.
 func (v val) raw(key string) val {
-	found, _ := v.find(key)
-	return found
-}
-
-// find is raw, and also returns how long the dictionary is.
-func (v val) find(key string) (found val, size int) {
 	if !v.isDict() {
-		return val{}, 0
+		return val{}
 	}
-	k, at, i := v.next(v.i + 2)
-	for ; k != nil; k, at, i = v.next(i) {
+	found := -1
+	k, at, i := nextEntry(v.b, v.i+2)
+	for ; k != nil; k, at, i = nextEntry(v.b, i) {
 		if string(k) == key || bytes.IndexByte(k, '#') >= 0 && string(decodeName(k)) == key {
-			found = v.at(at)
+			found = at
 		}
 	}
-	return found, i - v.i
+	if v.passed(i); found < 0 {
+		return val{}
+	}
+	return v.at(found)
 }
 
 // get returns the value of key with references followed.
-func (d *doc) get(v val, key string) val {
-	found, size := v.find(key)
-	if size > 4096 {
-		d.spend(size) // for the time it takes, which can be over and over
-	}
-	return d.deref(found)
-}
+func (d *doc) get(v val, key string) val { return d.deref(v.raw(key)) }
 
 // deref follows references until it reaches a direct value.
 func (d *doc) deref(v val) val {

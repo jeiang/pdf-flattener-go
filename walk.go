@@ -295,7 +295,7 @@ func (w *walker) dict(b []byte, i int, k kind, depth int, h *held) int {
 	w.out = append(w.out, "<<"...)
 	w.need = false
 	for depth <= maxDepth {
-		i = skipSpace(b, i)
+		i = skipSpace(b, spaceEnd(b, i))
 		if i >= len(b) {
 			break
 		}
@@ -308,7 +308,7 @@ func (w *walker) dict(b []byte, i int, k kind, depth int, h *held) int {
 			continue
 		}
 		if b[i] != '/' {
-			if hasAt(b, i, "endobj") || hasAt(b, i, "stream") {
+			if objectEnds(b, i) || hasAt(b, i, "stream") {
 				break
 			}
 			i = max(skipNested(b, i, 0), i+1)
@@ -329,7 +329,7 @@ func (w *walker) dict(b []byte, i int, k kind, depth int, h *held) int {
 				act = holdParms
 			}
 		}
-		at := skipSpace(b, j)
+		at := skipSpace(b, spaceEnd(b, j))
 		if at >= len(b) || b[at] == '>' && at+1 < len(b) && b[at+1] == '>' {
 			i = at
 			continue
@@ -493,16 +493,9 @@ func isDigitOrDot(c byte) bool { return isDigit(c) || c == '.' }
 
 // text copies a string, writing it anew if it is encrypted or not well-formed.
 func (w *walker) text(b []byte, i int) int {
-	j, whole := 0, false
-	if b[i] == '(' {
-		j = stringEnd(b, i)
-		whole = j-i >= 2 && b[j-1] == ')'
-	} else {
-		j = hexStringEnd(b, i)
-		whole = b[j-1] == '>'
-		for k := i + 1; whole && k < j-1; k++ {
-			whole = hexVal(b[k]) <= 15 || class[b[k]] == chSpace
-		}
+	j, whole := textEnd(b, i)
+	for k := i + 1; whole && b[i] == '<' && k < j-1; k++ {
+		whole = hexVal(b[k]) <= 15 || class[b[k]] == chSpace
 	}
 	w.need = false
 	if encrypted := w.d.crypt != nil && w.num != 0; whole && !encrypted {
@@ -522,7 +515,7 @@ func (w *walker) array(b []byte, i int, k kind, depth int) int {
 	// Arena positions of the last two integers, which an R turns into a reference.
 	a1, a2 := -1, -1
 	for {
-		i = skipSpace(b, i)
+		i = skipSpace(b, spaceEnd(b, i))
 		if i >= len(b) {
 			break
 		}
@@ -548,7 +541,7 @@ func (w *walker) array(b []byte, i int, k kind, depth int) int {
 				i = j
 				continue
 			}
-			j = regularEnd(b, j)
+			j = numberEnd(b, i)
 			w.numeral(b, i, j)
 			a1, a2 = -1, -1
 			i = j
@@ -564,7 +557,7 @@ func (w *walker) array(b []byte, i int, k kind, depth int) int {
 			continue
 		}
 		a1, a2 = -1, -1
-		if c == '>' || c == 'e' && (hasAt(b, i, "endobj") || hasAt(b, i, "endstream")) {
+		if c == '>' || objectEnds(b, i) || c == 'e' && hasAt(b, i, "endstream") {
 			break // the closing bracket is missing
 		}
 		if c == ')' || c == '{' || c == '}' {

@@ -171,7 +171,6 @@ func (d *doc) numbers(v val) (all []float64) {
 		f, _ := d.deref(e).number()
 		all = append(all, max(-1e6, min(1e6, f)))
 	}
-	d.spend(8 * len(all))
 	return all
 }
 
@@ -544,12 +543,7 @@ func (d *doc) style(v val) style {
 	}
 	t.align = align
 	b := d.textIn(da)
-	for i := 0; ; {
-		o, ok := nextOperator(b, i)
-		if !ok {
-			return t
-		}
-		i = o.end
+	for o := (operators{b: b}); o.next(); {
 		switch op := string(b[o.at:o.stop]); {
 		case op == "Tf" && o.args >= 2:
 			t.font = string(val{b: b, i: o.prev}.name())
@@ -559,6 +553,7 @@ func (d *doc) style(v val) style {
 			t.color, t.op = string(b[o.start:o.at]), op
 		}
 	}
+	return t
 }
 
 // inherited returns the value of key in the field v, or in the closest field above

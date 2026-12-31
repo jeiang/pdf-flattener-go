@@ -7,37 +7,52 @@ const (
 	chRegular = iota
 	chSpace
 	chDelim
+	chComment // the delimiter that starts one, which has the bit of chSpace
 )
 
 var class = func() (t [256]uint8) {
 	for _, c := range "\x00\t\n\f\r " {
 		t[c] = chSpace
 	}
-	for _, c := range "()<>[]{}/%" {
+	for _, c := range "()<>[]{}/" {
 		t[c] = chDelim
 	}
+	t['%'] = chComment
 	return
 }()
 
 func isDigit(c byte) bool { return c-'0' <= 9 }
 
-// skipSpace returns the position of the next token at or after i, passing comments.
+// spaceEnd returns the end of the run of white space starting at i.
+func spaceEnd(b []byte, i int) int {
+	for i < len(b) && class[b[i]] == chSpace {
+		i++
+	}
+	return i
+}
+
+// skipSpace returns the position of the next token at or after i, passing comments. It is
+// inlined, and calls nothing from a spaceEnd on, unless there is a comment.
 func skipSpace(b []byte, i int) int {
-	for i < len(b) {
-		c := b[i]
-		if class[c] == chSpace {
-			i++
-			continue
-		}
-		if c != '%' {
-			return i
-		}
-		for i < len(b) && b[i] != '\n' && b[i] != '\r' {
+	if i < len(b) && class[b[i]]&chSpace != 0 {
+		return skipComments(b, i)
+	}
+	return i
+}
+
+func skipComments(b []byte, i int) int {
+	for i < len(b) && class[b[i]]&chSpace != 0 {
+		if b[i] == '%' {
+			i, _ = textEnd(b, i)
+		} else {
 			i++
 		}
 	}
 	return i
 }
+
+// skipNear is skipSpace for what has to follow closely: a file can be full of comments.
+func skipNear(b []byte, i int) int { return skipSpace(b[:min(i+longText, len(b))], i) }
 
 // regularEnd returns the end of the run of regular characters starting at i.
 func regularEnd(b []byte, i int) int {
@@ -47,10 +62,37 @@ func regularEnd(b []byte, i int) int {
 	return i
 }
 
+// numberEnd is regularEnd for a number, which can have the "obj" of the next object right behind.
+func numberEnd(b []byte, i int) int {
+	end := regularEnd(b, i)
+	if end > i+3 && string(b[end-3:end]) == "obj" {
+		return end - 3
+	}
+	return end
+}
+
 // hasAt reports whether word stands at i, not continued by a regular character.
 func hasAt(b []byte, i int, word string) bool {
 	return len(b)-i >= len(word) && string(b[i:i+len(word)]) == word &&
 		(i+len(word) == len(b) || class[b[i+len(word)]] != chRegular)
+}
+
+// beginsAt reports whether a word at i is one of its own and not the rest of another or of a name.
+func beginsAt(b []byte, i int) bool { return class[b[i-1]] != chRegular && b[i-1] != '/' }
+
+// objectEnds reports whether the object that goes on at i ends there, with endobj or because
+// the "obj" of the next one stands there.
+func objectEnds(b []byte, i int) bool {
+	switch b[i] {
+	case 'e':
+		return hasAt(b, i, "endobj")
+	case 'o':
+		if len(b)-i >= 3 && string(b[i:i+3]) == "obj" {
+			_, _, _, ok := headerBefore(b, i)
+			return ok
+		}
+	}
+	return false
 }
 
 // scanUint reads the digits at i. It returns end == i when there are none, and
@@ -71,61 +113,77 @@ func scanRef(b []byte, i int) (num, end int, ok bool) {
 	if j == i || j >= len(b) || class[b[j]] != chSpace {
 		return 0, i, false
 	}
-	k := skipSpace(b, j)
+	k := skipSpace(b, spaceEnd(b, j))
 	_, j = scanUint(b, k)
 	if j == k {
 		return 0, i, false
 	}
-	k = skipSpace(b, j)
+	k = skipSpace(b, spaceEnd(b, j))
 	if k == j || !hasAt(b, k, "R") {
 		return 0, i, false
 	}
 	return num, k + 1, true
 }
 
-// scanHeader reads "N G obj" at i and returns the position after it.
-func scanHeader(b []byte, i int) (num, gen, end int, ok bool) {
-	i = skipSpace(b, i)
-	num, j := scanUint(b, i)
-	if j == i {
-		return 0, 0, i, false
-	}
-	k := skipSpace(b, j)
-	gen, j = scanUint(b, k)
-	if j == k {
-		return 0, 0, i, false
-	}
-	k = skipSpace(b, j)
-	if len(b)-k < 3 || string(b[k:k+3]) != "obj" {
-		return 0, 0, i, false
-	}
-	return num, gen, k + 3, true
-}
+// longText is how much of a string or comment is passed before the end of its object is
+// looked for in there, which it hides if nothing closes it.
+const longText = 4 << 10
 
-// stringEnd returns the position after the literal string that opens at i.
-func stringEnd(b []byte, i int) int {
-	depth := 0
+// textEnd returns the position after the string or comment that starts at i, and whether
+// something closes it. If nothing does, it ends with its object: a file can be full of them.
+func textEnd(b []byte, i int) (end int, closed bool) {
+	kind, depth := b[i], 0
 	for i < len(b) {
-		switch b[i] {
-		case '\\':
-			i++
+		from, s := i, b[:min(i+longText, len(b))]
+		switch kind {
 		case '(':
-			depth++
-		case ')':
-			if depth--; depth == 0 {
-				return i + 1
+			for ; i < len(s); i++ {
+				switch s[i] {
+				case '\\':
+					i++
+				case '(':
+					depth++
+				case ')':
+					if depth--; depth == 0 {
+						return i + 1, true
+					}
+				}
+			}
+		case '<':
+			if n := bytes.IndexByte(s[i:], '>'); n >= 0 {
+				return i + n + 1, true
+			}
+			i = len(s)
+		default:
+			for ; i < len(s); i++ {
+				if s[i] == '\n' || s[i] == '\r' {
+					return i + 1, true
+				}
 			}
 		}
-		i++
+		if at := objectEnd(b, from, len(s)); at >= 0 {
+			return at, false
+		}
 	}
-	return len(b)
+	return len(b), false
 }
 
-func hexStringEnd(b []byte, i int) int {
-	if n := bytes.IndexByte(b[i:], '>'); n >= 0 {
-		return i + n + 1
+// objectEnd returns the first place in b[i:end] where an object ends or the next one starts,
+// or else -1.
+func objectEnd(b []byte, i, end int) int {
+	for ; ; i += 3 {
+		n := bytes.Index(b[i:min(end+2, len(b))], []byte("obj"))
+		if n < 0 {
+			return -1
+		}
+		i += n
+		if bytes.HasSuffix(b[:i], []byte("end")) {
+			return i - 3
+		}
+		if _, _, start, ok := headerBefore(b, i); ok {
+			return start
+		}
 	}
-	return len(b)
 }
 
 const maxDepth = 256 // nesting beyond this is treated as the end of the object
@@ -140,13 +198,12 @@ func skipNested(b []byte, i, depth int) int {
 	switch c := b[i]; c {
 	case '/':
 		return regularEnd(b, i+1)
-	case '(':
-		return stringEnd(b, i)
-	case '<':
-		if i+1 >= len(b) || b[i+1] != '<' {
-			return hexStringEnd(b, i)
+	case '(', '<':
+		if c == '<' && i+1 < len(b) && b[i+1] == '<' {
+			return skipUntilClose(b, i+2, '>', depth)
 		}
-		return skipUntilClose(b, i+2, '>', depth)
+		end, _ := textEnd(b, i)
+		return end
 	case '[':
 		return skipUntilClose(b, i+1, ']', depth)
 	case ')', '>', ']', '{', '}':
@@ -155,11 +212,14 @@ func skipNested(b []byte, i, depth int) int {
 	if _, end, ok := scanRef(b, i); ok {
 		return end
 	}
+	if isDigit(b[i]) {
+		return numberEnd(b, i)
+	}
 	return regularEnd(b, i)
 }
 
 // notable marks the characters that skipUntilClose has to look at: all that open or close
-// something, the one that starts a comment, and the last ones of endobj and endstream.
+// something, the one that starts a comment, and the last ones of obj and endstream.
 var notable = func() (t [256]bool) {
 	for _, c := range "()<>[]%jm" {
 		t[c] = true
@@ -168,7 +228,7 @@ var notable = func() (t [256]bool) {
 }()
 
 // skipUntilClose returns the position behind the closer of what was opened before i. If
-// the object ends first, that is where it does.
+// the object ends first, that is at endobj, endstream, or the next one.
 func skipUntilClose(b []byte, i int, closer byte, depth int) int {
 	if depth > maxDepth {
 		return len(b)
@@ -190,13 +250,19 @@ func skipUntilClose(b []byte, i int, closer byte, depth int) int {
 				return i + 2
 			}
 			i++
-		case 'j', 'm':
+		case 'j':
 			i++
-			word := "endobj"
-			if c == 'm' {
-				word = "endstream"
+			if at := i - len("obj"); at >= start && string(b[at:i]) == "obj" {
+				if _, _, next, ok := headerBefore(b, at); ok {
+					return next
+				}
+				if at -= len("end"); at >= start && hasAt(b, at, "endobj") && beginsAt(b, at) {
+					return at
+				}
 			}
-			if at := i - len(word); at >= start && hasAt(b, at, word) && class[b[at-1]] != chRegular && b[at-1] != '/' {
+		case 'm':
+			i++
+			if at := i - len("endstream"); at >= start && hasAt(b, at, "endstream") && beginsAt(b, at) {
 				return at
 			}
 		case '%':
