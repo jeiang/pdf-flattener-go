@@ -724,6 +724,10 @@ func TestSyntax(t *testing.T) {
 		"<</Type/Page/Parent 2 0 R/Resources<</ExtGState<</G<</A<4 1zz4\n2>/B --5/C 1.2.3/D what/E(un\\(bal)/F<41\n4>/G[1 2)3 {} <4x>]/H 5./I<</Bad<</J}/K 7>>>>>>>>")
 	check(t, flattened(t, src, Options{}), "<</Type/Page/Parent 2 0 R/MediaBox[0 0 12611.971653543307 0.5]/Resources<</ExtGState<</G<<"+
 		"/A<4142>/B -5/C 1.2/E(un\\(bal)/F<41\n4>/G[1 2 3<40>]/H 5./I<</Bad<</K 7>>>>>>>>>>/Contents[]>>\n")
+	// No member of an object stream has data, whatever stands behind it.
+	src = []byte("%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[<</Contents 4 0 R/Annots[<</Subtype/Square/F 4/Rect[0 0 9 9]>>]>>]>>endobj " +
+		"3 0 obj" + streamOf("/Type/ObjStm/N 1/First 4", "4 0 <<>>stream\nn") + "endobj trailer<</Root 1 0 R>>")
+	flattened(t, src, Options{})
 }
 
 // TestPageTrees looks for the pages of trees that are not sound. Each page has its own width.

@@ -185,10 +185,7 @@ func (w *walker) object(v val, k kind, r *rec) {
 		return
 	}
 	var raw []byte
-	if v.key.num != 0 {
-		raw, r.stream = w.d.rawStream(v.buf(), end, h.val(h.length))
-	}
-	if r.stream {
+	if raw, r.stream = w.d.rawStream(v.buf(), end, h.val(h.length)); r.stream {
 		if h.oc != 0 && !w.d.visible(h.val(h.oc)) {
 			w.out, w.refs = append(w.out[:r.pos], "<</Type/XObject/Subtype/Form/BBox[0 0 0 0]"...), w.refs[:r.ref0]
 			return

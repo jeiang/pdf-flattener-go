@@ -673,11 +673,11 @@ func (s *endScan) find(b []byte, i int, word string) int {
 	return at
 }
 
-// rawStream returns the undecoded data of the stream whose dictionary is v and
-// ends at end, without the dictionary's Length being trusted.
+// rawStream returns the undecoded data of the stream whose dictionary ends at end in b,
+// without the dictionary's Length being trusted. Only the file has any, no object stream.
 func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
 	i := skipNear(b, end)
-	if len(b)-i < 6 || string(b[i:i+6]) != "stream" {
+	if len(b)-i < 6 || string(b[i:i+6]) != "stream" || &b[0] != &d.data[0] {
 		return nil, false
 	}
 	i += 6
