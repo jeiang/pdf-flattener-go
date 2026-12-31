@@ -101,7 +101,7 @@ func (s *sketch) finish(w *walker) (g drawing, ok bool) {
 				for c := range uint16(255) {
 					w.out = append(appendNumber(w.out, f.width(c+1)), ' ')
 				}
-				w.out = append(w.out, ']')
+				w.out[len(w.out)-1] = ']'
 			case f.base != "ZapfDingbats":
 				w.out = append(w.out, "/Encoding/WinAnsiEncoding"...)
 			}
