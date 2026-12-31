@@ -73,7 +73,8 @@ func Append(dst, src []byte, o Options) ([]byte, Report, error) {
 	return out, r, nil
 }
 
-// Write writes the flattened form of the PDF in src to w, as it is produced.
+// Write writes the flattened form of the PDF in src to w, as it is produced. After an error, w
+// may have the beginning of it.
 func Write(w io.Writer, src []byte, o Options) (Report, error) {
 	return run(src, o, func(e *engine) error { return e.writeTo(stream{w}) })
 }

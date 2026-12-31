@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"sync"
 	"sync/atomic"
 
@@ -59,7 +60,7 @@ func main() {
 		debug.SetGCPercent(400)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(int64(atOnce) << 28)
+		keepBelow(uint64(atOnce) << 28)
 	}
 
 	var next atomic.Int64
@@ -117,4 +118,21 @@ func convert(dst, src string, o flatten.Options) (flatten.Report, error) {
 		return r, err
 	}
 	return r, os.WriteFile(dst, out, 0o666)
+}
+
+// keepBelow limits the memory to so many bytes, or to a sixteenth more than what was in use after
+// the last collection. Below what a document needs, Go would collect garbage without a pause.
+func keepBelow(limit uint64) {
+	debug.SetMemoryLimit(int64(limit))
+	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	var watch func()
+	watch = func() {
+		runtime.AddCleanup(new(any), func(int) { // after the next collection
+			metrics.Read(live)
+			used := live[0].Value.Uint64()
+			debug.SetMemoryLimit(int64(max(limit, used+used/16)))
+			watch()
+		}, 0)
+	}
+	watch()
 }
