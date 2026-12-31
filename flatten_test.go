@@ -672,6 +672,7 @@ func TestTooLarge(t *testing.T) {
 		runtime.ReadMemStats(&before)
 		_, _, err := Append(nil, c.src, Options{MaxStream: c.max})
 		runtime.ReadMemStats(&after)
+		// The largest take 62 MB, 70 with the race detector, and each at least 97 without its limit.
 		if n := after.TotalAlloc - before.TotalAlloc; n > 80<<20 {
 			t.Errorf("%s: %d MB, %v", what, n>>20, err)
 		}
