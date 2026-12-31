@@ -65,12 +65,9 @@ func (d *doc) visible(v val) bool {
 		return true
 	}
 	d.spend(100) // it takes time, which many pages can share the resources for
-	if d.off[uint32(v.ref())] {
-		return false
-	}
 	m := d.deref(v)
 	if string(d.get(m, "Type").name()) != "OCMD" {
-		return true
+		return !d.off[uint32(v.ref())]
 	}
 	if e := d.get(m, "VE"); e.isArray() {
 		left := 1000
