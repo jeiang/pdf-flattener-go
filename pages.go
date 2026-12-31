@@ -378,10 +378,11 @@ func (w *walker) content(b []byte) {
 	w.extra(&job{d: w.d, raw: b, tail: []byte("<<")})
 }
 
-// contentRefs writes references to the content streams of a page.
+// contentRefs writes references to the content streams of a page. Some programs show nothing of
+// it if there is anything else in the list.
 func (w *walker) contentRefs(v val) {
 	add := func(e val) {
-		if num := e.ref(); num != 0 && w.d.exists(num) {
+		if num := e.ref(); num != 0 && w.d.isStream(w.d.deref(e)) {
 			w.refer(uint32(num), kAny)
 		}
 	}
@@ -454,8 +455,4 @@ func (w *walker) intents(list val) {
 		w.out = append(w.out, ']')
 	}
 	w.need = false
-}
-
-func (d *doc) exists(num int) bool {
-	return num < len(d.xref) && d.xref[num].kind() >= entryOffset
 }

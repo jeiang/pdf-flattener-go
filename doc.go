@@ -533,7 +533,7 @@ func bigEndian(b []byte, i, n int) int {
 // object returns the value of an object, null when it does not exist. There is none with
 // number 0.
 func (d *doc) object(num int) val {
-	if num <= 0 || num >= len(d.xref) {
+	if num <= 0 || !d.has(num) {
 		return val{}
 	}
 	e := d.xref[num]
@@ -542,7 +542,7 @@ func (d *doc) object(num int) val {
 		off := int(e >> 18)
 		if off < len(d.data) {
 			n, gen, i, ok := d.header(off)
-			if ok = ok && n == num; ok {
+			if ok = ok && (n == num || d.misnamed(n, off)); ok {
 				i = skipSpace(d.data, spaceEnd(d.data, i))
 			}
 			if d.read(i - off); ok {
@@ -577,6 +577,30 @@ func (d *doc) object(num int) val {
 		}
 	}
 	return val{}
+}
+
+// has reports whether there is an object num. If the table does not even call it free, something
+// is wrong with the table, unless that is still being read.
+func (d *doc) has(num int) bool {
+	var e entry
+	if num < len(d.xref) {
+		e = d.xref[num]
+	}
+	if e == 0 && num > 0 && d.stms != nil {
+		d.broken.Store(true)
+	}
+	return e.kind() >= entryOffset
+}
+
+// misnamed reports whether the object at off only claims to have the number n, as the table has
+// the one with that number elsewhere.
+func (d *doc) misnamed(n, off int) bool {
+	if n >= len(d.xref) || d.xref[n].kind() != entryOffset {
+		return false
+	}
+	at := min(int(d.xref[n]>>18), len(d.data))
+	num, _, _, ok := d.header(at)
+	return ok && num == n && at != off
 }
 
 // stream returns the decoded object stream num, nil when it is unusable.
@@ -679,14 +703,33 @@ func (d *doc) find(s *endScan, i int, word string) int {
 	return at
 }
 
-// rawStream returns the undecoded data of the stream whose dictionary ends at end in b,
-// without the dictionary's Length being trusted. Only the file has any, no object stream.
-func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
+// isStream reports whether v is the dictionary of a stream.
+func (d *doc) isStream(v val) bool {
+	if !v.isDict() {
+		return false
+	}
+	end := skipValue(v.buf(), v.i)
+	d.read(end - v.i)
+	return d.dataAt(v.buf(), end) > 0
+}
+
+// dataAt returns the position behind the keyword that follows the dictionary of a stream, which
+// ends at end in b, or 0 if there is none. Only the file has any, no object stream.
+func (d *doc) dataAt(b []byte, end int) int {
 	i := skipNear(b, end)
 	if len(b)-i < 6 || string(b[i:i+6]) != "stream" || &b[0] != &d.data[0] {
+		return 0
+	}
+	return i + 6
+}
+
+// rawStream returns the undecoded data of the stream whose dictionary ends at end in b,
+// without the dictionary's Length being trusted.
+func (d *doc) rawStream(b []byte, end int, length val) ([]byte, bool) {
+	i := d.dataAt(b, end)
+	if i == 0 {
 		return nil, false
 	}
-	i += 6
 	start := i
 	for i < len(b) && b[i] == ' ' {
 		i++
@@ -806,7 +849,8 @@ func (d *doc) rebuild(password string) error {
 	b := d.data
 	all := valueAt(b, 0)
 
-	var members []int // object streams, in file order
+	var members []int  // object streams, in file order
+	var pieces []entry // objects that the next one or the end of the file cuts off
 	var catalog int
 	for i := 0; i < len(b); {
 		n := bytes.Index(b[i:], []byte("obj"))
@@ -830,6 +874,14 @@ func (d *doc) rebuild(password string) error {
 		}
 		before := d.xref[num]
 		d.xref[num] = offsetEntry(start, gen)
+		cut := func() bool { // it is only a piece, so what was there stays
+			if before.kind() == entryOffset {
+				d.xref[num] = before
+				return true
+			}
+			pieces = append(pieces, d.xref[num])
+			return false
+		}
 		v := all.at(skipNear(b, i))
 		if !v.isDict() {
 			continue
@@ -839,8 +891,7 @@ func (d *doc) rebuild(password string) error {
 			end = v.i + n // a damaged string can hide the end
 		}
 		i = max(i, end)
-		if before.kind() == entryOffset && string(b[end-2:end]) != ">>" && !hasAt(b, end, "endobj") {
-			d.xref[num] = before // this one is only a piece, which the next object cuts off
+		if string(b[end-2:end]) != ">>" && !hasAt(b, end, "endobj") && cut() {
 			continue
 		}
 		v.end = end
@@ -871,6 +922,9 @@ func (d *doc) rebuild(password string) error {
 					next = objectWithin(b, min(from+max(n, 0), next), next)
 				}
 			}
+			if skipEOL(b, next) == len(b) || next < from+len(data) {
+				cut()
+			}
 			i = max(i, next)
 		}
 	}
@@ -880,6 +934,12 @@ func (d *doc) rebuild(password string) error {
 	}
 	if err := d.index(password); err != nil {
 		return err
+	}
+	// A piece is better than nothing, but not than what an object stream has.
+	for _, e := range pieces {
+		if num, _, _, _ := d.header(int(e >> 18)); d.xref[num] == e {
+			d.xref[num] = 0
+		}
 	}
 	for _, num := range members {
 		at := d.xref[num]
@@ -898,6 +958,11 @@ func (d *doc) rebuild(password string) error {
 			if e := d.xref[n]; e.kind() != entryOffset || e < at {
 				d.xref[n] = memberEntry(num, idx)
 			}
+		}
+	}
+	for _, e := range pieces {
+		if num, _, _, _ := d.header(int(e >> 18)); d.xref[num] == 0 {
+			d.xref[num] = e
 		}
 	}
 	d.broken.Store(false)

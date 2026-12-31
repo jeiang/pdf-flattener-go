@@ -108,13 +108,7 @@ func (d *doc) filterChain(names, parms val) (c chain) {
 		c.n++
 	}
 	if names.first() == '/' {
-		if parms.isArray() {
-			for p := range parms.elems() {
-				parms = d.deref(p)
-				break
-			}
-		}
-		add(names, parms)
+		add(names, parms) // an array does not belong to a single filter, nor to its data
 		return c
 	}
 	if !names.isArray() {

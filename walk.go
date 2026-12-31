@@ -114,7 +114,7 @@ func (w *walker) swell() {
 
 // claim queues object num unless some walker already has it as this kind.
 func (w *walker) claim(num uint32, k kind) {
-	if int(num) >= len(w.d.xref) || w.d.xref[num].kind() < entryOffset {
+	if !w.d.has(int(num)) {
 		return
 	}
 	bit := uint32(1) << k

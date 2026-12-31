@@ -490,6 +490,8 @@ func TestTooLarge(t *testing.T) {
 	hex := streamOf("/Filter[/CCITTFaxDecode/ASCIIHexDecode]/DecodeParms[<</K -1/Columns 8/Rows 1000000>>null]", "x")
 	const annots, layers = "/Annots[100 0 R]", "/OCProperties<</OCGs[100 0 R]/D<</OFF[100 0 R]>>>>"
 	const layer, shape = "<</Type/OCG/Name(n)>>", "/F 4/Rect[0 0 9 9]>>"
+	// a field whose appearance is read to see whether it shows the value
+	const value, valued = "/AcroForm<</NeedAppearances true>>", "<</Subtype/Widget/FT/Tx/V(v)/AP<</N 101 0 R>>" + shape
 	var comments []string // each in another font
 	for i := range 10 {
 		comments = append(comments, fmt.Sprintf("<</Subtype/FreeText/DA(/N%d 9 Tf)/Contents(t)", i)+shape)
@@ -593,24 +595,25 @@ func TestTooLarge(t *testing.T) {
 		"what comes before a member":  lead("/Subtype/Line/BS", times(" ", most)+"<<>>"),
 		"a header with a comment":     commented,
 		"space behind a number":       lead("/Subtype/Square/F", "4"+times(" ", most)+"x"),
-		"space before data":           pages("", annots, "<</Subtype/Stamp/AP<</N 101 0 R>>"+shape, "<</BBox[0 0 9 9]/Length 1>>stream"+times(" ", most)+"\nn\nendstream"),
-		"space behind data":           pages("", annots, "<</Subtype/Stamp/AP<</N 101 0 R>>"+shape, "<</BBox[0 0 9 9]/Length 1>>stream\nn"+times(" ", most)+"endstream"),
+		"space before data":           pages(value, annots, valued, "<</BBox[0 0 9 9]/Length 1>>stream"+times(" ", most)+"\nn\nendstream"),
+		"space behind data":           pages(value, annots, valued, "<</BBox[0 0 9 9]/Length 1>>stream\nn"+times(" ", most)+"endstream"),
 		"space that pages inherit":    inStreams(0, "<</Type/Pages/Kids[<</Resources<<"+times(" ", most)+">>/Kids["+times("<<>>", 60)+"]>>]>>"),
 		"space in parameters": pages("", "/Contents 100 0 R", append([]string{list(102, 60), "<<" + times(" ", most) + ">>"},
 			slices.Repeat([]string{streamOf("/Filter/FlateDecode/DecodeParms 101 0 R", pack("n"))}, 60)...)...),
-		"space in front of a table": beside(times(" ", most)),
-		"a table that many share":   beside("999 0 obj<</Type/XRef/W[1 1 1]/Size 1/Length 3" + times(" ", most) + ">>stream\nabc\nendstream endobj\n"),
-		"streams without an end":    pages("", "/Contents 100 0 R", endless...),
-		"references to references":  pages("", annots, append([]string{"<</Subtype/Square/C 101 0 R" + shape}, chain...)...),
-		"what is no content":        pages("", annots+"/Contents 101 0 R", "<</Subtype/Square"+shape, "["+times("102 0 R ", 100)+"]", "<<>>"),
-		"items of a list box":       pages("", annots, "<</Subtype/Widget/FT/Ch/DA(/Helv .01 Tf)/Opt 101 0 R"+shape, "["+times("(a)", 60)+"]"),
-		"a text that has to fit":    lead("/Subtype/Widget/FT/Tx/Ff 4096/DA(/Helv 0 Tf)/V", "("+times("w ", 2500)+")"),
-		"fonts of an appearance": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/V(v)/AP<</N 101 0 R>>"+shape,
+		"space in front of a table":       beside(times(" ", most)),
+		"a table that many share":         beside("999 0 obj<</Type/XRef/W[1 1 1]/Size 1/Length 3" + times(" ", most) + ">>stream\nabc\nendstream endobj\n"),
+		"contents with a long dictionary": pages("", "/Contents 100 0 R", "<<"+times(" ", most)+">>stream\nn\nendstream"),
+		"streams without an end":          pages("", "/Contents 100 0 R", endless...),
+		"references to references":        pages("", annots, append([]string{"<</Subtype/Square/C 101 0 R" + shape}, chain...)...),
+		"what is no content":              pages("", annots+"/Contents 101 0 R", "<</Subtype/Square"+shape, "["+times("102 0 R ", 100)+"]", "<<>>"),
+		"items of a list box":             pages("", annots, "<</Subtype/Widget/FT/Ch/DA(/Helv .01 Tf)/Opt 101 0 R"+shape, "["+times("(a)", 60)+"]"),
+		"a text that has to fit":          lead("/Subtype/Widget/FT/Tx/Ff 4096/DA(/Helv 0 Tf)/V", "("+times("w ", 2500)+")"),
+		"fonts of an appearance": pages(value, annots, valued,
 			streamOf("/Subtype/Form/BBox[0 0 9 9]", times("/F 1 Tf ", 100))),
 		"look-ups": pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
 		"fields":   document(append([]string{tree[0], "<</Type/Pages/Kids[" + times("<<>>", 59) + "<</Annots[" + widgets + "]>>]>>"}, fields...)...),
 		"options":  pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 100)+"]"+shape, "("+times("t", 1000)+")"),
-		"appearances": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/AP<</N 101 0 R>>"+shape,
+		"appearances": pages(value, annots, valued,
 			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack(times(" ", 1<<18)))),
 		"codes of a font": pages("/AcroForm<</DR<</Font<</F 101 0 R>>>>>>", annots, "<</Subtype/FreeText/DA(/F 9 Tf)/Contents(t)"+shape,
 			"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 102 0 R>>", streamOf("", times("1 beginbfrange <0000><0fff><0100> endbfrange ", 240))),
@@ -857,6 +860,9 @@ func TestPageTrees(t *testing.T) {
 		{" 6", update, one},
 		// The next object cuts off what would be a new version of the page.
 		{" 3", "3 0 obj<</MediaBox[0 0 7 9 0 obj<<>>endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
+		// The end of the file does, or what is cut off is newer than what an object stream has.
+		{" 3", "3 0 obj" + page(7) + "stream\nx" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
+		{" 8", "9 0 obj" + page(7) + "stream\nx" + noTable, []string{"<</Kids[9 0 R]/Count 1>>", streamOf("/Type/ObjStm/N 1/First 4", "9 0 "+page(8))}},
 		// A page has the number of the tree.
 		{" 2 3", "2 0 obj" + page(2) + "endobj" + noTable, []string{"<</Kids[3 0 R]/Count 1>>", page(3)}},
 	} {
@@ -865,11 +871,32 @@ func TestPageTrees(t *testing.T) {
 			t.Errorf("%q: got pages%s, want%s", c.objects, got, c.want)
 		}
 	}
+	// An object has the number of another one, but the table knows better.
+	src := document(catalog, "<</Kids[3 0 R 4 0 R]/Count 2>>", page(3), page(4))
+	src = bytes.Replace(src, []byte("3 0 obj"), []byte("4 0 obj"), 1)
+	if got := widths(contents(t, flattened(t, src, Options{}))); got != " 3 4" {
+		t.Errorf("got pages%s with a wrong number", got)
+	}
 	bomb := []string{catalog}
 	for i := range 40 {
 		bomb = append(bomb, fmt.Sprintf("<</Kids[%d 0 R %[1]d 0 R]/Count 1099511627776>>", i+3))
 	}
 	flattened(t, document(append(bomb, page(1))...), Options{})
+}
+
+// TestDamagedContents has pages that some programs show nothing of, or something else.
+func TestDamagedContents(t *testing.T) {
+	for _, c := range []struct{ page, objects, tail, want string }{
+		{"/Contents 9 0 R", "()", "9 0 obj" + streamOf("", "seen") + "endobj", "seen"}, // the table does not know it
+		{"/Contents[4 0 R 3 0 R]", streamOf("", "seen"), "", "/Contents[4 0 R]"},
+		{"/Contents 4 0 R", streamOf("/Filter/FlateDecode/DecodeParms[<</Predictor 12/Columns 3>>]", pack("seen")), "", "<</Filter/FlateDecode>>\nseen"},
+		{"/Annots[<</Subtype/Square/F 4/Rect[0 0 9 9]/AP<</N 4 0 R>>>>]", "<</BBox[0 0 9 9]>>", "", "0.5 0.5 8 8 re\nS"},
+	} {
+		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>", "<</Type/Page"+c.page+">>", c.objects)
+		if got := contents(t, flattened(t, append(src, c.tail...), Options{})); !strings.Contains(got, c.want) {
+			t.Errorf("%s: got\n%s", c.page, got)
+		}
+	}
 }
 
 // TestEncrypted opens a document that qpdf has encrypted in all the ways it knows.

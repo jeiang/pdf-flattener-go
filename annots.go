@@ -240,8 +240,11 @@ func (d *doc) appearance(a *annotation) (form val, exists bool) {
 	if !v.isDict() {
 		return val{}, false
 	}
-	if _, ok := d.rawStream(v.buf(), skipValue(v.buf(), v.i), v.raw("Length")); ok {
+	if d.isStream(v) {
 		return n, true
+	}
+	if !v.raw("BBox").isNull() {
+		return val{}, false // a form that has lost its data
 	}
 	// One of several states is meant: the current one, or that of the field.
 	state := a.as.name()
