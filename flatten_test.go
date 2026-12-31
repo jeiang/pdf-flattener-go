@@ -891,6 +891,7 @@ func TestDamagedContents(t *testing.T) {
 		{"/Contents[4 0 R 3 0 R]", streamOf("", "seen"), "", "/Contents[4 0 R]"},
 		{"/Contents 4 0 R", streamOf("/Filter/FlateDecode/DecodeParms[<</Predictor 12/Columns 3>>]", pack("seen")), "", "<</Filter/FlateDecode>>\nseen"},
 		{"/Annots[<</Subtype/Square/F 4/Rect[0 0 9 9]/AP<</N 4 0 R>>>>]", "<</BBox[0 0 9 9]>>", "", "0.5 0.5 8 8 re\nS"},
+		{"/Annots[<</Subtype/Square/F 4/Rect[0 0 9 9]>>]/Contents 4 0 R", streamOf("/Filter/FlateDecode", pack("1 w 2 w")[:10]), "", "<<>>\nq\n1 w\n"},
 	} {
 		src := document("<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 9 9]>>", "<</Type/Page"+c.page+">>", c.objects)
 		if got := contents(t, flattened(t, append(src, c.tail...), Options{})); !strings.Contains(got, c.want) {

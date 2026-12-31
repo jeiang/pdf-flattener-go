@@ -288,10 +288,12 @@ func (w *walker) page(p *page, nodes []node) rec {
 	var body settled
 	if len(forms) > 0 || hidden != nil {
 		d.attempt(0, func(limit int) bool {
-			data, ok := d.pageContent(contents, limit)
+			data, whole, ok := d.pageContent(contents, limit)
 			defer pool.Put(data)
 			if ok {
-				body = settle(data, hidden, "q\n")
+				if body = settle(data, hidden, "q\n"); !whole && body.data == nil {
+					body.data = append([]byte("q\n"), data...) // some programs read nothing behind the damage
+				}
 			} else if limit == d.limit {
 				d.kept.Add(1)
 			}
@@ -395,14 +397,15 @@ func (w *walker) contentRefs(v val) {
 	}
 }
 
-// pageContent returns the decoded content streams of a page as one in a pooled buffer. ok is
-// false if that is not less than limit bytes.
-func (d *doc) pageContent(v val, limit int) (all []byte, ok bool) {
-	ok = true
+// pageContent returns the decoded content streams of a page as one in a pooled buffer. whole is
+// false if one is damaged, and ok if that is not less than limit bytes.
+func (d *doc) pageContent(v val, limit int) (all []byte, whole, ok bool) {
+	whole, ok = true, true
 	add := func(e val) {
 		if s := d.deref(e); ok && s.isDict() {
 			data, err := d.decoded(s, limit)
 			ok = !tooLarge(err) && len(all)+len(data) < limit
+			whole = whole && (err == nil || data == nil)
 			if ok && all == nil {
 				all, data = data, nil
 			} else if ok {
@@ -419,7 +422,7 @@ func (d *doc) pageContent(v val, limit int) (all []byte, ok bool) {
 	for e := range list.elems() {
 		add(e)
 	}
-	return all, ok
+	return all, whole, ok
 }
 
 // catalog writes the record of the document's root.
