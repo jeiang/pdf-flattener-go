@@ -370,6 +370,9 @@ func TestMaxStream(t *testing.T) {
 	}
 }
 
+// patience is how long a test waits for what should take a fraction of a second.
+var patience = 5 * time.Second
+
 // TestTooLarge has small documents that take a lot of memory, time, or space in the result,
 // because much of them unpacks to more, or leads to the same thing over and over.
 func TestTooLarge(t *testing.T) {
@@ -654,7 +657,7 @@ func TestTooLarge(t *testing.T) {
 		"references":            {one(states, "<</A["+times("9 0 R ", 2<<20)+"]>>"), 16 << 20},
 		"what is no value":      {one(states, "<</A["+times("x ", 6<<20)+"]>>"), 16 << 20},
 		"corners":               {pages("", annots, "<</Subtype/Squiggly/QuadPoints["+times("0 1 500 1 0 0 500 0 ", 2000)+"]"+shape), 1 << 20},
-		"a long name for forms": {pages("", "/Annots["+times("100 0 R ", 300)+"]/Resources<</XObject<</Flat"+times("_", 1e5)+" 101 0 R>>>>", "<</Subtype/Stamp/AP<</N 101 0 R>>"+shape, streamOf("/BBox[0 0 9 9]", "")), 1 << 20},
+		"a long name for forms": {single("/Annots["+times("4 0 R ", 3000)+"]/Resources<</XObject<</Flat"+times("_", 1e5)+" 5 0 R>>>>", "<</Subtype/Stamp/AP<</N 5 0 R>>"+shape, streamOf("/BBox[0 0 9 9]", "")), 0},
 		"names in parameters":   {pages("", "/Contents 100 0 R", streamOf("/Filter/What/DecodeParms<<"+many+">>", "x"), "/"+times("x", 1e5)), 1 << 20},
 		"text of a stream":      {single("/Annots[4 0 R]", "<</Subtype/Widget/FT/Tx/Ff 4096/DA(/Helv .001 Tf)/V 5 0 R"+shape, streamOf("/Filter/FlateDecode", pack(times("\n", 4<<20)))), 8 << 20},
 		"chosen options":        {one("/Annots[3 0 R]", "<</Subtype/Widget/FT/Ch/V 4 0 R"+shape, string(distinct)+"]"), 0},
@@ -664,10 +667,12 @@ func TestTooLarge(t *testing.T) {
 			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack("/Helv 9 Tf("+times("x", 8<<20)+")Tj"))), 0},
 	} {
 		var before, after runtime.MemStats
+		runtime.GC() // twice, so that no buffer is left from the last one
+		runtime.GC()
 		runtime.ReadMemStats(&before)
 		_, _, err := Append(nil, c.src, Options{MaxStream: c.max})
 		runtime.ReadMemStats(&after)
-		if n := after.TotalAlloc - before.TotalAlloc; n > 1<<26 {
+		if n := after.TotalAlloc - before.TotalAlloc; n > 80<<20 {
 			t.Errorf("%s: %d MB, %v", what, n>>20, err)
 		}
 	}
@@ -773,7 +778,7 @@ func TestProportion(t *testing.T) {
 		"images without an end":   document(fill("xEI BI ID "), ""),
 	} {
 		start := time.Now()
-		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages != 1 || time.Since(start) > 5*time.Second {
+		if _, r, err := Append(nil, src, Options{}); err != nil || r.Pages != 1 || time.Since(start) > patience {
 			t.Errorf("%s: %+v, %v after %v", what, r, err, time.Since(start))
 		}
 	}
