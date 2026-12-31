@@ -117,7 +117,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 	if numbers || table != nil {
 		w.jpx = jpxDropDecode
 	}
-	w.dict(v.b, v.i+2, k, 0, &held{v: v})
+	w.dict(v.buf(), v.i+2, k, 0, &held{v: v})
 	w.jpx = jpxNone
 	w.out = append(w.out, p.size()...)
 	if !p.mask {
@@ -128,7 +128,7 @@ func (w *walker) jpxImage(v val, raw []byte, c chain, k kind, r *rec) {
 		}
 		switch {
 		case !space.isNull():
-			w.value(space.b, space.i, kAny, 1)
+			w.value(space.buf(), space.i, kAny, 1)
 		case iccColorants(im.Color.ICC) == n:
 			head := strconv.AppendInt([]byte("<</N "), int64(n), 10)
 			w.out = append(w.out, "[/ICCBased"...)

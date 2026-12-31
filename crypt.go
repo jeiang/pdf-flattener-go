@@ -57,7 +57,7 @@ func (d *doc) openCrypt(trailer val, password string) (*crypt, error) {
 		v = r - 1 // some writers leave out V
 	}
 	c := &crypt{metadata: true, streams: cryptRC4, strings: cryptRC4}
-	if m := d.get(enc, "EncryptMetadata"); hasAt(m.b, m.i, "false") {
+	if m := d.get(enc, "EncryptMetadata"); hasAt(m.buf(), m.i, "false") {
 		c.metadata = false
 	}
 	switch v {
@@ -303,9 +303,9 @@ func hardenedHash(password, k, extra []byte) []byte {
 	}
 }
 
-// open decrypts data of object num into a pooled buffer. Damaged data yields
+// open decrypts data of the object obj into a pooled buffer. Damaged data yields
 // whatever can be recovered.
-func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte {
+func (c *crypt) open(m cipherMethod, obj objKey, data []byte) []byte {
 	out := pool.Get(len(data) + 16)
 	if m == cryptIdentity {
 		return append(out, data...)
@@ -314,7 +314,7 @@ func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte
 	if m == cryptRC4 || m == cryptAESV2 {
 		var in [32]byte
 		n := copy(in[:], c.key)
-		in[n], in[n+1], in[n+2], in[n+3], in[n+4] = byte(num), byte(num>>8), byte(num>>16), byte(gen), byte(gen>>8)
+		in[n], in[n+1], in[n+2], in[n+3], in[n+4] = byte(obj.num), byte(obj.num>>8), byte(obj.num>>16), byte(obj.gen), byte(obj.gen>>8)
 		n += 5
 		size := min(n, 16)
 		if m == cryptAESV2 {
@@ -358,20 +358,21 @@ func (c *crypt) open(m cipherMethod, num uint32, gen uint16, data []byte) []byte
 
 // text returns the bytes of a string value, still encrypted if the document is.
 func (v val) text() []byte {
+	b := v.buf()
 	switch {
 	case v.first() == '(':
-		end, closed := textEnd(v.b, v.i)
+		end, closed := textEnd(b, v.i)
 		v.passed(end)
 		if closed {
 			end--
 		}
-		return unescape(v.b[v.i+1 : end])
+		return unescape(b[v.i+1 : end])
 	case v.first() == '<' && !v.isDict():
-		end, _ := textEnd(v.b, v.i)
+		end, _ := textEnd(b, v.i)
 		v.passed(end)
 		var out []byte
 		half, have := byte(0), false
-		for _, c := range v.b[v.i+1 : end] {
+		for _, c := range b[v.i+1 : end] {
 			h := hexVal(c)
 			if h > 15 {
 				continue
@@ -392,10 +393,10 @@ func (v val) text() []byte {
 // textIn is text after decryption.
 func (d *doc) textIn(v val) []byte {
 	t := v.text()
-	if d.crypt == nil || v.num == 0 || len(t) == 0 {
+	if d.crypt == nil || v.key.num == 0 || len(t) == 0 {
 		return t
 	}
-	return d.crypt.open(d.crypt.strings, v.num, v.gen, t)
+	return d.crypt.open(d.crypt.strings, v.key, t)
 }
 
 func unescape(s []byte) []byte {

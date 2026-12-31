@@ -160,7 +160,7 @@ func (d *doc) shownText(form val) (text, codes string, ok bool) {
 			if o.args < 2 {
 				return "", "", false
 			}
-			name := string(val{b: b, i: o.prev}.name())
+			name := string(valueAt(b, o.prev).name())
 			font := d.get(d.get(form, "Resources"), "Font").raw(name)
 			if font.isNull() {
 				font = d.get(d.deref(d.form()["DR"]), "Font").raw(name)
@@ -171,7 +171,7 @@ func (d *doc) shownText(form val) (text, codes string, ok bool) {
 				f = standardFace(name)
 			}
 		case "Tj", "TJ", "'", "\"":
-			strs := val{b: b, i: o.last}
+			strs := valueAt(b, o.last)
 			if f == nil || f.own || o.args == 0 {
 				return "", "", false
 			}
@@ -235,7 +235,7 @@ func (d *doc) appearance(a *annotation) (form val, exists bool) {
 	if !v.isDict() {
 		return val{}, false
 	}
-	if _, ok := d.rawStream(v.b, skipValue(v.b, v.i), v.raw("Length")); ok {
+	if _, ok := d.rawStream(v.buf(), skipValue(v.buf(), v.i), v.raw("Length")); ok {
 		return n, true
 	}
 	// One of several states is meant: the current one, or that of the field.

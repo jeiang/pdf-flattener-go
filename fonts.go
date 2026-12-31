@@ -241,7 +241,7 @@ func (f *face) add(text string) {
 
 // face returns the font that font is or refers to, which is read once for all that use it.
 func (d *doc) face(font val) *face {
-	var key any = &font.b[font.i]
+	var key any = &font.src.data[font.i]
 	if num := font.ref(); num != 0 {
 		key = num
 	}
@@ -367,6 +367,7 @@ const mostCodes = 1 << 20
 // readToUnicode notes the two-byte codes that the CMap b gives a character. It looks at no
 // more than so many that are left and returns how many are then.
 func (f *face) readToUnicode(b []byte, left int) int {
+	all := valueAt(b, 0)
 	for o := (operators{b: b}); o.next(); {
 		ranges := string(b[o.at:o.stop]) == "endbfrange"
 		if !ranges && string(b[o.at:o.stop]) != "endbfchar" {
@@ -374,7 +375,7 @@ func (f *face) readToUnicode(b []byte, left int) int {
 		}
 		var args []val
 		for at := o.start; at < o.at; at = skipSpace(b, skipNested(b, at, 0)) {
-			if args = append(args, val{b: b, i: at}); len(args) == 2 && !ranges {
+			if args = append(args, all.at(at)); len(args) == 2 && !ranges {
 				args = append(args[:1], args...)
 			}
 			if len(args) < 3 {

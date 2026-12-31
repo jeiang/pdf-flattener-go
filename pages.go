@@ -183,7 +183,8 @@ func (d *doc) collectPages() ([]page, []node) {
 
 // hidesPages reports whether a table made from the objects themselves leads to more than n pages.
 func (d *doc) hidesPages(n int, password string) bool {
-	r := &doc{data: d.data, limit: d.limit, screen: d.screen}
+	r := newDoc(d.data, d.limit)
+	r.screen = d.screen
 	defer r.release()
 	if r.rebuild(password) != nil {
 		return false
@@ -264,16 +265,16 @@ func (w *walker) page(p *page, nodes []node) rec {
 	if len(nodes) > 0 {
 		a = nodes[p.node]
 	}
-	if e := p.entry(v, keyResources); e.b != nil {
+	if e := p.entry(v, keyResources); e.src != nil {
 		a.res, a.num = e, 0
 	}
-	if e := p.entry(v, keyMediaBox); e.b != nil {
+	if e := p.entry(v, keyMediaBox); e.src != nil {
 		a.media = e
 	}
-	if e := p.entry(v, keyCropBox); e.b != nil {
+	if e := p.entry(v, keyCropBox); e.src != nil {
 		a.crop = e
 	}
-	if e := p.entry(v, keyRotate); e.b != nil {
+	if e := p.entry(v, keyRotate); e.src != nil {
 		a.rot = e
 	}
 	contents, annots := p.entry(v, keyContents), p.entry(v, keyAnnots)
@@ -297,7 +298,7 @@ func (w *walker) page(p *page, nodes []node) rec {
 
 	r := w.begin(p.num, kAny)
 	r.extra0 = extras
-	w.num, w.gen = v.num, v.gen
+	w.key = v.key
 	w.out = append(w.out, "<</Type/Page/Parent 2 0 R/MediaBox"...)
 	media, ok := d.rect(a.media)
 	if !ok {

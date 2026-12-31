@@ -546,8 +546,8 @@ func (d *doc) style(v val) style {
 	for o := (operators{b: b}); o.next(); {
 		switch op := string(b[o.at:o.stop]); {
 		case op == "Tf" && o.args >= 2:
-			t.font = string(val{b: b, i: o.prev}.name())
-			size, _ := val{b: b, i: o.last}.number()
+			t.font = string(valueAt(b, o.prev).name())
+			size, _ := valueAt(b, o.last).number()
 			t.size = min(math.Abs(size), 1e4)
 		case op == "g" && o.args == 1, op == "rg" && o.args == 3, op == "k" && o.args == 4:
 			t.color, t.op = string(b[o.start:o.at]), op
@@ -579,7 +579,7 @@ func (d *doc) field(v val) map[string]val {
 	if !v.isDict() {
 		return nil
 	}
-	if f, ok := d.fields.Load(&v.b[v.i]); ok {
+	if f, ok := d.fields.Load(&v.src.data[v.i]); ok {
 		return f.(map[string]val)
 	}
 	f := make(map[string]val)
@@ -589,7 +589,7 @@ func (d *doc) field(v val) map[string]val {
 			f[key] = e
 		}
 	}
-	d.fields.Store(&v.b[v.i], f)
+	d.fields.Store(&v.src.data[v.i], f)
 	d.hold(1000)
 	return f
 }

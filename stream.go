@@ -20,13 +20,13 @@ func (w *walker) stream(raw []byte, h *held, k kind, r *rec) {
 		w.jpxImage(h.v, raw, c, k, r)
 		return
 	}
-	encrypted := d.crypt != nil && w.num != 0
+	encrypted := d.crypt != nil && w.key.num != 0
 	if !encrypted && c.passthrough() {
 		w.out = appendFilter(w.out, &c)
 		if c.n == 1 {
 			if p := c.f[0].parms; p.isDict() {
 				w.out = append(w.out, "/DecodeParms"...)
-				w.value(p.b, p.i, kAny, 1)
+				w.value(p.buf(), p.i, kAny, 1)
 			}
 		}
 		r.data = raw
@@ -375,14 +375,14 @@ func (d *doc) appendOriginal(out []byte, c *chain) []byte {
 		for key, v := range f.parms.entries() {
 			v = d.deref(v)
 			n, number := v.number()
-			if !number && v.first() != '/' && !v.boolean() && !hasAt(v.b, v.i, "false") {
+			if !number && v.first() != '/' && !v.boolean() && !hasAt(v.buf(), v.i, "false") {
 				continue
 			}
 			out = append(append(append(out, '/'), key...), ' ')
 			if number {
 				out = strconv.AppendFloat(out, n, 'f', -1, 64)
 			} else {
-				out = append(out, v.b[v.i:regularEnd(v.b, v.i+1)]...)
+				out = append(out, v.buf()[v.i:regularEnd(v.buf(), v.i+1)]...)
 			}
 		}
 		out = append(out, ">>"...)

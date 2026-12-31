@@ -98,7 +98,7 @@ func filterByName(n []byte) (id filterID, short bool) {
 func (d *doc) filterChain(names, parms val) (c chain) {
 	names, parms = d.deref(names), d.deref(parms)
 	add := func(name, parm val) {
-		raw := name.b[name.i+1 : regularEnd(name.b, name.i+1)]
+		raw := name.buf()[name.i+1 : regularEnd(name.buf(), name.i+1)]
 		id, short := filterByName(raw)
 		if id == filterUnknown {
 			id, _ = filterByName(name.name())
@@ -159,7 +159,7 @@ func (d *doc) filters(v val) chain {
 // from c. With owned, the result is a pooled buffer rather than part of the input.
 func (d *doc) decrypt(raw []byte, v val, c *chain) (out []byte, owned bool) {
 	method := cryptIdentity
-	if d.crypt != nil && v.num != 0 {
+	if d.crypt != nil && v.key.num != 0 {
 		method = d.crypt.streams
 		if !d.crypt.metadata && string(v.raw("Type").name()) == "Metadata" {
 			method = cryptIdentity
@@ -169,7 +169,7 @@ func (d *doc) decrypt(raw []byte, v val, c *chain) (out []byte, owned bool) {
 		if c.f[i].id != filterCrypt {
 			continue
 		}
-		if d.crypt != nil && v.num != 0 {
+		if d.crypt != nil && v.key.num != 0 {
 			method = d.crypt.named[string(d.get(c.f[i].parms, "Name").name())]
 		}
 		copy(c.f[i:], c.f[i+1:c.n])
@@ -179,7 +179,7 @@ func (d *doc) decrypt(raw []byte, v val, c *chain) (out []byte, owned bool) {
 	if method == cryptIdentity {
 		return raw, false
 	}
-	return d.crypt.open(method, v.num, v.gen, raw), true
+	return d.crypt.open(method, v.key, raw), true
 }
 
 var errFilter = errors.New("filter does not produce plain data")

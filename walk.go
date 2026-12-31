@@ -62,9 +62,8 @@ type walker struct {
 	extras []rec
 	stack  []target
 
-	need bool   // the next token needs a space before it if it is regular
-	num  uint32 // object being copied, for string decryption
-	gen  uint16
+	need bool    // the next token needs a space before it if it is regular
+	key  objKey  // of what is being copied
 	jpx  jpxKeys // for the dictionary of a JPEG 2000 image that will be decoded
 	lost int     // drawn annotations with text that is not complete
 	made int     // bytes of stream data, in the input or not
@@ -154,11 +153,11 @@ func (w *walker) copyObject(num uint32, k kind) {
 	if k == kNodeRes {
 		v, k = w.d.get(v, "Resources"), kRes
 	}
-	w.num, w.gen = v.num, v.gen
+	w.key = v.key
 	if v.isDict() {
 		w.object(v, k, &r)
 	} else {
-		w.value(v.b, v.i, k, 0)
+		w.value(v.buf(), v.i, k, 0)
 	}
 	w.finish(&r)
 	w.recs = append(w.recs, r)
@@ -180,14 +179,14 @@ func (h *held) val(i int) val {
 
 func (w *walker) object(v val, k kind, r *rec) {
 	h := held{v: v}
-	end := w.dict(v.b, v.i+2, k, 0, &h)
+	end := w.dict(v.buf(), v.i+2, k, 0, &h)
 	if k == kRes { // whatever else the object is: some are streams or nodes of the page tree
 		w.out = append(w.out, ">>"...)
 		return
 	}
 	var raw []byte
-	if v.num != 0 {
-		raw, r.stream = w.d.rawStream(v.b, end, h.val(h.length))
+	if v.key.num != 0 {
+		raw, r.stream = w.d.rawStream(v.buf(), end, h.val(h.length))
 	}
 	if r.stream {
 		if h.oc != 0 && !w.d.visible(h.val(h.oc)) {
@@ -232,7 +231,7 @@ func (w *walker) object(v val, k kind, r *rec) {
 		if e.at != 0 {
 			w.out = append(w.out, e.key...)
 			w.need = true
-			w.value(v.b, e.at, kAny, 1)
+			w.value(v.buf(), e.at, kAny, 1)
 		}
 	}
 	w.out = append(w.out, ">>"...)
@@ -382,16 +381,18 @@ func (w *walker) entry(key string, v val, k kind) {
 	}
 	w.out = append(w.out, key...)
 	w.need = true
-	num, gen := w.num, w.gen
-	w.num, w.gen = v.num, v.gen
-	w.value(v.b, v.i, k, 1)
-	w.num, w.gen = num, gen
+	before := w.key
+	w.key = v.key
+	w.value(v.buf(), v.i, k, 1)
+	w.key = before
 }
 
 // property copies one marked-content property list. Layers become empty lists:
 // their visibility is already settled.
 func (w *walker) property(b []byte, i, depth int) int {
-	v := w.d.deref(val{b: b, i: i, num: w.num, gen: w.gen})
+	v := valueAt(b, i)
+	v.key = w.key
+	v = w.d.deref(v)
 	switch string(w.d.get(v, "Type").name()) {
 	case "OCG", "OCMD":
 		w.out = append(w.out, "<<>>"...)
@@ -485,7 +486,7 @@ func (w *walker) numeral(b []byte, i, j int) {
 		w.out = append(w.out, b[i:j]...)
 		return
 	}
-	f, _ := val{b: b, i: i}.number()
+	f, _ := valueAt(b, i).number()
 	w.out = strconv.AppendFloat(w.out, f, 'f', -1, 64)
 }
 
@@ -498,11 +499,12 @@ func (w *walker) text(b []byte, i int) int {
 		whole = hexVal(b[k]) <= 15 || class[b[k]] == chSpace
 	}
 	w.need = false
-	if encrypted := w.d.crypt != nil && w.num != 0; whole && !encrypted {
+	if encrypted := w.d.crypt != nil && w.key.num != 0; whole && !encrypted {
 		w.out = append(w.out, b[i:j]...)
 		return j
 	}
-	t := val{b: b, i: i, num: w.num, gen: w.gen}
+	t := valueAt(b, i)
+	t.key = w.key
 	w.out = append(w.out, '<')
 	w.out = hex.AppendEncode(w.out, w.d.textIn(t))
 	w.out = append(w.out, '>')

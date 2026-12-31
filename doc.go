@@ -50,7 +50,7 @@ func (e entry) kind() int { return int(e & 3) }
 
 // doc is a parsed input file. After load it is safe for concurrent reads.
 type doc struct {
-	data    []byte
+	source
 	base    int // offset of the header, which some files' offsets are relative to
 	xref    []entry
 	trailer val
@@ -82,11 +82,17 @@ type doc struct {
 }
 
 type objStm struct {
+	source
 	once sync.Once
-	data []byte
 	nums []uint32
 	offs []uint32
 	ends []uint32 // where the next object after each starts
+}
+
+func newDoc(data []byte, limit int) *doc {
+	d := &doc{limit: limit}
+	d.source = source{data, d}
+	return d
 }
 
 func (d *doc) release() {
@@ -178,7 +184,9 @@ func (d *doc) among(limit int, f func(limit int) bool) bool {
 // structure returns the same file seen without object streams, to read those that it consists
 // of. They cannot stay as they are, so what limits them is only what may stay in memory.
 func (d *doc) structure() *doc {
-	return &doc{data: d.data, base: d.base, xref: d.xref, limit: d.most()}
+	f := newDoc(d.data, d.most())
+	f.base, f.xref = d.base, d.xref
+	return f
 }
 
 var decoders = sync.Pool{New: func() any { return new(flate.Decoder) }}
@@ -239,7 +247,7 @@ func (d *doc) front() int {
 			continue
 		}
 		end := i + n + len("%%EOF")
-		r := &doc{data: b[:end:end], limit: d.limit}
+		r := newDoc(b[:end:end], d.limit)
 		if !r.readXrefs() || !r.whole() {
 			continue
 		}
@@ -364,7 +372,7 @@ func (d *doc) readSection(pos int) (val, bool) {
 		return d.readTable(i + 4)
 	}
 	_, _, i, _ = d.header(i)
-	v := val{b: d.data, i: skipSpace(d.data, i)}
+	v := valueAt(d.data, skipSpace(d.data, i))
 	return v, v.isDict() && d.readXrefStream(v)
 }
 
@@ -373,7 +381,7 @@ func (d *doc) readTable(i int) (val, bool) {
 	for {
 		i = skipSpace(b, i)
 		if hasAt(b, i, "trailer") {
-			v := val{b: b, i: skipSpace(b, i+len("trailer"))}
+			v := valueAt(b, skipSpace(b, i+len("trailer")))
 			return v, v.isDict()
 		}
 		first, end := scanUint(b, i)
@@ -537,7 +545,7 @@ func (d *doc) object(num int) val {
 				i = skipSpace(d.data, spaceEnd(d.data, i))
 			}
 			if d.read(i - off); ok {
-				return val{b: d.data, i: i, num: uint32(num), gen: uint16(gen), d: d}
+				return val{src: &d.source, i: i, end: len(d.data), key: objKey{uint32(num), uint16(gen)}}
 			}
 		}
 		d.broken.Store(true)
@@ -564,7 +572,7 @@ func (d *doc) object(num int) val {
 			b := s.data[:min(int(s.ends[idx])+longText, len(s.data))] // offsets can be wrong by a little
 			i := skipSpace(b, spaceEnd(b, off))
 			d.read(i - off)
-			return val{b: b, i: i, d: d}
+			return val{src: &s.source, i: i, end: len(b)}
 		}
 	}
 	return val{}
@@ -635,7 +643,7 @@ func (d *doc) loadStream(num int, s *objStm) {
 			s.ends[i] = starts[min(next, len(starts)-1)]
 		}
 	}
-	s.data = data
+	s.source = source{data, d}
 }
 
 // endScan remembers the last search for a word, so that a file full of unterminated
@@ -720,7 +728,7 @@ func (d *doc) streamBytes(v val) (out []byte, err error) {
 
 // decoded does so with no more than limit bytes.
 func (d *doc) decoded(v val, limit int) ([]byte, error) {
-	raw, ok := d.rawStream(v.b, skipValue(v.b, v.i), v.raw("Length"))
+	raw, ok := d.rawStream(v.buf(), skipValue(v.buf(), v.i), v.raw("Length"))
 	if !ok {
 		return nil, errNotStream
 	}
@@ -769,6 +777,7 @@ func (d *doc) rebuild(password string) error {
 	}
 	d.forget()
 	b := d.data
+	all := valueAt(b, 0)
 
 	var members []int // object streams, in file order
 	var catalog int
@@ -793,7 +802,7 @@ func (d *doc) rebuild(password string) error {
 			d.growXref(num + 1)
 		}
 		d.xref[num] = offsetEntry(start, gen)
-		v := val{b: b, i: skipNear(b, i)}
+		v := all.at(skipNear(b, i))
 		if !v.isDict() {
 			continue
 		}
@@ -801,7 +810,7 @@ func (d *doc) rebuild(password string) error {
 		if n := bytes.Index(b[v.i:end], []byte("endobj")); n >= 0 {
 			end = v.i + n // a damaged string can hide the end
 		}
-		v.b = b[:end]
+		v.end = end
 		kind := v.raw("Type").name()
 		switch string(kind) {
 		case "Catalog":
@@ -889,7 +898,7 @@ func objectWithin(b []byte, i, end int) int {
 		}
 		at += n
 		_, _, start, ok := headerBefore(b, at)
-		if ok && start > i && (b[start-1] == '\n' || b[start-1] == '\r') && (val{b: b, i: skipNear(b, at+3)}).isDict() {
+		if ok && start > i && (b[start-1] == '\n' || b[start-1] == '\r') && valueAt(b, skipNear(b, at+3)).isDict() {
 			return start
 		}
 	}
@@ -902,11 +911,11 @@ func (d *doc) scanTrailers(b []byte, i int) {
 	n := bytes.Index(b[i:], word)
 	for n >= 0 {
 		i += n + len(word)
-		v := val{b: b}
+		v := valueAt(b, i)
 		if n = bytes.Index(b[i:], word); n >= 0 {
-			v.b = b[:i+n]
+			v.end = i + n
 		}
-		if v.i = skipSpace(v.b, i); v.isDict() && !v.raw("Root").isNull() {
+		if v.i = skipSpace(v.buf(), i); v.isDict() && !v.raw("Root").isNull() {
 			d.trailer = v
 		}
 	}

@@ -104,7 +104,8 @@ func run(src []byte, o Options, finish func(*engine) error) (Report, error) {
 	if limit <= 0 {
 		limit = 1 << 28
 	}
-	d := &doc{data: src[:len(src):len(src)], limit: min(limit, 1<<40), screen: o.Screen}
+	d := newDoc(src[:len(src):len(src)], min(limit, 1<<40))
+	d.screen = o.Screen
 	defer d.release()
 	e := &engine{d: d, limit: runtime.GOMAXPROCS(0)}
 	if o.Workers > 0 {

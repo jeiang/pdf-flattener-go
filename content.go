@@ -156,7 +156,7 @@ func settle(b []byte, hidden []string, start string) settled {
 		case "BMC", "BDC":
 			hide := false
 			if op == "BDC" && o.args == 2 && len(hidden) > 0 && hasAt(b, o.prev, "/OC") {
-				hide = slices.Contains(hidden, string(val{b: b, i: o.last}.name()))
+				hide = slices.Contains(hidden, string(valueAt(b, o.last).name()))
 			}
 			marks = append(marks, hide)
 			if hide {
@@ -199,7 +199,7 @@ func settle(b []byte, hidden []string, start string) settled {
 		case "'", "\"":
 			spacing := ""
 			if op == "\"" && o.args == 3 {
-				first := val{b: b, i: o.start}
+				first := valueAt(b, o.start)
 				word, _ := first.number()
 				char, _ := first.at(o.prev).number()
 				spacing = strconv.FormatFloat(word, 'f', -1, 64) + " Tw " + strconv.FormatFloat(char, 'f', -1, 64) + " Tc "

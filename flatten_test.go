@@ -323,7 +323,7 @@ func TestMaxStream(t *testing.T) {
 		}
 		// Between the two it has to ask for more, for all large streams to share the high one. LZW
 		// data goes through in pieces, and JPEG 2000 images take another way.
-		d := &doc{data: src, limit: high}
+		d := newDoc(src, high)
 		if err := d.load(""); err != nil {
 			t.Fatal(err)
 		}

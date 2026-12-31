@@ -31,9 +31,9 @@ var (
 // hit. What it makes is a document with a valid table, so that the changes arrive where they
 // hurt. One that fails goes to the directory for artifacts, and so does one that has no end.
 func TestVariants(t *testing.T) {
-	change := map[string]func(*source, *rand.Rand) (source, string){
-		"random": (*source).spoiled, "loops": (*source).looped, "growth": (*source).grown,
-		"limits": func(s *source, _ *rand.Rand) (source, string) { return *s, "" },
+	change := map[string]func(*kit, *rand.Rand) (kit, string){
+		"random": (*kit).spoiled, "loops": (*kit).looped, "growth": (*kit).grown,
+		"limits": func(s *kit, _ *rand.Rand) (kit, string) { return *s, "" },
 	}[*variantKind]
 	if *variantsOf == "" || change == nil {
 		t.Skip("needs -variants and one of the kinds")
@@ -50,7 +50,7 @@ func TestVariants(t *testing.T) {
 	var slowest time.Duration
 	var slow string
 	dir := t.ArtifactDir()
-	try := func(name string, s *source, variant uint64) {
+	try := func(name string, s *kit, variant uint64) {
 		h := fnv.New64a()
 		h.Write([]byte(name))
 		r := rand.New(rand.NewPCG(h.Sum64(), variant))
@@ -153,8 +153,8 @@ func stays(o string) bool {
 	return ok && !strings.HasPrefix(filter, "/FlateDecode") && !strings.HasPrefix(filter, "/DCTDecode")
 }
 
-// source is a document taken apart.
-type source struct {
+// kit is a document taken apart.
+type kit struct {
 	parts   []object
 	trailer []byte
 	refs    []reference
@@ -173,13 +173,13 @@ type reference struct {
 	start, end int // of the object number
 }
 
-func takeApart(src []byte) (s source) {
+func takeApart(src []byte) (s kit) {
 	defer func() {
 		if recover() != nil {
-			s = source{}
+			s = kit{}
 		}
 	}()
-	d := &doc{data: src[:len(src):len(src)], limit: 1 << 26}
+	d := newDoc(src[:len(src):len(src)], 1<<26)
 	if d.load("") != nil {
 		return s
 	}
@@ -188,22 +188,22 @@ func takeApart(src []byte) (s source) {
 	size := 0
 	for num := range d.xref {
 		v := d.object(num)
-		if v.i >= len(v.b) {
+		if v.i >= len(v.buf()) {
 			continue
 		}
-		end := skipValue(v.b, v.i)
-		p := object{num: num, text: bytes.Clone(v.b[v.i:end])}
+		end := skipValue(v.buf(), v.i)
+		p := object{num: num, text: bytes.Clone(v.buf()[v.i:end])}
 		if v.isDict() && d.xref[num].kind() == entryOffset {
 			if kind := string(d.get(v, "Type").name()); kind == "ObjStm" || kind == "XRef" {
 				continue
 			}
-			if data, ok := d.rawStream(v.b, end, v.raw("Length")); ok {
+			if data, ok := d.rawStream(v.buf(), end, v.raw("Length")); ok {
 				p.data = append([]byte{}, data...)
 				s.streams = append(s.streams, num)
 			}
 		}
 		if size += len(p.text) + len(p.data) + 40; size > 8*len(src)+1<<20 {
-			return source{} // objects that lie in each other
+			return kit{} // objects that lie in each other
 		}
 		all := tokens(p.text)
 		for i := 0; i+2 < len(all); i++ {
@@ -217,13 +217,13 @@ func takeApart(src []byte) (s source) {
 	for key, v := range d.trailer.entries() {
 		switch string(key) {
 		case "Root", "Encrypt", "ID", "Info":
-			s.trailer = fmt.Appendf(s.trailer, "/%s %s", key, v.b[v.i:skipValue(v.b, v.i)])
+			s.trailer = fmt.Appendf(s.trailer, "/%s %s", key, v.buf()[v.i:skipValue(v.buf(), v.i)])
 		}
 	}
 	return s
 }
 
-func (s *source) assemble() []byte {
+func (s *kit) assemble() []byte {
 	b := []byte("%PDF-1.7\n")
 	var table []int
 	for _, p := range s.parts {
@@ -292,8 +292,8 @@ var (
 )
 
 // spoiled changes a few tokens and data.
-func (s *source) spoiled(r *rand.Rand) (v source, what string) {
-	v = source{slices.Clone(s.parts), s.trailer, nil, nil, nil}
+func (s *kit) spoiled(r *rand.Rand) (v kit, what string) {
+	v = kit{slices.Clone(s.parts), s.trailer, nil, nil, nil}
 	for range 1 + r.IntN(6) {
 		p := &v.parts[r.IntN(len(v.parts))]
 		how := ""
@@ -309,7 +309,7 @@ func (s *source) spoiled(r *rand.Rand) (v source, what string) {
 	return v, what
 }
 
-func (s *source) spoilText(r *rand.Rand, b []byte) ([]byte, string) {
+func (s *kit) spoilText(r *rand.Rand, b []byte) ([]byte, string) {
 	all := tokens(b)
 	if len(all) == 0 {
 		return b, ""
@@ -345,7 +345,7 @@ func (s *source) spoilText(r *rand.Rand, b []byte) ([]byte, string) {
 	return spliced(b, at[0], at[1], " "+by+" "), fmt.Sprintf("%.30q by %q", old, by)
 }
 
-func (s *source) spoilData(r *rand.Rand, b []byte) ([]byte, string) {
+func (s *kit) spoilData(r *rand.Rand, b []byte) ([]byte, string) {
 	if len(b) == 0 {
 		return []byte("x"), "one byte of data"
 	}
@@ -378,8 +378,8 @@ func (s *source) spoilData(r *rand.Rand, b []byte) ([]byte, string) {
 }
 
 // looped has references that lead back to where they are.
-func (s *source) looped(r *rand.Rand) (v source, what string) {
-	v = source{slices.Clone(s.parts), s.trailer, nil, nil, nil}
+func (s *kit) looped(r *rand.Rand) (v kit, what string) {
+	v = kit{slices.Clone(s.parts), s.trailer, nil, nil, nil}
 	target := func(num int) int { // an object that leads to num, or a stream
 		switch n := r.IntN(6); {
 		case n > 4 && len(s.streams) > 0:
@@ -421,8 +421,8 @@ func (s *source) looped(r *rand.Rand) (v source, what string) {
 }
 
 // grown repeats what is in lists and strings, for work to show that grows faster than they do.
-func (s *source) grown(r *rand.Rand) (v source, what string) {
-	v = source{slices.Clone(s.parts), s.trailer, nil, nil, nil}
+func (s *kit) grown(r *rand.Rand) (v kit, what string) {
+	v = kit{slices.Clone(s.parts), s.trailer, nil, nil, nil}
 	for range 1 + r.IntN(3) {
 		p := &v.parts[r.IntN(len(v.parts))]
 		all := slices.DeleteFunc(tokens(p.text), func(t [2]int) bool { return p.text[t[0]] != '[' && p.text[t[0]] != '(' })

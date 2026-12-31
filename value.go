@@ -6,47 +6,71 @@ import (
 	"strconv"
 )
 
-// val is the position of a value inside a buffer of PDF syntax. The zero val is null.
-type val struct {
-	b   []byte
-	i   int
-	num uint32 // object whose key encrypts strings here, 0 when they are plain
+// source is a buffer of PDF syntax.
+type source struct {
+	data []byte
+	of   *doc // counts what takes long to read, nil if nothing leads here twice
+}
+
+// objKey names the object whose key encrypts strings. The zero one is for plain strings.
+type objKey struct {
+	num uint32
 	gen uint16
-	d   *doc // that counts what takes long, nil if it can come up only once
+}
+
+// val is the position of a value inside a source. The zero val is null. With more than four
+// words, the compiler would not keep it in registers.
+type val struct {
+	src *source
+	i   int
+	end int // of what may be read there
+	key objKey
+}
+
+// valueAt is the value at i in b, which is read only once.
+func valueAt(b []byte, i int) val { return val{src: &source{data: b}, i: i, end: len(b)} }
+
+// buf returns the buffer that v.i is a position in.
+func (v val) buf() []byte {
+	if v.src == nil {
+		return nil
+	}
+	return v.src.data[:v.end]
 }
 
 func (v val) at(i int) val { v.i = i; return v }
 
 // passed counts the reading of v up to end.
 func (v val) passed(end int) {
-	if v.d != nil {
-		v.d.read(end - v.i)
+	if v.src != nil && v.src.of != nil {
+		v.src.of.read(end - v.i)
 	}
 }
 
 func (v val) first() byte {
-	if v.i < len(v.b) {
-		return v.b[v.i]
+	if v.src != nil && v.i < v.end {
+		return v.src.data[v.i]
 	}
 	return 0
 }
 
 func (v val) isDict() bool {
-	return v.first() == '<' && v.i+1 < len(v.b) && v.b[v.i+1] == '<'
+	return v.first() == '<' && v.i+1 < v.end && v.src.data[v.i+1] == '<'
 }
 
 func (v val) isArray() bool { return v.first() == '[' }
 
-func (v val) isNull() bool { return v.b == nil || v.i >= len(v.b) || hasAt(v.b, v.i, "null") }
+func (v val) isNull() bool { return v.i >= v.end || hasAt(v.buf(), v.i, "null") }
 
 // name returns the characters of a name with #xx escapes decoded, nil for other types.
 func (v val) name() []byte {
 	if v.first() != '/' {
 		return nil
 	}
-	end := regularEnd(v.b, v.i+1)
+	b := v.buf()
+	end := regularEnd(b, v.i+1)
 	v.passed(end)
-	return decodeName(v.b[v.i+1 : end])
+	return decodeName(b[v.i+1 : end])
 }
 
 func decodeName(n []byte) []byte {
@@ -80,7 +104,7 @@ func hexVal(c byte) byte {
 
 // number reads an integer or real, with the leniency viewers show to bad signs.
 func (v val) number() (float64, bool) {
-	b := v.b
+	b := v.buf()
 	i := v.i
 	neg := false
 	for i < len(b) && (b[i] == '+' || b[i] == '-') {
@@ -114,7 +138,7 @@ func (v val) integer() (int, bool) {
 	return int(f), true
 }
 
-func (v val) boolean() bool { return hasAt(v.b, v.i, "true") }
+func (v val) boolean() bool { return hasAt(v.buf(), v.i, "true") }
 
 // nextEntry returns the key and the place of the next value in a dictionary from i on, nil
 // after the last one, and where to go on.
@@ -143,9 +167,10 @@ func (v val) entries() iter.Seq2[[]byte, val] {
 		if !v.isDict() {
 			return
 		}
-		key, at, i := nextEntry(v.b, v.i+2)
+		b := v.buf()
+		key, at, i := nextEntry(b, v.i+2)
 		for key != nil && yield(key, v.at(at)) {
-			key, at, i = nextEntry(v.b, i)
+			key, at, i = nextEntry(b, i)
 		}
 		v.passed(i)
 	}
@@ -157,7 +182,7 @@ func (v val) elems() iter.Seq[val] {
 		if !v.isArray() {
 			return
 		}
-		b, i := v.b, v.i+1
+		b, i := v.buf(), v.i+1
 		for {
 			i = skipSpace(b, i)
 			if i >= len(b) || b[i] == ']' || objectEnds(b, i) {
@@ -182,9 +207,9 @@ func (v val) raw(key string) val {
 	if !v.isDict() {
 		return val{}
 	}
-	found := -1
-	k, at, i := nextEntry(v.b, v.i+2)
-	for ; k != nil; k, at, i = nextEntry(v.b, i) {
+	b, found := v.buf(), -1
+	k, at, i := nextEntry(b, v.i+2)
+	for ; k != nil; k, at, i = nextEntry(b, i) {
 		if string(k) == key || bytes.IndexByte(k, '#') >= 0 && string(decodeName(k)) == key {
 			found = at
 		}
@@ -201,10 +226,10 @@ func (d *doc) get(v val, key string) val { return d.deref(v.raw(key)) }
 // deref follows references until it reaches a direct value.
 func (d *doc) deref(v val) val {
 	for range 32 {
-		if v.i >= len(v.b) || !isDigit(v.b[v.i]) {
+		if !isDigit(v.first()) {
 			return v
 		}
-		num, _, ok := scanRef(v.b, v.i)
+		num, _, ok := scanRef(v.buf(), v.i)
 		if !ok {
 			return v
 		}
@@ -218,7 +243,7 @@ func (v val) ref() int {
 	if !isDigit(v.first()) {
 		return 0
 	}
-	num, _, _ := scanRef(v.b, v.i)
+	num, _, _ := scanRef(v.buf(), v.i)
 	return num
 }
 
