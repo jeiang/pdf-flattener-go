@@ -54,13 +54,18 @@ func main() {
 		}
 	}
 
-	// Most documents are done before there is much garbage to collect. The limit is for the others.
+	// Most documents are done before there is much garbage to collect. The limit is for the others,
+	// and with less they take longer.
 	atOnce := max(1, min(*jobs, len(args)))
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(400)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		keepBelow(uint64(atOnce) << 28)
+		each := runtime.GOMAXPROCS(0)
+		if o.Workers > 0 {
+			each = min(each, o.Workers)
+		}
+		keepBelow(uint64(atOnce*min(64+16*each, 256)) << 20)
 	}
 
 	var next atomic.Int64
