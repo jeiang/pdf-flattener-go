@@ -103,24 +103,26 @@ func (w *walker) annotations(list val, rotate int) (all []drawing) {
 }
 
 // stale reports whether the appearance of the field v is not to be used. A document
-// can say that they all need to be made again. Then those are that show something
-// else than the value of the field, and buttons that show nothing.
+// can say that they all need to be made again. Then those are that have no room or show
+// something else than the value of the field, and buttons that show nothing or always the same.
 func (d *doc) stale(v, form val) bool {
 	if !d.deref(d.form()["NeedAppearances"]).boolean() {
 		return false
 	}
 	flags, _ := d.inherited(v, "Ff").integer()
 	kind := string(d.inherited(v, "FT").name())
-	switch kind {
-	case "Btn":
-		if _, ok := d.rect(d.deref(form).raw("BBox")); !ok {
-			return true
-		}
+	if kind != "Btn" && kind != "Tx" && kind != "Ch" {
+		return false
+	}
+	if _, ok := d.rect(d.deref(form).raw("BBox")); !ok {
+		return true
+	}
+	if kind == "Btn" {
 		empty := false
 		d.whileDecoded(d.deref(form), func(data []byte, _ error) { empty = len(bytes.TrimSpace(data)) == 0 })
-		return empty
-	case "Tx", "Ch":
-	default:
+		return empty || d.indistinct(v)
+	}
+	if d.inherited(v, "V").isNull() {
 		return false
 	}
 	if m := d.matrixOf(d.deref(form).raw("Matrix")); d.intOr(d.get(v, "MK"), "R", 0)/90&1 != 0 && m[1] == 0 {
@@ -142,6 +144,29 @@ func (d *doc) stale(v, form val) bool {
 	}
 	return shown != withoutSpace(want)
 }
+
+// indistinct reports whether the button v looks the same on and off.
+func (d *doc) indistinct(v val) bool {
+	states := d.get(d.get(v, "AP"), "N")
+	off := d.deref(states.raw("Off"))
+	if !d.isStream(off) {
+		return false
+	}
+	for key, e := range states.entries() {
+		if on := d.deref(e); string(key) != "Off" && d.isStream(on) {
+			a, err := d.decoded(off, mostValues)
+			b, _ := d.decoded(on, mostValues)
+			same := err == nil && bytes.Equal(a, b) && bytes.Equal(asWritten(off.raw("Resources")), asWritten(on.raw("Resources")))
+			pool.Put(a)
+			pool.Put(b)
+			return same
+		}
+	}
+	return false
+}
+
+// asWritten returns the bytes of the input that v is read from.
+func asWritten(v val) []byte { return v.buf()[v.i:skipValue(v.buf(), v.i)] }
 
 func withoutSpace(s string) string { return strings.Join(strings.Fields(s), "") }
 

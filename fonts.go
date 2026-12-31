@@ -24,7 +24,8 @@ const (
 	pdfDocHigh = "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž €"
 )
 
-// glyphNames are the names that glyphNamed knows, in the order of glyphRunes.
+// glyphNames are the names that glyphNamed knows, in the order of glyphRunes. Δ, Ω, μ, and ς are
+// not among them, since some programs find these only as uni0394 and so on.
 const (
 	glyphNames = "space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus " +
 		"comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater " +
@@ -44,10 +45,18 @@ const (
 		"edotaccent Emacron emacron Eogonek eogonek Gbreve gbreve Idotaccent Imacron imacron Iogonek iogonek Lacute " +
 		"lacute Lcaron lcaron Nacute nacute Ncaron ncaron Ohungarumlaut ohungarumlaut Racute racute Rcaron rcaron Sacute " +
 		"sacute Scedilla scedilla Tcaron tcaron Uhungarumlaut uhungarumlaut Umacron umacron Uogonek uogonek Uring uring " +
-		"Zacute zacute Zdotaccent zdotaccent"
+		"Zacute zacute Zdotaccent zdotaccent Ccircumflex ccircumflex Ebreve ebreve Gcircumflex gcircumflex Hcircumflex " +
+		"hcircumflex Hbar hbar Ibreve ibreve Itilde itilde IJ ij Jcircumflex jcircumflex Obreve obreve Omacron omacron " +
+		"Scircumflex scircumflex Tbar tbar Ubreve ubreve Utilde utilde Wcircumflex wcircumflex Ycircumflex ycircumflex " +
+		"Alphatonos Epsilontonos Etatonos Iotatonos Omicrontonos Upsilontonos Omegatonos iotadieresistonos Alpha Beta " +
+		"Gamma Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho Sigma Tau Upsilon Phi Chi Psi " +
+		"Iotadieresis Upsilondieresis alphatonos epsilontonos etatonos iotatonos upsilondieresistonos alpha beta gamma " +
+		"delta epsilon zeta eta theta iota kappa lambda nu xi omicron pi rho sigma tau upsilon phi chi psi omega " +
+		"iotadieresis upsilondieresis omicrontonos upsilontonos omegatonos"
 	glyphRunes = " !\"#$%&'()*+,-./0123456789:;<=>?@[\\]^_`{|}~¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝ" +
 		"Þßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ˘ˇ˙˝˛˚⁄ﬁﬂŁł−ıĂăĀāĄąĆćČčĎďĐđĚěĖėĒēĘęĞğİĪīĮįĹĺ" +
-		"ĽľŃńŇňŐőŔŕŘřŚśŞşŤťŰűŪūŲųŮůŹźŻż"
+		"ĽľŃńŇňŐőŔŕŘřŚśŞşŤťŰűŪūŲųŮůŹźŻżĈĉĔĕĜĝĤĥĦħĬĭĨĩĲĳĴĵŎŏŌōŜŝŦŧŬŭŨũŴŵŶŷΆΈΉΊΌΎΏΐΑΒΓΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΪΫάέήίΰαβγδεζηθ" +
+		"ικλνξοπρστυφχψωϊϋόύώ"
 )
 
 // glyphs returns both by the other.
@@ -440,7 +449,13 @@ func (f *face) decode(codes []byte) (text []rune, ok bool) {
 
 func (f *face) width(c uint16) float64 {
 	if i := int(c) - 1; i >= 0 && i < len(f.extra) {
-		c = uint16(glyphName(f.extra[i])[0]) // the letter without its accent
+		r := f.extra[i]
+		if c = 'u'; unicode.Is(unicode.Latin, r) {
+			c = uint16(glyphName(r)[0]) // the letter without its accent
+		}
+		if unicode.IsUpper(r) {
+			c = uint16(unicode.ToUpper(rune(c)))
+		}
 	}
 	if w, ok := f.widths[c]; ok {
 		return w

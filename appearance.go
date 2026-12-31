@@ -14,8 +14,8 @@ import (
 )
 
 // sketch is an appearance being drawn for an annotation that comes without one.
-// Only what the page would lose otherwise is drawn: shapes, text, stamps, and values
-// of form fields, but no icons.
+// Only what the page would lose otherwise is drawn: shapes, text, stamps, values of form
+// fields, and one icon for all notes.
 type sketch struct {
 	d     *doc
 	v     val // the annotation
@@ -42,6 +42,8 @@ func (d *doc) sketch(a *annotation) *sketch {
 		s.ink()
 	case "Highlight", "Underline", "StrikeOut", "Squiggly":
 		s.markup(a.kind)
+	case "Text":
+		s.note()
 	}
 	if a.placed {
 		switch a.kind {
@@ -94,7 +96,12 @@ func (s *sketch) finish(w *walker) (g drawing, ok bool) {
 				for _, r := range f.extra {
 					w.out = append(append(w.out, '/'), glyphName(r)...)
 				}
-				w.out = append(w.out, "]>>"...)
+				// Not every program knows how wide these letters are.
+				w.out = append(w.out, "]>>/FirstChar 1/LastChar 255/Widths["...)
+				for c := range uint16(255) {
+					w.out = append(appendNumber(w.out, f.width(c+1)), ' ')
+				}
+				w.out = append(w.out, ']')
 			case f.base != "ZapfDingbats":
 				w.out = append(w.out, "/Encoding/WinAnsiEncoding"...)
 			}
@@ -375,7 +382,7 @@ func (s *sketch) lines(kind string) {
 	}
 	s.opacity("")
 	fill := s.color(d.get(v, "IC"), false)
-	visible := b.width > 0 && s.stroke()
+	visible := (b.width > 0 || kind == "Line") && s.stroke()
 	s.line(b)
 	if kind == "Polygon" {
 		if s.path(p...); fill && visible {
@@ -400,7 +407,7 @@ func (s *sketch) lines(kind string) {
 		more, _ := d.get(v, "LLE").number()
 		gap, _ := d.get(v, "LLO").number()
 		side := p[0].toward(p[1]).turned()
-		sign := math.Copysign(1, -lead)
+		sign := math.Copysign(1, lead)
 		for i := range 2 {
 			s.path(p[i].plus(side, sign*gap), p[i].plus(side, sign*(gap+math.Abs(lead)+more)))
 			p[i] = p[i].plus(side, sign*(gap+math.Abs(lead)))
@@ -433,6 +440,9 @@ func (s *sketch) caption(text string, p, q point) {
 	}
 	up := dir.turned()
 	at := point{(p.x + q.x) / 2, (p.y + q.y) / 2}.plus(dir, -width*size/2).plus(up, 3)
+	if offset := s.d.numbers(s.d.get(s.v, "CO")); len(offset) == 2 {
+		at = at.plus(dir, offset[0]).plus(up, offset[1])
+	}
 	s.b = append(s.b, "BT 0 g /F0 "...)
 	s.op("Tf", size)
 	s.op("Tm", dir.x, dir.y, -dir.y, dir.x, at.x, at.y)
@@ -678,13 +688,18 @@ func (s *sketch) single(text string, t style, r [4]float64, pad float64) {
 	s.end()
 }
 
-// several writes text into r from the top, broken into lines that fit.
-func (s *sketch) several(text string, t style, r [4]float64, pad float64) {
+// several writes text into r from the top, broken into lines that fit. With shrink, the size is
+// only the largest, and the last baseline is to be inside.
+func (s *sketch) several(text string, t style, r [4]float64, pad float64, shrink bool) {
 	f := s.face(t.font, text)
 	size, room := t.size, r[2]-r[0]-2*pad
+	last, height := ascent, r[3]-r[1]-pad
 	if size == 0 {
-		for size = 12; size > 4 && float64(len(f.wrap(text, room/size)))*lineHeight*size > r[3]-r[1]-2*pad; size-- {
-		}
+		size, shrink = 12, true
+		last, height = lineHeight, height-pad
+	}
+	for ; shrink && size > 4 && (float64(len(f.wrap(text, room/size))-1)*lineHeight+last)*size > height; size-- {
+		s.d.spend(len(text))
 	}
 	s.begin(t, size, r)
 	y := r[3] - pad - ascent*size
@@ -750,7 +765,7 @@ func (s *sketch) freeText() {
 	}
 	if text := d.text(d.get(v, "Contents")); text != "" {
 		s.op("q")
-		s.several(text, t, s.upright(d.intOr(v, "Rotate", 0), r), max(b.width, 1)+1)
+		s.several(text, t, s.upright(d.intOr(v, "Rotate", 0), r), max(b.width, 1)+1, true)
 		s.op("Q")
 	}
 }
@@ -767,6 +782,26 @@ func (s *sketch) upright(degrees int, r [4]float64) [4]float64 {
 		return [4]float64{0, 0, r[3] - r[1], r[2] - r[0]}
 	}
 	return [4]float64{0, 0, r[2] - r[0], r[3] - r[1]}
+}
+
+// note draws a sheet with writing. Only its place comes from the rectangle, which can be empty.
+func (s *sketch) note() {
+	p := s.d.points(s.v.raw("Rect"))
+	if len(p) != 2 {
+		return
+	}
+	x, y := min(p[0].x, p[1].x), max(p[0].y, p[1].y)
+	s.opacity("")
+	if !s.color(s.d.get(s.v, "C"), false) {
+		s.op("rg", 1, 0.8, 0)
+	}
+	s.op("re", x+3, y-19, 14, 18)
+	s.op("B")
+	for i := range 4 {
+		s.path(point{x + 6, y - 5 - 3.5*float64(i)}, point{x + 14, y - 5 - 3.5*float64(i)})
+	}
+	s.op("S")
+	s.box = [4]float64{x, y - 20, x + 20, y}
 }
 
 // stamp draws the name of a rubber stamp in a frame.
@@ -910,7 +945,7 @@ func (s *sketch) value(text string, t style, r [4]float64, flags int) {
 	cells, _ := s.d.inherited(s.v, "MaxLen").integer()
 	switch {
 	case flags&fieldMultiline != 0:
-		s.several(text, t, r, max(r[0], 1))
+		s.several(text, t, r, max(r[0], 1), false)
 	case flags&fieldComb != 0 && cells > 0:
 		s.comb(text, t, r, min(cells, 1<<16))
 	default:
