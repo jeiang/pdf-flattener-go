@@ -3,6 +3,10 @@ package flatten
 import (
 	"io"
 	"os"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -84,6 +88,7 @@ func replace(dst string, fill func(sink) error) error {
 	}
 	if err == nil {
 		err = fill(file(fd))
+		toDisk(fd, 0)
 	}
 	if e := syscall.Close(fd); err == nil && e != syscall.EINTR {
 		err = e
@@ -137,5 +142,34 @@ func (fd file) write(pieces [][]byte) error {
 			}
 		}
 	}
+	const whole = 1 << 20 // the next call would have to wait for a page that is on its way to the disk
+	if at, err := syscall.Seek(int(fd), 0, io.SeekCurrent); err == nil && at >= whole {
+		toDisk(int(fd), at&^(whole-1))
+	}
 	return nil
 }
+
+// toDisk has the system start to write the first n bytes of the file to the disk, or all if n is
+// 0, if there is little memory. What the disk does not have yet counts as memory of the control
+// group. If that is too much, the kernel stops the process for seconds, or for good.
+func toDisk(fd int, n int64) {
+	const start = 2 // SYNC_FILE_RANGE_WRITE
+	if little() {
+		syscall.SyncFileRange(fd, 0, n, start)
+	}
+}
+
+// little reports whether the process is in a control group that may have less than 4 GiB.
+var little = sync.OnceValue(func() bool {
+	groups, _ := os.ReadFile("/proc/self/cgroup")
+	_, name, ok := strings.Cut("\n"+string(groups), "\n0::")
+	name, _, _ = strings.Cut(name, "\n")
+	for name = path.Clean("/" + name); ok; name = path.Dir(name) {
+		most, _ := os.ReadFile("/sys/fs/cgroup" + name + "/memory.max")
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(most)), 10, 64); err == nil && n < 4<<30 {
+			return true
+		}
+		ok = name != "/"
+	}
+	return false
+})
