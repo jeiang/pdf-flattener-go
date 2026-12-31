@@ -634,7 +634,9 @@ func (s *sketch) face(name, text string) *face {
 		f = standardFace(string(d.get(d.deref(f.font), "BaseFont").name()))
 	}
 	if f.font.isNull() {
-		f.add(text)
+		if f.add(text); len(f.extra) > 0 {
+			d.hold(1500) // finish writes all widths for each
+		}
 	}
 	s.lost = s.lost || !f.has(text)
 	s.faces = append(s.faces, f)
