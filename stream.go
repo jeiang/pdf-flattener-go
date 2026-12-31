@@ -271,6 +271,7 @@ func (d *doc) recodeCCITT(s *scratch, parms val, data []byte, v val, limit int) 
 		return nil, 0, ccitt.ErrTooLarge
 	}
 	if parts > 1 {
+		d.toil(c.Work)
 		c.Start(data, p)
 	}
 	if parts != 1 {
