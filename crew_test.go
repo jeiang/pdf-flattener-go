@@ -2,6 +2,7 @@ package flatten
 
 import (
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,4 +59,31 @@ func TestCrew(t *testing.T) {
 			t.Fatalf("%d workers, case %d: got %v", workers, bad, got)
 		}
 	}
+}
+
+// TestAttempt checks that all streams that take more than the usual share one limit, and that
+// each gets what it needs in the end.
+func TestAttempt(t *testing.T) {
+	d := &doc{limit: 10 * usual}
+	var large atomic.Int64
+	var wg sync.WaitGroup
+	for i := range 60 {
+		wg.Go(func() {
+			need, got := i%12*usual, 0
+			d.attempt(0, func(limit int) bool {
+				if got = limit; limit > usual {
+					if n := large.Add(int64(limit)); n > int64(d.limit) {
+						t.Errorf("%d bytes at the same time", n)
+					}
+					time.Sleep(100 * time.Microsecond)
+					large.Add(-int64(limit))
+				}
+				return got >= need
+			})
+			if got < min(need, d.limit) {
+				t.Errorf("%d of %d bytes", got, need)
+			}
+		})
+	}
+	wg.Wait()
 }

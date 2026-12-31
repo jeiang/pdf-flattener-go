@@ -121,9 +121,7 @@ func (d *Decoder) halftone(b *Bitmap, f *fields, refs []uint32) error {
 				v = v<<1 | int(planes[i].pix[m*planes[i].stride+n>>6]>>(63-n&63))&1
 			}
 			x, y := place(m, n)
-			if err := d.draw(b, patterns[min(v, len(patterns)-1)], x, y, o); err != nil {
-				return err
-			}
+			d.draw(b, patterns[min(v, len(patterns)-1)], x, y, o)
 		}
 	}
 	return nil

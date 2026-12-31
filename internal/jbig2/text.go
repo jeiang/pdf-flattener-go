@@ -147,9 +147,7 @@ func (d *Decoder) text(b *Bitmap, t *text, m *mq.Decoder, r *bitReader, c *textC
 			if t.corner == bottomLeft || t.corner == bottomRight {
 				y -= h
 			}
-			if err := d.draw(b, sym, x, y, t.op); err != nil {
-				return err
-			}
+			d.draw(b, sym, x, y, t.op)
 		}
 	}
 	return nil

@@ -500,17 +500,14 @@ func (d *Decoder) finish() {
 }
 
 // draw combines src into b, which is a canvas on white, as part of a region with many such
-// parts.
-func (d *Decoder) draw(b, src *Bitmap, x, y int, o op) error {
-	if d.work -= src.stride*src.H + 16; d.work < 0 {
-		return ErrTooLarge
-	}
+// parts. The caller makes sure that there is not too much of it.
+func (d *Decoder) draw(b, src *Bitmap, x, y int, o op) {
+	d.work -= src.stride*src.H + 16
 	if b.pix == nil && src.covers(b, x, y) && o != opAnd && o != opXnor {
 		b.pix, b.shared, b.list, b.top = src.pix, true, src.list, src.top
-		return nil
+		return
 	}
 	d.canvas(b, 0).combine(src, x, y, o)
-	return nil
 }
 
 func (d *Decoder) run(data []byte) {

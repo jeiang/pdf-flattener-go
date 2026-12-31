@@ -487,6 +487,19 @@ func segmentOf(num uint8, kind uint8, refs, data []byte) []byte {
 	return append(binary.BigEndian.AppendUint32(b, uint32(len(data))), data...)
 }
 
+func words(v ...uint32) (b []byte) {
+	for _, w := range v {
+		b = binary.BigEndian.AppendUint32(b, w)
+	}
+	return b
+}
+
+// sized returns the first fields of a region.
+func sized(w, h uint32) []byte { return append(words(w, h, 0, 0), 0) }
+
+// zeros is arithmetic code for as many of them as anybody asks for.
+var zeros = append([]byte{0xff, 0xac}, make([]byte, 100<<10)...)
+
 // TestMemory checks that the limit holds for everything that a few bytes can ask for.
 func TestMemory(t *testing.T) {
 	file, err := os.ReadFile("testdata/bitmap-symbol.jbig2")
@@ -494,30 +507,67 @@ func TestMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := segmentOf(0, 48, nil, []byte{0, 0, 0, 64, 0, 0, 0, 64, 18: 0})
-	words := func(v ...uint32) (b []byte) {
-		for _, w := range v {
-			b = binary.BigEndian.AppendUint32(b, w)
-		}
-		return b
-	}
-	zeros := append([]byte{0xff, 0xac}, make([]byte, 100<<10)...) // which decode to as many as anybody asks for
 	table := slices.Concat([]byte{0}, words(1<<31, 1<<31-1), make([]byte, 1<<20))
-	area := func(w, h uint32) []byte { return append(words(w, h, 0, 0), 0) }
+	// 32 symbols of 1024 x 1024 pixels: their size in the codes of standard tables, then a bit for each white row
+	symbols := slices.Concat([]byte{0, 1}, words(32, 32, 0xf800001d, 0xa7c00000, 0x76a00000, 0x3f9c00), bytes.Repeat([]byte{0xff}, 128))
 	for name, data := range map[string][]byte{
 		"contexts for later":     bytes.Repeat(segmentOf(1, 0, nil, slices.Concat([]byte{0x0e, 0, 0, 0}, words(0, 0))), 30000),
 		"symbols without pixels": segmentOf(1, 0, nil, slices.Concat([]byte{0x0c, 0, 0, 0}, words(0, 512*100<<10), zeros)),
-		"the same symbols again": slices.Concat(segmentOf(1, 0, nil, dataOf(file, 0)), page, segmentOf(2, 6, bytes.Repeat([]byte{1}, 1<<20), append(area(64, 64), 0, 0, 0, 0, 0, 0))),
+		"the same symbols again": slices.Concat(segmentOf(1, 0, nil, dataOf(file, 0)), page, segmentOf(2, 6, bytes.Repeat([]byte{1}, 1<<20), append(sized(64, 64), 0, 0, 0, 0, 0, 0))),
 		"lines of a code table":  segmentOf(1, 53, nil, table),
-		"a wide row":             append(page, segmentOf(1, 38, nil, slices.Concat(area(maxSide/4, 1), []byte{6, 2, 0xff}, zeros))...),
+		"a wide row":             append(page, segmentOf(1, 38, nil, slices.Concat(sized(maxSide/4, 1), []byte{6, 2, 0xff}, zeros))...),
 		"patterns":               segmentOf(1, 16, nil, slices.Concat([]byte{0, 1, 1}, words(maxSide/4-1), zeros)),
 		"results":                bytes.Repeat(segmentOf(1, 53, nil, make([]byte, 10)), 100000),
+		"what a wide row needs":  append(page, segmentOf(1, 38, nil, slices.Concat(sized(maxSide/16, 1), []byte{6, 2, 0xff}, zeros))...),
+		"symbols of 4 MB":        segmentOf(1, 0, nil, symbols),
+		"a dictionary of others": slices.Concat(segmentOf(1, 0, nil, dataOf(file, 0)), segmentOf(2, 0, bytes.Repeat([]byte{1}, 1<<20), slices.Concat([]byte{0, 1}, words(0, 0)))),
+		"rows from fax codes":    segmentOf(1, 36, nil, slices.Concat(sized(2048, 2400), []byte{1}, bytes.Repeat([]byte{0xff}, 300))),
 	} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		new(Decoder).Decode(data, nil, 64, 64, 1<<20)
+		_, err := new(Decoder).Decode(data, nil, 64, 64, 1<<20)
 		runtime.ReadMemStats(&after)
-		if n := after.TotalAlloc - before.TotalAlloc; n > 32<<20 {
-			t.Errorf("%s: %d MB for %d KB of data", name, n>>20, len(data)>>10)
+		if n := after.TotalAlloc - before.TotalAlloc; n > 32<<20 || err != ErrTooLarge {
+			t.Errorf("%s: %d MB for %d KB of data, %v", name, n>>20, len(data)>>10, err)
+		}
+	}
+}
+
+// TestWork checks that images end that take long, although they hardly take memory.
+func TestWork(t *testing.T) {
+	page := segmentOf(0, 48, nil, []byte{0, 0, 0, 64, 0, 0, 0, 64, 18: 0})
+	white := func(rows int) []byte { return bytes.Repeat([]byte{0xff}, rows/8) } // in fax codes
+	// a letter of 1024 x 1024 pixels, and text in which each four zeros are another one
+	letter := segmentOf(1, 0, nil, slices.Concat([]byte{0, 1}, words(1, 1, 0xf800001d, 0xa7c00000, 0x76bfce00), white(1024), words(0x00400000)))
+	text := segmentOf(2, 6, []byte{1}, slices.Concat(sized(64, 64), []byte{0, 1, 0, 0}, words(1<<31), []byte{1}, make([]byte, 1<<14)))
+	// no letter, and arithmetic code that never gets to the end of the text
+	none := segmentOf(1, 0, nil, append([]byte{0, 1}, words(0, 0)...))
+	endless := segmentOf(2, 6, []byte{1}, slices.Concat(sized(64, 64), []byte{0, 0}, words(1<<31), []byte{0x0a, 0xff, 0xac}))
+	for name, c := range map[string]struct {
+		limit int
+		data  []byte
+	}{
+		"rows of the page over and over": {1 << 20, append(page, bytes.Repeat(segmentOf(1, 38, nil, slices.Concat(sized(1<<15, 64), []byte{1}, white(64))), 100)...)},
+		"a halftone with many dots": {1 << 20, slices.Concat(segmentOf(1, 16, nil, append([]byte{1, 1, 1}, append(words(0), white(8)...)...)), page,
+			segmentOf(2, 22, []byte{1}, slices.Concat(sized(64, 64), []byte{1}, words(1<<13, 1<<13, 0, 0, 0))))},
+		"a large letter over and over": {1 << 20, slices.Concat(letter, page, text)},
+		"letters that do not exist":    {1 << 20, slices.Concat(none, page, endless)},
+		"pixels one at a time":         {64 << 20, segmentOf(1, 36, nil, slices.Concat(sized(1<<14, 1<<14+1), []byte{4, 5, 0xff}, zeros))},
+	} {
+		start := time.Now()
+		if _, err := new(Decoder).Decode(c.data, nil, 64, 64, c.limit); err != ErrTooLarge {
+			t.Errorf("%s: %v after %v", name, err, time.Since(start))
+		}
+	}
+	// These are damaged, which must not take long to find out.
+	fields := slices.Concat([]byte{0, 0, 3, 0xff, 0xfd, 0xff, 2, 0xfe, 0xfe, 0xfe}, words(1))
+	for name, data := range map[string][]byte{
+		"rows without letters": segmentOf(1, 0, nil, slices.Concat(fields, words(1), []byte{0xa1, 0x41, 0xdf}, zeros)),
+		"no letters to export": slices.Concat(letter, segmentOf(2, 0, []byte{1}, slices.Concat(fields, words(0), []byte{0xac, 1}, zeros))),
+	} {
+		start := time.Now()
+		if _, err := new(Decoder).Decode(data, nil, 64, 64, 1<<20); err != errCorrupt || time.Since(start) > 5*time.Second {
+			t.Errorf("%s: %v after %v", name, err, time.Since(start))
 		}
 	}
 }

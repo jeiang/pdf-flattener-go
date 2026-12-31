@@ -314,8 +314,27 @@ func TestTooLarge(t *testing.T) {
 	white := bin("000000003000010000001300000400000004000000000000000000000000" +
 		"0000000126000100000023000004000000040000000000000000000000" + "04fffdff02fefefeac01ff7fff7fffffac")
 
+	// the same region for images to share
+	shared := streamOf("", "\x00\x00\x00\x01\x24\x00\x00"+white[37:])
+	// a JPEG 2000 image of 1400 x 700 samples without any data
+	blank := streamOf("/Subtype/Image/Filter/JPXDecode", bin("ff4fff5100290000"+"00000578000002bc0000000000000000"+"00000578000002bc0000000000000000"+
+		"0001070101"+"ff52000c00000001000004040000"+"ff5c0005424800"+"ffd9"))
+	named := func(first, n int) string {
+		s := "<<"
+		for i := range n {
+			s += fmt.Sprintf("/N%d %d 0 R", i, first+i)
+		}
+		return s + ">>"
+	}
+
 	const annots, layers = "/Annots[100 0 R]", "/OCProperties<</OCGs[100 0 R]/D<</OFF[100 0 R]>>>>"
 	const layer, shape = "<</Type/OCG/Name(n)>>", "/F 4/Rect[0 0 9 9]>>"
+	var comments []string // each in another font
+	for i := range 10 {
+		comments = append(comments, fmt.Sprintf("<</Subtype/FreeText/DA(/N%d 9 Tf)/Contents(t)", i)+shape)
+	}
+	// With a megabyte that nobody needs, a document may decode more than it may keep.
+	padded := func(b []byte) []byte { return append(b, "\n%"+times("x", 1<<20)...) }
 	for what, src := range map[string][]byte{
 		"contents":       pages("", "/Contents 101 0 R", streamOf("", "n"), "["+times("100 0 R ", 20000)+"]"),
 		"nested streams": pages("", "/Contents 100 0 R", append([]string{list(101, 800)}, nested...)...),
@@ -323,24 +342,33 @@ func TestTooLarge(t *testing.T) {
 			slices.Repeat([]string{streamOf("/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals 101 0 R>>", "x")}, 200)...)...),
 		"parameters": pages("", "/Contents 100 0 R", append([]string{list(102, 200), "<<" + times("/P 1", 10000) + ">>"},
 			slices.Repeat([]string{streamOf("/Filter/What/DecodeParms 101 0 R", "x")}, 200)...)...),
-		"symbols":              pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
-		"pixels one at a time": pages("", "/Contents 100 0 R", append([]string{list(101, 60)}, slices.Repeat([]string{streamOf("/Filter/JBIG2Decode", white)}, 60)...)...),
+		"symbols":                     pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, symbols)...),
+		"pixels one at a time":        pages("", "/Contents 100 0 R", append([]string{list(101, 60)}, slices.Repeat([]string{streamOf("/Filter/JBIG2Decode", white)}, 60)...)...),
+		"shared pixels one at a time": pages("", "/Contents 100 0 R", slices.Concat([]string{list(101, 60)}, images, slices.Repeat([]string{shared}, 8))...),
+		"blank images":                pages("", "/Resources<</XObject 100 0 R>>", append([]string{named(101, 300)}, slices.Repeat([]string{blank}, 300)...)...),
 		"what filters leave nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 100)},
 			slices.Repeat([]string{streamOf("/Filter[/FlateDecode/FlateDecode/ASCIIHexDecode]", pack(pack(times(" ", 1<<20))))}, 100)...)...),
-		"object streams":     inStreams(1<<20, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...),
-		"misplaced members":  members,
-		"tables":             tables,
-		"nodes":              inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
-		"pages":              inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
-		"hidden annotations": pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
-		"empty annotations":  pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
-		"look-ups":           pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
-		"numbers":            pages("", annots, "<</Subtype/Square/C 101 0 R"+shape, "["+times("0 ", 20000)+"]"),
-		"options":            pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 200)+"]"+shape, "("+times("t", 1000)+")"),
+		"what the encoder leaves nothing of": pages("", "/Contents 100 0 R", append([]string{list(101, 80)},
+			slices.Repeat([]string{streamOf("/Filter[/FlateDecode/RunLengthDecode]", pack(times("\x81n", 8000)))}, 80)...)...),
+		"a large object stream":    padded(inStreams(22<<20, "<</Type/Pages/Kids["+times("<<>>", 60)+"]>>")),
+		"object streams":           inStreams(1<<20, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...),
+		"object streams that stay": padded(inStreams(1<<19, append([]string{tree[1]}, slices.Repeat([]string{"<</Type/Page>>"}, 60)...)...)),
+		"misplaced members":        members,
+		"tables":                   tables,
+		"nodes":                    inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("<</Kids[]>>", 5000)+"]>>"),
+		"pages":                    inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 5000)+"]>>"),
+		"missing nodes":            padded(inStreams(0, "<</Type/Pages/Kids["+times("<<>>", 60)+times("9 0 R ", 210000)+"]>>")),
+		"hidden annotations":       pages("", "/Annots 101 0 R", "<</Subtype/Square/F 2>>", "["+times("100 0 R ", 200)+"]"),
+		"empty annotations":        pages("", "/Annots 101 0 R", "<</Subtype/Line"+shape, "["+times("100 0 R ", 15)+"]"),
+		"look-ups":                 pages("", annots, "<</Subtype/Line/X("+times("x", 40000)+")"+shape),
+		"numbers":                  pages("", annots, "<</Subtype/Square/C 101 0 R"+shape, "["+times("0 ", 20000)+"]"),
+		"options":                  pages("", annots, "<</Subtype/Widget/FT/Ch/Opt["+times("101 0 R ", 200)+"]"+shape, "("+times("t", 1000)+")"),
 		"appearances": pages("/AcroForm<</NeedAppearances true>>", annots, "<</Subtype/Widget/FT/Tx/AP<</N 101 0 R>>"+shape,
 			streamOf("/Subtype/Form/BBox[0 0 9 9]/Filter/FlateDecode", pack(times(" ", 1<<18)))),
 		"codes of a font": pages("/AcroForm<</DR<</Font<</F 101 0 R>>>>>>", annots, "<</Subtype/FreeText/DA(/F 9 Tf)/Contents(t)"+shape,
 			"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 102 0 R>>", streamOf("", times("1 beginbfrange <0000><ffff><0000> endbfrange ", 15))),
+		"codes of many fonts": padded(pages("/AcroForm<</DR<</Font "+named(110, 10)+">>>>", "/Annots"+list(100, 10), slices.Concat(comments,
+			slices.Repeat([]string{"<</Subtype/Type0/Encoding/Identity-H/ToUnicode 120 0 R>>"}, 10), []string{streamOf("", "1 beginbfrange <0000><ffff><0100> endbfrange")})...)),
 		"layers":            pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 100 0 R", 600)+">>>>"),
 		"layers of a layer": pages(layers, "/Resources 101 0 R", layer, "<</Properties<<"+times("/P 102 0 R", 20)+">>>>", "<</Type/OCMD/OCGs 103 0 R>>", "["+times("1 0 R ", 2000)+"]"),
 	} {
