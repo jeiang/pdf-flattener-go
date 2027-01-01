@@ -2,7 +2,8 @@ package brotli
 
 import _ "embed"
 
-// dictionary holds the words of RFC 7932 appendix A, by length.
+// dictionary holds the words of RFC 7932 appendix A, by length. It equals c/common/dictionary.bin of
+// google/brotli, and the LICENSE in this directory is for it alone.
 //
 //go:embed dictionary.bin
 var dictionary string
