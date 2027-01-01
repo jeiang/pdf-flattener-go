@@ -9,10 +9,14 @@ import (
 )
 
 var (
-	ErrFormat      = errors.New("jpx: not a JPEG 2000 image")
+	// ErrFormat reports data that is no JPEG 2000 image.
+	ErrFormat = errors.New("jpx: not a JPEG 2000 image")
+	// ErrUnsupported reports an image that needs something the decoder does not have.
 	ErrUnsupported = errors.New("jpx: unsupported feature")
-	ErrTooLarge    = errors.New("jpx: image exceeds the size limit")
-	ErrTruncated   = errors.New("jpx: image data is damaged or incomplete")
+	// ErrTooLarge reports an image that takes more memory or time than the limit allows.
+	ErrTooLarge = errors.New("jpx: image exceeds the size limit")
+	// ErrTruncated reports an image whose data is damaged or ends too early.
+	ErrTruncated = errors.New("jpx: image data is damaged or incomplete")
 )
 
 const (

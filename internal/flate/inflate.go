@@ -11,7 +11,9 @@ import (
 )
 
 var (
-	ErrCorrupt  = errors.New("flate: corrupt data")
+	// ErrCorrupt reports data that stops making sense before its end.
+	ErrCorrupt = errors.New("flate: corrupt data")
+	// ErrTooLarge reports data that unpacks to more than the limit allows.
 	ErrTooLarge = errors.New("flate: decoded data exceeds the limit")
 )
 

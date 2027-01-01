@@ -12,7 +12,9 @@ import (
 )
 
 var (
-	ErrCorrupt  = errors.New("codec: corrupt data")
+	// ErrCorrupt reports data that stops making sense before its end.
+	ErrCorrupt = errors.New("codec: corrupt data")
+	// ErrTooLarge reports data that unpacks to more than the limit allows.
 	ErrTooLarge = errors.New("codec: decoded data exceeds the limit")
 )
 

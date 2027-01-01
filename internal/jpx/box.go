@@ -20,6 +20,7 @@ type Palette struct {
 	Columns []Column
 }
 
+// Column is a column of a palette: a value for each entry, with Depth bits.
 type Column struct {
 	Depth  int
 	Signed bool

@@ -1,9 +1,70 @@
-// Package flatten rewrites a PDF as a static set of pages, the way a print-to-PDF
-// driver would: what a page draws is kept as it is, everything interactive or
-// descriptive is dropped, and image and stream encodings are reduced to the two
-// every reader has, Flate and DCT.
+// Package flatten rewrites a PDF as a static set of pages, the way a print-to-PDF driver would.
 //
-// Several goroutines can use it at the same time. The input is neither changed nor kept.
+//	out, err := flatten.Bytes(in, flatten.Options{})
+//
+// What a page shows stays as it is: text stays text, and lines stay lines. Annotations and form
+// fields that print are drawn into the page. Metadata, tags, outlines, links, scripts,
+// attachments, hidden layers, encryption, and old revisions are dropped. JBIG2, JPEG 2000, CCITT,
+// LZW, and Brotli data is converted to the two filters that every reader has: Flate and DCT, which
+// is JPEG.
+//
+// The result is a PDF 1.7 file that depends only on the input and the [Options]. It has no dates
+// and no random IDs, and it is the same for any number of goroutines.
+//
+// [Bytes] and [Append] return the result, [Write] hands it on while it is made, and [File] goes
+// from one file to another. Several goroutines can call them at the same time. They neither change
+// the input nor keep it.
+//
+// # Printing or viewing
+//
+// Annotations, form fields, and layers can show only on paper, or only on the screen. The result
+// has what the document prints. With Screen set in the [Options], it has what a viewer shows.
+//
+// # Damaged documents
+//
+// Damage is worked around the way viewers do it. If the table of objects is wrong, the file is
+// scanned for its objects. A stream that breaks off keeps what came before, and one that cannot be
+// decoded at all stays as it is. The [Report] says whether the file was scanned, and how many
+// streams could not be converted.
+//
+// A document that cannot be used is refused with one of the errors of this package, such as
+// [ErrPassword]. If a document brings out a mistake in the package itself, that is an error for
+// this document, too, and not a panic.
+//
+// # Untrusted documents
+//
+// A small file can be made to take much memory and time. MaxStream in the [Options] limits both,
+// but its default leaves room for large documents: the worst files that were made to test it take
+// 1.6 GB, or a minute. A call cannot be cancelled. So for files from strangers, set MaxStream to
+// 64 MiB, which is enough for nearly all real documents, and Workers to 1 or 2. Do the work in a
+// process that has a memory limit and can be ended.
+//
+// # Memory
+//
+// Most documents need a few MB besides the input, and hardly any needs more than 100 MB. Fewer
+// Workers need less. So do [Write] and [File], which hand on what is finished, where [Bytes] and
+// [Append] hold all of it. The package leaves the settings of the garbage collector alone. Where
+// memory is scarce, set [runtime/debug.SetMemoryLimit] to 16 MB less than what the process may
+// have.
+//
+// # Limits
+//
+//   - Encryption for certificates is not supported, only that with passwords.
+//   - Forms that consist of XFA alone come out as the page that other viewers show, which usually
+//     asks for Adobe Reader.
+//   - JPEG XL and HTJ2K images stay as they are, and so do the small images that are written into
+//     the content of a page.
+//   - Fonts that are not embedded stay that way.
+//   - Arabic, Chinese, Japanese, and Korean text is lost in fields and comments that come without
+//     an appearance.
+//
+// # Platforms
+//
+// The package needs a 64-bit platform. On amd64, the loops that take most of the time are in
+// assembly for AVX2 and AVX-512, chosen when the program runs. The build tag purego leaves the
+// assembly out. The results are the same.
+//
+// How it works, how fast it is, and how it was tested is in the directory docs of the repository.
 package flatten
 
 import (
@@ -14,34 +75,46 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
-// Options adjusts flattening. The zero value is ready to use.
+// Options says how to flatten a document. The zero value is ready to use.
 type Options struct {
-	// Password opens an encrypted document, as its user or owner password.
+	// Password opens an encrypted document, as its user or owner password. Nothing else is
+	// tried, so a wrong one is refused even for a document that opens without any.
 	Password string
 
-	// Workers bounds the goroutines working on one document. 0 picks up to
-	// GOMAXPROCS by the size of the document; the output does not depend on it.
+	// Workers is the most goroutines that work on one document, but never more than
+	// GOMAXPROCS. 0 leaves the number to the package, which goes by what there is to do. The
+	// result does not depend on it.
 	Workers int
 
-	// Screen keeps what a viewer shows on the screen. By default the result is what
-	// it prints, which can differ in annotations, form fields, and layers.
+	// Screen keeps what a viewer shows on the screen. By default the result has what the
+	// document prints, which can differ in annotations, form fields, and layers.
 	Screen bool
 
-	// MaxStream bounds the bytes a single stream or image may decode to, against
-	// inputs that unpack to far more than they are worth. Those that would take more
-	// stay as they are, only lossless JPEG 2000 images become JPEG instead. A document
-	// fails with ErrTooLarge if it has to keep more than this plus 4 times its size in
-	// memory, or if what it decodes to and the result exceed this plus 32 times its size.
-	// While large streams are converted, all of them together can take three times as much
-	// memory in addition. 0 means 256 MiB.
+	// MaxStream is the most bytes that one stream or image may unpack to, against small files
+	// that unpack to far more than they are worth. 0 means 256 MiB. A stream that would take
+	// more stays as it is, and Report.Unconverted counts it. Only a lossless JPEG 2000 image
+	// becomes a JPEG instead, which is not counted.
+	//
+	// The document as a whole has limits, too. It fails with ErrTooLarge if it has to keep
+	// more than MaxStream plus 4 times its size in memory, or if what it unpacks to and the
+	// result exceed MaxStream plus 32 times its size. While large streams are converted, all of
+	// them together can take three times MaxStream in addition.
 	MaxStream int
 }
 
-// Report describes what flattening did. It is empty if that failed.
+// Report says what flattening did to a document. It is empty if that failed.
 type Report struct {
-	Pages     int
-	Objects   int  // objects in the output
-	Rebuilt   bool // the cross-reference data was damaged and was reconstructed
+	// Pages is the number of pages.
+	Pages int
+
+	// Objects is the number of objects in the result.
+	Objects int
+
+	// Rebuilt says that the table of objects in the input was damaged, so that the file was
+	// scanned for its objects instead.
+	Rebuilt bool
+
+	// Decrypted says that the input was encrypted. The result is not.
 	Decrypted bool
 
 	// Incomplete counts form fields and comments that come without an appearance and
@@ -53,14 +126,16 @@ type Report struct {
 	Unconverted int
 }
 
-// Bytes returns the flattened form of the PDF in src.
+// Bytes returns the flattened form of the PDF in src. It is [Append] without a buffer and
+// without the [Report].
 func Bytes(src []byte, o Options) ([]byte, error) {
 	out, _, err := Append(nil, src, o)
 	return out, err
 }
 
-// Append appends the flattened form of the PDF in src to dst, which may be reused
-// between calls to avoid allocation.
+// Append appends the flattened form of the PDF in src to dst, which must not overlap it. Many
+// documents can share one buffer: pass the last result, cut to length 0, as dst of the next. If
+// Append fails, it returns dst as it was, but may have written to the capacity behind its end.
 func Append(dst, src []byte, o Options) ([]byte, Report, error) {
 	out := dst
 	r, err := run(src, o, func(e *engine) (err error) {
@@ -73,8 +148,9 @@ func Append(dst, src []byte, o Options) ([]byte, Report, error) {
 	return out, r, nil
 }
 
-// Write writes the flattened form of the PDF in src to w, as it is produced. After an error, w
-// may have the beginning of it.
+// Write writes the flattened form of the PDF in src to w while it is made, so that it does not
+// have to hold all of it. Only one goroutine at a time calls w, with pieces that can be as small
+// as a few bytes. After an error, w may have the beginning of the result.
 func Write(w io.Writer, src []byte, o Options) (Report, error) {
 	return run(src, o, func(e *engine) error { return e.writeTo(stream{w}) })
 }
