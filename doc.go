@@ -11,6 +11,8 @@ import (
 	"github.com/jeiang/pdf-flattener-go/internal/pool"
 )
 
+// The errors that say why a document cannot be flattened. Test for them with [errors.Is]. Any other
+// comes from reading or writing, or from a mistake in this package.
 var (
 	// ErrNotPDF reports input in which no PDF objects can be found.
 	ErrNotPDF = errors.New("flatten: not a PDF file")

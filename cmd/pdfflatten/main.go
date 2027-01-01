@@ -1,7 +1,40 @@
 // Command pdfflatten rewrites PDF files as static pages.
 //
+// Usage:
+//
 //	pdfflatten [flags] input.pdf output.pdf
 //	pdfflatten [flags] -o directory input.pdf...
+//
+// The first form converts one document. A - stands for the standard input or output. The second
+// form converts many, several at a time, into a directory that exists. The results keep the names
+// of the inputs. An output that exists is replaced, but stays as it is if the document cannot be
+// converted.
+//
+// The flags are:
+//
+//	-j n
+//		documents at a time, with -o. By default as many as there are processors.
+//	-max-stream n
+//		most MiB that one stream or image may unpack to. Larger ones stay as they are. The
+//		default is 256. Less is safer for files from strangers.
+//	-o directory
+//		directory for the results
+//	-password text
+//		user or owner password of the input. A wrong one is refused even for a document that
+//		opens without any.
+//	-screen
+//		keep what shows on a screen instead of what prints
+//	-workers n
+//		goroutines for each document. The default of 0 leaves their number to the command, and
+//		1 needs the least memory.
+//
+// The standard error has a line for each document that could not be converted, and for each that
+// has streams that could not, or text that no font at hand can show. The exit status is 1 if there
+// was a document that could not be converted, and 2 if the arguments are wrong.
+//
+// The garbage collector gets a limit of 64 MiB for each document at a time and 16 MiB for each of
+// its goroutines, but no more than 256 MiB for a document. The variables GOMEMLIMIT and GOGC
+// replace that.
 package main
 
 import (

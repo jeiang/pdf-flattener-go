@@ -12,7 +12,9 @@ import (
 )
 
 var (
-	ErrCorrupt  = errors.New("brotli: corrupt data")
+	// ErrCorrupt reports data that stops making sense before its end.
+	ErrCorrupt = errors.New("brotli: corrupt data")
+	// ErrTooLarge reports data that unpacks to more than the limit allows.
 	ErrTooLarge = errors.New("brotli: decoded data exceeds the limit")
 )
 

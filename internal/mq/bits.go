@@ -25,6 +25,7 @@ const Ones = 24
 // Start begins with nothing, to be appended to dst.
 func (b *Bits) Start(dst []byte) { *b = Bits{dst: dst} }
 
+// Add appends the bits of src without those that are stuffed.
 func (b *Bits) Add(src []byte) {
 	const low, high = 0x7f7f7f7f7f7f7f7f, 0x8080808080808080
 	at := len(b.dst)
