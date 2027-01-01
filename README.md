@@ -50,3 +50,14 @@ pdfflatten -workers 1 -max-stream 64 in.pdf out.pdf  # little memory, or files f
 - **Platforms**: 64-bit only.
 
 Design, benchmarks, tests, and everything that was tried are in [docs](docs/README.md).
+
+## License
+
+[MIT](LICENSE). These parts come from others:
+
+- `internal/brotli/dictionary.bin`, which every build contains: [MIT](internal/brotli/LICENSE), by
+  the Brotli Authors.
+- `internal/jbig2/testdata`: [BSD-2-Clause](internal/jbig2/testdata/README), by the SerenityOS
+  developers.
+- `internal/jpx/testdata`: images that may only be used to test or claim conformance with JPEG 2000,
+  under [terms of their own](internal/jpx/testdata/COPYRIGHT).
