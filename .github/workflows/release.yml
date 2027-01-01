@@ -1,0 +1,49 @@
+name: release
+
+# The message of the tag becomes the text of the release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Build
+        env:
+          CGO_ENABLED: 0
+        run: |
+          cd "$RUNNER_TEMP" && mkdir out
+          build() { # GOOS GOARCH archive
+            mkdir pdfflatten
+            GOOS=$1 GOARCH=$2 go build -C "$GITHUB_WORKSPACE" -trimpath -ldflags=-s -o "$PWD/pdfflatten/" ./cmd/pdfflatten
+            cp "$GITHUB_WORKSPACE/LICENSE" pdfflatten/LICENSE
+            cp "$GITHUB_WORKSPACE/internal/brotli/LICENSE" pdfflatten/LICENSE.brotli
+            cp "$(go env GOROOT)/LICENSE" pdfflatten/LICENSE.go
+            case $3 in
+              *.zip) zip -qr "out/$3" pdfflatten ;;
+              *) tar -czf "out/$3" pdfflatten ;;
+            esac
+            rm -r pdfflatten
+          }
+          build linux amd64 pdfflatten-linux-x86_64.tar.gz
+          build linux arm64 pdfflatten-linux-arm64.tar.gz
+          build darwin arm64 pdfflatten-macos-arm64.tar.gz
+          build windows amd64 pdfflatten-windows-x86_64.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/out/* \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-from-tag
