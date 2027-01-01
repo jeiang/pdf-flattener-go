@@ -13,7 +13,8 @@ import (
 // is a symbolic link, the link is replaced and not what it leads to.
 //
 // File does not wait until the disk has the data. If the process is killed, a file named
-// .flatten-* can be left. If somebody else shortens src meanwhile, File fails with [ErrChanged].
+// .flatten-* can be left. src must not change meanwhile. If it gets shorter, File can fail with
+// [ErrChanged].
 func File(dst, src string, o Options) (Report, error) {
 	data, release, err := load(src)
 	if err != nil {

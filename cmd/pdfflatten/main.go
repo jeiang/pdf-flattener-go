@@ -32,9 +32,9 @@
 // has streams that could not, or text that no font at hand can show. The exit status is 1 if there
 // was a document that could not be converted, and 2 if the arguments are wrong.
 //
-// The garbage collector gets a limit of 64 MiB for each document at a time and 16 MiB for each of
-// its goroutines, but no more than 256 MiB for a document. The variables GOMEMLIMIT and GOGC
-// replace that.
+// The garbage collector runs when the heap is five times as large as what was in use the last time,
+// and more often beyond 64 MiB for each document at a time and 16 MiB for each of its goroutines,
+// at most 256 MiB for a document. The variable GOGC replaces the first, and GOMEMLIMIT the second.
 package main
 
 import (
