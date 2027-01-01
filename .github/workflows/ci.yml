@@ -49,7 +49,11 @@ jobs:
         run: go test -race . ./internal/jpx
 
   # Assembly for processors that lack AVX-512 or AVX2, and the other byte order.
-  processors:
+  emulated:
+    strategy:
+      fail-fast: false
+      matrix:
+        processor: [Haswell, Nehalem, max, s390x]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -63,4 +67,4 @@ jobs:
       - name: Install QEMU
         run: sudo apt-get update && sudo apt-get install -y qemu-user
       - name: Test
-        run: scripts/test-cpus.sh
+        run: scripts/test-cpus.sh ${{ matrix.processor }}
