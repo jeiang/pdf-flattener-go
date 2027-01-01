@@ -30,7 +30,9 @@ or break the contract of the package. Plain wiring has none.
 
 Everything with assembly is run at each level that the machine has, and again with `-tags purego`.
 The Mac used for development has an ARM processor, so that covers the versions in Go on another
-architecture, there also with the race detector.
+architecture, there also with the race detector. GitHub runs the tests for each pull request: on
+Linux with both architectures, macOS, and Windows, with the race detector, and on the
+[emulated processors](#other-processors).
 
 Would a test notice if a limit were gone? In 151 places the code counts what a document or an image
 asks for, tells a decoder its limit, or sees to it that something is read only once
@@ -799,8 +801,8 @@ that did nothing but collect garbage
   Poppler and Ghostscript show its text, MuPDF and the result a blank page.
 - **AES-GCM** (ISO/TS 32003) follows the text of the specification. No file from another program was
   found to test with.
-- **Windows** compiles and is checked by `go vet`, but nothing was run there. 32-bit platforms do
-  not compile.
+- **Windows** has only seen the tests in the repository, and no corpus. 32-bit platforms do not
+  compile.
 - **Intel processors** were not at hand. What the code does there was checked with emulated ones,
   how fast it is was not measured.
 - **Microsoft Print to PDF** was not run for comparison.

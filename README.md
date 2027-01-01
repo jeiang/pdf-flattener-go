@@ -25,13 +25,16 @@ out, err := flatten.Bytes(in, flatten.Options{})                    // in memory
 report, err := flatten.File("out.pdf", "in.pdf", flatten.Options{}) // from file to file
 ```
 
-`go doc -all github.com/jeiang/pdf-flattener-go` explains the options, the report, and the errors.
+The [documentation](https://pkg.go.dev/github.com/jeiang/pdf-flattener-go) explains the options, the
+report, and the errors.
 
 ## Command
 
-```sh
-go install github.com/jeiang/pdf-flattener-go/cmd/pdfflatten@latest
+The [latest release](https://github.com/jeiang/pdf-flattener-go/releases/latest) has it for Linux,
+macOS, and Windows. With Go, `go install github.com/jeiang/pdf-flattener-go/cmd/pdfflatten@latest`
+builds it.
 
+```sh
 pdfflatten in.pdf out.pdf
 pdfflatten -o directory *.pdf                        # into a directory that exists
 pdfflatten -workers 1 -max-stream 64 in.pdf out.pdf  # little memory, or files from strangers
