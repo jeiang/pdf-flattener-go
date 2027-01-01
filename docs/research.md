@@ -36,15 +36,15 @@ Brotli (<https://pdfa.org/extensions/>,
 <https://pdfa.org/download-area/publications/pdf-extension-brotli.pdf>), which only new readers
 know. ISO/TS 32003 adds AES-GCM.
 
-| filter    | specification                                  | notes                                                                                 |
-| --------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Flate     | RFC 1950, RFC 1951                             | streams that break off or have a wrong checksum are common; readers use what is there |
-| LZW       | ISO 32000, 7.4.4; TIFF 6.0                     | the code length grows one entry early by default (`EarlyChange`)                      |
-| CCITT     | ITU-T T.4, T.6                                 | rows that end early, missing end codes, and fill bits are common                      |
-| JBIG2     | ITU-T T.88 (2000) with amendments 1 to 3       | see below                                                                             |
-| JPEG 2000 | ITU-T T.800 (2015), conformance files of T.803 | see below                                                                             |
-| DCT       | ITU-T T.81                                     | passed on as it is; the encoder uses the quantization tables of annex K as a limit    |
-| Brotli    | RFC 7932, large windows of RFC 9841            | shared dictionaries are not supported                                                 |
+| filter    | specification                                  | notes                                                                                                    |
+| --------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Flate     | RFC 1950, RFC 1951                             | streams that break off or have a wrong checksum are common; readers use what is there                    |
+| LZW       | ISO 32000, 7.4.4; TIFF 6.0                     | the code length grows one entry early by default (`EarlyChange`)                                         |
+| CCITT     | ITU-T T.4, T.6                                 | rows that end early, missing end codes, and fill bits are common; some rows begin with runs of no pixels |
+| JBIG2     | ITU-T T.88 (2000) with amendments 1 to 3       | see below                                                                                                |
+| JPEG 2000 | ITU-T T.800 (2015), conformance files of T.803 | see below                                                                                                |
+| DCT       | ITU-T T.81                                     | passed on as it is; the encoder has half the steps of the tables in annex K as a limit                   |
+| Brotli    | RFC 7932, large windows of RFC 9841            | shared dictionaries are not supported                                                                    |
 
 ### JBIG2
 
@@ -108,11 +108,13 @@ it, and the sorting and formatting functions.
 | output intents                                                   | about 1220 with three colors, 377 with four                                          |
 | forms whose appearances are to be made again (`NeedAppearances`) | 397                                                                                  |
 | XFA                                                              | 305                                                                                  |
-| annotations or fields drawn because they had no appearance       | about 300                                                                            |
 | dictionaries with the same key twice                             | about 284, with different values in 120                                              |
 | inline images behind filters other than Flate                    | CCITT 180 (1.07 million images), DCT 43, ASCII or run length 45, LZW 4               |
 
-1.68 million annotations, nearly all of them links.
+1.68 million annotations, nearly all of them links. In all 47,525 documents, 160,754 annotations
+print and have no appearance, in 4,023 documents: 114,322 links, 44,392 fields, 360 notes, 320
+drawings in ink, 276 lines, 237 highlights, 207 free texts, 168 stamps, and a few others. In 186 of
+the documents that ask for new appearances, 1,376 fields have one that no longer shows their value.
 
 | images | Common Crawl, 7961 documents              | govdocs, 1681 documents |
 | ------ | ----------------------------------------- | ----------------------- |

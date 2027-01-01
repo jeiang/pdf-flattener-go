@@ -16,7 +16,7 @@ classes=("$@")
 [ ${#classes[@]} -gt 0 ] || classes=(small text photos lzw ccitt jbig2 jpx)
 work=$(mktemp -d /dev/shm/tools.XXXX)
 trap 'rm -rf "$work"' EXIT
-(cd "$repo" && go build -o "$work/pdfflatten" ./cmd/pdfflatten)
+(cd "$repo" && go build -o "$work/pdfflatten" ./cmd/pdfflatten) || exit 1
 
 cat > "$work/loop.sh" << 'EOF'
 #!/usr/bin/env bash

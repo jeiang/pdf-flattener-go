@@ -1,0 +1,11 @@
+Two rounds over each corpus, 8 documents at a time: how many steps the loops for 16 code-blocks or
+images take, for jbig2.decode16 of 12 pixels in each image, and how many of the 16 had work on average
+
+govdocs       jpx.significance16     11359156 12.6
+govdocs       jpx.cleanup16          12636078 12.4
+govdocs       jpx.refinement16        3376425 11.6
+govdocs       jbig2.decode16          7338388 14.7
+Common Crawl  jpx.significance16    246866846 12.5
+Common Crawl  jpx.cleanup16         288074528 12.2
+Common Crawl  jpx.refinement16       83394716 10.5
+Common Crawl  jbig2.decode16         21170798 13.8

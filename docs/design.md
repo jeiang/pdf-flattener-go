@@ -6,23 +6,23 @@ The result is what a "print to PDF" driver gives: a fixed set of pages. Text sta
 stay lines; nothing is turned into pixels. Everything that is not on the page goes away, and what is
 left uses only filters that every reader has.
 
-| in the input                                                                                                                              | in the output                                                                                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| page content, fonts, images, patterns, shadings, transparency                                                                             | kept                                                                                                                                                |
-| resource dictionaries                                                                                                                     | the seven kinds of entries that content can refer to: `XObject`, `Font`, `ColorSpace`, `Pattern`, `Shading`, `ExtGState`, `Properties`              |
-| MediaBox, CropBox, Rotate, UserUnit, transparency group of a page                                                                         | kept; inherited ones are written into each page                                                                                                     |
-| output intents with their color profile                                                                                                   | kept, because they decide what device colors look like                                                                                              |
-| annotations and form fields                                                                                                               | drawn into the page if they print, then dropped                                                                                                     |
-| annotations without an appearance                                                                                                         | drawn from their dictionary: shapes, lines, ink, markup, stamps, free text, links with a border, field values                                       |
-| layers                                                                                                                                    | content of hidden ones is cut out, the rest stays without the layer                                                                                 |
-| Info, XMP metadata, ID, tags, outlines, names, page labels, JavaScript, actions, embedded files, thumbnails, private data of applications | dropped                                                                                                                                             |
-| encryption                                                                                                                                | removed (needs the password if there is one to open the file)                                                                                       |
-| object streams, cross-reference streams, incremental updates                                                                              | one classic table, one revision                                                                                                                     |
-| LZW, ASCII85, ASCIIHex, RunLength, Brotli                                                                                                 | Flate                                                                                                                                               |
-| CCITT, JBIG2                                                                                                                              | Flate behind PNG row filters                                                                                                                        |
-| JPEG 2000                                                                                                                                 | Flate if it was lossless or if JPEG cannot hold it (palettes, masks, two components, more than 65,535 pixels along a side), baseline JPEG otherwise |
-| Flate, JPEG (DCT)                                                                                                                         | the same bytes                                                                                                                                      |
-| filters that nobody here knows, data that cannot be decoded, or that takes more than `MaxStream`                                          | left as it is, see [below](#damaged-files)                                                                                                          |
+| in the input                                                                                                                              | in the output                                                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| page content, fonts, images, patterns, shadings, transparency                                                                             | kept                                                                                                                                                                                                                     |
+| resource dictionaries                                                                                                                     | the seven kinds of entries that content can refer to: `XObject`, `Font`, `ColorSpace`, `Pattern`, `Shading`, `ExtGState`, `Properties`                                                                                   |
+| MediaBox, CropBox, Rotate, UserUnit, transparency group of a page                                                                         | kept; inherited ones are written into each page                                                                                                                                                                          |
+| output intents with their color profile                                                                                                   | kept, because they decide what device colors look like                                                                                                                                                                   |
+| annotations and form fields                                                                                                               | drawn into the page if they print, then dropped                                                                                                                                                                          |
+| annotations without an appearance                                                                                                         | drawn from their dictionary: shapes, lines, ink, markup, stamps, free text, notes, links with a border, field values                                                                                                     |
+| layers                                                                                                                                    | content of hidden ones is cut out, the rest stays without the layer                                                                                                                                                      |
+| Info, XMP metadata, ID, tags, outlines, names, page labels, JavaScript, actions, embedded files, thumbnails, private data of applications | dropped                                                                                                                                                                                                                  |
+| encryption                                                                                                                                | removed (needs the password if there is one to open the file)                                                                                                                                                            |
+| object streams, cross-reference streams, incremental updates                                                                              | one classic table, one revision                                                                                                                                                                                          |
+| LZW, ASCII85, ASCIIHex, RunLength, Brotli                                                                                                 | Flate                                                                                                                                                                                                                    |
+| CCITT, JBIG2                                                                                                                              | Flate behind PNG row filters                                                                                                                                                                                             |
+| JPEG 2000                                                                                                                                 | Flate if it was lossless or if JPEG cannot hold it (palettes, masks, two components, more than 65,500 pixels along a side), baseline JPEG otherwise. A lossless one with more samples than `MaxStream` becomes JPEG, too |
+| Flate, JPEG (DCT)                                                                                                                         | the same bytes                                                                                                                                                                                                           |
+| filters that nobody here knows, data that cannot be decoded, or that takes more than `MaxStream`                                          | left as it is, see [below](#damaged-files)                                                                                                                                                                               |
 
 The output is PDF 1.7 with a classic cross-reference table. It depends only on the input and the
 options, not on the number of workers, and has no dates or random IDs in it.
@@ -34,10 +34,11 @@ and a layer follows the print settings. `Options.Screen` gives what a viewer sho
 
 If a document says that viewers must make the appearances of its fields again (`NeedAppearances`),
 these are drawn again: text fields and combo boxes whose appearance shows something else than their
-value, list boxes that show nothing, and buttons whose appearance is missing, empty, or without a
-bounding box. Appearances that are right stay as they are, because they usually look better than new
-ones. Text that no font at hand can show, such as Arabic in a field without an appearance, is left
-out and counted in `Report.Incomplete`.
+value or has no room, list boxes that show nothing, and buttons whose appearance is missing, empty,
+without a bounding box, or the same on and off. Appearances that are right stay as they are, because
+they usually look better than new ones, and so do those of fields without a value. Text that no font
+at hand can show, such as Arabic in a field without an appearance, is left out and counted in
+`Report.Incomplete`.
 
 Each annotation becomes a form that the page draws after its content, in a graphics state of its
 own. The call ends with an empty clip and an empty path (`0 0 m W n`): MuPDF otherwise carries the
@@ -76,8 +77,9 @@ flowchart LR
    walkers can share the work.
 4. **Number** (`write.go`). Pages first, the rest in the order of the input. This makes the output
    independent of who copied what.
-5. **Convert and render**. Objects are cut into parts of similar cost. The most expensive go first.
-   Stream data that needs no change is never copied: the output points into the input.
+5. **Convert and render**. Objects are cut into parts of similar cost. Among the next few, the most
+   expensive go first, as soon as there is [room](#memory) for them. Stream data that needs no
+   change is never copied: the output points into the input.
 6. **Write**. Parts are handed on in order, for files with `writev` straight from the mapped input.
 
 What a page does not refer to is never read. That makes files with a long history or large
@@ -95,26 +97,66 @@ There are four levels:
   [below](#many-streams-in-one-register). So images that follow one another in the output form a
   batch, and whoever gets to one of them converts the batch, most data first. As many goroutines
   take part as there are cores for the document, so that each has enough images to fill its lanes.
-  At most 64 MB of bitmaps are in flight for each goroutine.
+  The results of a batch have to wait for each other, so it ends where they are expected to take 4
+  MB for each goroutine.
 - **Inside one conversion** (`crew.go`). A goroutine without work of its own joins a conversion that
   can be divided:
   - A JPEG 2000 image is cut into slabs of a 16th of its height, at least 16 and at most 128 rows.
     Each slab runs its own wavelet transform and starts a few rows early. The lifting steps reach
     four rows at most, so from then on the values are exactly those of a transform of the whole
-    image. Every code-block is decoded once, by whoever needs it first. A goroutine that would have
-    to wait for a block decodes others in the meantime: those its slab needs later, or those of
-    other slabs once none is left to begin.
+    image. Every code-block is decoded once, those first that the image needs first. A goroutine
+    that would have to wait for one decodes others in the meantime, also for the slabs of others
+    once none is left to begin.
   - The JPEG encoder turns slabs into symbols independently, and once the codes are settled also
-    into bits. Only the first DC difference of a slab depends on the one before. It is put in when
-    the slabs are joined, which shifts the finished bits to their place.
+    into bits, eight rows at a time. Only the first DC difference of a slab depends on the one
+    before. It is put in when the slabs are joined, which shifts the finished bits to their place.
   - Data for DEFLATE is cut every 64 KiB. Each piece is compressed on its own and ends at a byte.
 
   A single JBIG2 or CCITT Group 4 image cannot be divided: each symbol depends on the one before.
 
 The cuts are the same for any number of workers, so the output is, too.
 
-Goroutines that wait for each other inside an image yield instead of going to sleep, because waking
-a thread takes 50 to 100 us. Converting a whole slab can take less.
+Goroutines that wait for each other inside an image yield up to a thousand times before they go to
+sleep, because waking a thread takes 50 to 100 us. Converting a whole slab can take less.
+
+## Memory
+
+Besides its input, a call holds about 12 bytes for each object of the input and 120 for each object
+of the result, the dictionaries that go into the result, and the stream data that is being converted
+or waits for its turn in the file. With many goroutines that last part is the largest.
+[benchmarks.md](benchmarks.md#24-memory) says how much it is, and
+[experiments.md](experiments.md#11-memory) what each of these measures brought:
+
+- **Rows instead of images.** JPEG 2000 images are converted in slabs. Coefficients are freed with
+  the last slab that needs them, and they have 16 bits if they fit, which nearly all do. Fax images
+  never exist as pixels. LZW data and run lengths go through 1 MB at a time. Only JBIG2 needs the
+  whole image. There, a large region is kept as the list of bytes that change from one row to the
+  next, with 3 bytes for each. For most scans that is much less than the pixels.
+- **Results in order.** `Write` and `File` only hold what has to wait for something in front of it.
+  A part begins if all parts that are not yet written, with this one, are expected to take less than
+  8 MB for each goroutine. If a result is larger than expected, its goroutine waits until the others
+  are written. Those who cannot begin with a part help with the images of others. `Bytes` and
+  `Append` hold the whole result, because they return it.
+- **Results in pieces.** A slice that doubles when it is full takes three times its size for a
+  moment. So compressed data stays in the pieces in which it was made, and a piece that is much
+  smaller than its slice moves to a smaller one.
+- **One pool for all buffers** (`internal/pool`). There are four sizes for each power of two, so
+  what one kind of data no longer needs is there for any other. While a document is in progress, the
+  garbage collector leaves the pool alone. It gets what nobody has used while 64 MB of new memory
+  were needed, and what lies idle beyond 64 MB and one larger buffer for each document. After the
+  last document, it may have everything. In a busy program there may never be a last one, so the end
+  of each document also gives back what nobody has used for a second.
+- **The garbage collector** has little to do then. The command lets it run only when the heap is
+  five times as large as what was in use the last time, and more often beyond a limit of 64 MiB for
+  each document that is converted at the same time and 16 MiB for each of its goroutines. If the
+  documents need more than that, the limit moves along, a sixteenth above what is in use, because Go
+  would otherwise collect garbage without a pause. `GOGC` and `GOMEMLIMIT` replace these settings.
+  The library leaves them alone. A program that sets a memory limit should choose more than its
+  documents hold, or let it move, too.
+
+A call takes less with fewer `Workers`, with `File` or `Write` instead of `Bytes` and `Append`, and
+with a lower `MaxStream` if the input can be hostile. `File` also maps the input, so that the system
+can take its pages back.
 
 ## Codecs
 
@@ -197,13 +239,18 @@ something else. The rules are those that viewers follow, also where the standard
 They are the rule in the wild. Damage is worked around the way viewers do it, and further where that
 is possible.
 
-- **The table.** If an object that a page needs is not where the table says, or the tree leads to no
-  page, the file is scanned for objects. The last definition of a number wins. Three traps are
-  known:
+- **The table.** The file is scanned for objects if one that a page needs is not where the table
+  says, if the table does not know it at all, or if the tree leads to no page. An object that the
+  table calls free stays deleted. One with another number in its header than in the table is right
+  if the table has that number elsewhere. In a scan, the last definition of a number wins. But a
+  mere piece, which the next object or the end of the file cuts off, replaces neither an earlier
+  definition nor a member of an object stream. Three more traps are known:
   - A stream whose length is wrong ends at the next `endstream`. That can belong to another stream
     if it has lost its own. So the scan goes on with the first object that starts in between, if the
     data is behind a filter and cannot contain one by itself, or if the object is beyond the length.
-  - A string or dictionary without an end stops at `endobj`.
+  - A string, comment, array, or dictionary that nothing closes ends with its object: at `endobj`,
+    or where the next object starts. For a string or comment that is the case if no end comes within
+    4 KB and one of these does.
   - A short file that was saved over a longer one leaves the end of the old one behind, with a table
     that is no longer true. If the file starts with a document that is whole, and most objects that
     the last table looks for inside it are elsewhere, that document is the one to read.
@@ -216,6 +263,9 @@ is possible.
   parameters that are numbers, names, or booleans. A JBIG2 image gets the data that it shares with
   others put in front of its own, because the other stream does not come along. `Report.Unconverted`
   counts these streams.
+- **Page contents.** If annotations are drawn after damaged contents, the page gets what could be
+  decoded of them, because MuPDF reads nothing behind the damage. And only streams are named as
+  contents: with anything else in the list, some programs show nothing of the page.
 - **Group 4 fax images.** Each row is coded by its difference to the one above, so a damaged row
   makes all later ones meaningless. Decoding goes on behind the next blank rows, where the codes
   make sense again, and the rows between stay blank
@@ -227,42 +277,66 @@ is possible.
 
 ## Harmful files
 
-- **Panics** in a goroutine end as an error of that document. So do **faults** when a mapped input
-  file is cut short by someone else (`ErrChanged`).
-- **Bombs**: a stream or image may decode to at most `Options.MaxStream` bytes, 1 GiB by default and
-  1 TiB at most. Larger ones are not cut but stay as they are, and `Report.Unconverted` counts them.
-  For images, the size that they claim is compared with the limit before any memory is allocated. So
-  a low limit never changes a result without a word, but for one case that is described below.
-  `TestVariants` checks that ([testing.md](testing.md#low-limits)). Two decoders need rules of their
-  own:
+- **Panics** end as an error of that document: everything that reads it, from the table of its
+  objects to the last stream, runs under the same guard (`engine.parallel`). So do **faults** when a
+  mapped input file is cut short by someone else (`ErrChanged`).
+- **Bombs**: a stream or image may decode to at most `Options.MaxStream` bytes, 256 MiB by default
+  and 1 TiB at most. Larger ones are not cut but stay as they are, and `Report.Unconverted` counts
+  them. For images, the size that they claim is compared with the limit before any memory is
+  allocated. So a low limit never changes a result without a word, but for one case that is
+  described below. `TestVariants` checks that ([testing.md](testing.md#low-limits)). Two decoders
+  need rules of their own:
   - _JBIG2_ puts an image together from regions and symbols, which can be larger than the image and
-    many. All of them together may take `MaxStream`, or four times as much as long as that is at
-    most 256 MB. Of a region that goes straight to the page, only the rows on the page are decoded.
-    Two rare kinds of pixels are decoded one at a time, at 10 to 22 ns each; an image may have 2^28
-    of them, twice a page at 1200 dpi.
+    many. Whatever the decoder has in memory counts from the moment it is taken until it is given
+    back, and may take `MaxStream`. All bitmaps that it makes, one after another, may have 16 times
+    as much, but no more than 256 MiB unless `MaxStream` is larger. Of a region that goes straight
+    to the page, only the rows on the page are decoded. Two rare kinds of pixels are decoded one at
+    a time, at 10 to 22 ns each; an image may have 2^28 of them, twice a page at 1200 dpi.
   - _JPEG 2000_ images are converted a few rows at a time, so they may have more samples than
-    `MaxStream`, up to 256 for each byte of their data. A lossless one with more samples than
-    `MaxStream` becomes a JPEG with the finest tables, which `Report` does not count, because on the
-    way to Flate all samples are in memory. Each row of a tile and each resolution of a tile counts
-    like the samples that take as long.
+    `MaxStream`, up to 256 for each byte of their data. What the decoder needs for its tables and
+    rows is worked out before it begins, and may take `MaxStream`, or 16 MiB if that is more. A
+    lossless image with more samples than `MaxStream` becomes a JPEG with the finest tables, which
+    `Report` does not count, because Flate can leave them as large as they are. Each row of a tile
+    and each resolution of a tile counts like the samples that take as long.
+- **Many large streams**: a stream may take 16 MiB without asking. One that turns out to need more
+  starts again with four times as much, up to `MaxStream` (`doc.attempt`). Of these, only as many
+  are converted at the same time as have `MaxStream` together, whatever the number of goroutines.
+  The contents of a page that have to be read count as one of them until that is done. Of the 47,525
+  documents of the corpora, 26 have such streams.
 - **Small things that many share**: pages can share an array of a million contents, and streams can
-  begin one inside the other. So everything that a document keeps in memory, adds to the result, or
-  has looked up again counts against one more limit (`doc.hold`), which is `MaxStream` plus 64 times
-  the size of the file. What only takes time counts like a byte for every one or two nanoseconds.
-  Beyond the limit the document fails with `ErrTooLarge`. Real ones are far from it: half count 1.01
-  times their size, 99.9% less than 12 times, and none more than 13% of what the default allows.
+  begin one inside the other. So there are two limits for a document as a whole. It fails with
+  `ErrTooLarge` beyond either:
+  - What it keeps in memory (`doc.hold`) may take `MaxStream`, or 16 MiB if that is more, plus 4
+    times the size of the file. The largest need in the corpora is 1.4 times the size beyond the
+    default `MaxStream`, and 2.1 times beyond any lower one. What grows in steps, such as the
+    records of what is written, counts while it grows and not when it is complete.
+  - What it decodes, writes, or reads again (`doc.spend`) may be `MaxStream` plus 32 times the size
+    of the file. Reading counts from 256 bytes on, each time and whatever it is, a value, a
+    dictionary that is passed on the way, or the space between two numbers, because thousands of
+    objects can lead to the same place. Time counts, too: a byte for every one or two nanoseconds,
+    or for every 128 where it goes into the data of a stream. It is worked out from what is done,
+    never measured, so whether a document is refused does not depend on the machine. A filter counts
+    its input before it runs, since nothing may come out of it, and what its decoder says about its
+    work afterwards. The largest need is 13.2 times the size beyond the default, and 24.4 times
+    beyond a `MaxStream` of 4 MiB.
+- **Annotations without an appearance** are drawn from at most 262,144 numbers, choices, or bytes of
+  text each.
 - **What the document consists of**, its object streams and cross-reference streams, cannot stay as
-  it is. Only the limit for the whole document counts for them. If an object stream needs more, the
-  document fails; a table that needs more is treated like a damaged one.
+  it is. Only the first of these two limits counts for them. If an object stream needs more, the
+  document fails; a table that needs more is treated like a damaged one. A table is not decoded
+  beyond the highest object number.
 - **Loops**: page trees, fields, layers, and streams can contain themselves. Each walk has a limit
   of its own, and the tests lead every reference to every object.
-- **What is not limited**: converting a stream takes up to four times its size in memory, for each
-  goroutine that does so. Eight goroutines with streams of 1 GiB need 28 GB. The garbage collector
-  adds to that what is no longer in use: the command, which sets `GOGC` to 400 for speed, peaks at 7
-  GB for a document that is refused at 1 GiB. Time has no limit of its own, and a running call
-  cannot be cancelled. Whoever flattens the files of strangers should lower `MaxStream` and
-  `Workers`, and do it in a process that can be ended. One that is killed leaves its temporary file
-  `.flatten-*` behind.
+- **How much that is together**: what the document keeps, up to three times `MaxStream` for its
+  large streams, which have an input, an output, and buffers that grow, and for each goroutine as
+  much for one of up to 16 MiB. The garbage collector adds what is no longer in use. The worst files
+  that were made to find out take 0.8 GB with the command, 0.6 GB if `-max-stream` is 64, and 1.6 GB
+  in a program that does not set a memory limit
+  ([testing.md](testing.md#6-documents-made-to-do-harm)).
+- **Time** ends with the second limit, but that can be far away: a file of 54 KB takes 58 s with the
+  default `MaxStream`. A running call cannot be cancelled. Whoever flattens the files of strangers
+  should lower `MaxStream` and `Workers`, set a memory limit, and do it in a process that can be
+  ended. One that is killed leaves its temporary file `.flatten-*` behind.
 - **Nesting** ends at 256 levels, object numbers at 8,388,607.
 - **Assembly** is tested with input and output next to memory that cannot be accessed
   ([testing.md](testing.md)).
@@ -274,6 +348,11 @@ it uses package os. The result goes to a new file in the directory of the target
 its name. So the target is always complete, also if both are the same file. A target that is a
 symbolic link is replaced itself. Permission bits of an existing target are kept. There is no
 `fsync`: after a crash of the machine the file can be missing, but not after one of the program.
+
+What the disk does not have yet counts as memory of the control group. In a small one, the kernel
+stops or kills a process that writes faster than the disk. So in a group that may have less than 4
+GiB, `File` starts to write each part to the disk when it is finished, without waiting for it
+([experiments.md](experiments.md#1110-results-that-wait-for-the-disk)).
 
 ## Limits
 
@@ -294,9 +373,20 @@ symbolic link is replaced itself. Permission bits of an existing target are kept
 - References to objects that do not exist become `null`. Generation numbers of references are
   ignored.
 - If a dictionary has the same key twice, both are copied. Readers differ in which one they use.
-- Without an appearance, the icons of notes and attached files are not drawn, and cloudy borders are
-  drawn as plain ones.
+- Without an appearance, all notes get the same icon, attached files and sounds get none, and cloudy
+  borders are drawn as plain ones.
 - Text in Arabic, Chinese, Japanese, or Korean in fields and comments without an appearance is lost,
-  since no font for it is included.
+  since no font for it is included, and so are combining marks. A field with an old appearance keeps
+  that, even if the value is another one by now. The widths of Greek and Cyrillic letters are only
+  about right.
+- Of annotations without an appearance, only the first 262,144 numbers, choices, or bytes of text
+  are drawn.
+- JPEG 2000 images with more than 64 components are left as they are.
+- In a damaged file, a string or comment of more than 4 KB ends early if it has `endobj` or the
+  start of an object inside. An object with a comment between its number and `obj` is not found if
+  the file has to be scanned.
+- Pages with annotations get resources of their own, even if they share them with others in the
+  input. For 1,000 pages with 2,600 names each, 192 KB become 38 MB. In the corpora it is 1.4 MB for
+  all documents together.
 - Flate streams that are passed on keep damaged checksums and what stands behind their end.
 - It needs a 64-bit platform.

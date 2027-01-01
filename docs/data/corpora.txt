@@ -1,19 +1,19 @@
 ## speed -n 8 -j 8 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.4611 s, 2431 MB/s in, 3646 documents/s, 102254 pages/s
-per round: user 3.6661 s, kernel 0.0289 s, 385692 allocations, 665.4 MB allocated, 3 collections in all
+0.4659 s, 2406 MB/s in, 3608 documents/s, 101196 pages/s
+per round: user 3.7015 s, kernel 0.0191 s, 518340 allocations, 411.5 MB allocated, 2 collections in all
 
 ## speed -n 3 -j 8 -workers 8 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-4.1099 s, 2964 MB/s in, 1937 documents/s, 27576 pages/s
-per round: user 32.3355 s, kernel 0.6246 s, 7062886 allocations, 7118.7 MB allocated, 1 collections in all
+3.9828 s, 3059 MB/s in, 1999 documents/s, 28456 pages/s
+per round: user 31.5491 s, kernel 0.2469 s, 5318968 allocations, 3297.4 MB allocated, 0 collections in all
 
 ## speed-go -n 3 -j 8 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-2.0019 s, 560 MB/s in, 840 documents/s, 23553 pages/s
-per round: user 15.8929 s, kernel 0.0480 s, 385377 allocations, 787.5 MB allocated, 1 collections in all
+2.0728 s, 541 MB/s in, 811 documents/s, 22747 pages/s
+per round: user 16.4320 s, kernel 0.0437 s, 518303 allocations, 433.3 MB allocated, 1 collections in all
 
 ## speed-go -n 1 -j 8 -workers 8 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-15.0070 s, 812 MB/s in, 530 documents/s, 7552 pages/s
-per round: user 118.3108 s, kernel 0.9000 s, 7101796 allocations, 9366.5 MB allocated, 0 collections in all
+15.3665 s, 793 MB/s in, 518 documents/s, 7375 pages/s
+per round: user 121.7878 s, kernel 0.4474 s, 5360082 allocations, 3671.3 MB allocated, 0 collections in all

@@ -1,7 +1,7 @@
 ## go run memory
-read, 1 cores: 49.8 GB/s
+read, 1 cores: 49.9 GB/s
 read, 8 cores: 57.0 GB/s
-copy, 1 cores: 28.5 GB/s
-copy, 8 cores: 28.7 GB/s
-clear, 1 cores: 98.4 GB/s
+copy, 1 cores: 27.6 GB/s
+copy, 8 cores: 28.8 GB/s
+clear, 1 cores: 95.4 GB/s
 clear, 8 cores: 77.7 GB/s

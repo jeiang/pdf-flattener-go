@@ -1,0 +1,87 @@
+All documents of a corpus in one process, three rounds. The round, the documents, GOMEMLIMIT (x: none, library:
+GOGC=100 and no limit), goroutines for each document, documents at a time, and what it took:
+
+1 govdocs x 1 1 anon 80 MB, resident 92 MB, 3.86 s, cpu 3.86 s
+1 govdocs 48MiB 1 1 anon 49 MB, resident 60 MB, 3.89 s, cpu 3.90 s
+1 govdocs x 2 1 anon 94 MB, resident 107 MB, 2.37 s, cpu 4.15 s
+1 govdocs x 8 1 anon 192 MB, resident 204 MB, 1.20 s, cpu 4.76 s
+1 govdocs x 1 2 anon 160 MB, resident 177 MB, 1.94 s, cpu 3.88 s
+1 govdocs 64MiB 1 2 anon 65 MB, resident 82 MB, 1.97 s, cpu 3.93 s
+1 govdocs x 2 2 anon 192 MB, resident 204 MB, 1.19 s, cpu 4.14 s
+1 govdocs x 1 8 anon 231 MB, resident 273 MB, 0.58 s, cpu 4.03 s
+1 govdocs 128MiB 1 8 anon 127 MB, resident 165 MB, 0.61 s, cpu 4.08 s
+1 govdocs x 8 8 anon 289 MB, resident 332 MB, 0.53 s, cpu 4.08 s
+1 govdocs library 1 1 anon 97 MB, resident 109 MB, 3.89 s, cpu 3.90 s
+1 govdocs library 8 1 anon 295 MB, resident 305 MB, 1.19 s, cpu 4.71 s
+1 govdocs library 1 8 anon 182 MB, resident 206 MB, 0.59 s, cpu 4.05 s
+1 govdocs library 8 8 anon 271 MB, resident 310 MB, 0.54 s, cpu 4.10 s
+1 ccmain/0000 x 1 1 anon 78 MB, resident 199 MB, 3.73 s, cpu 3.73 s, some refused
+1 ccmain/0000 48MiB 1 1 anon 47 MB, resident 174 MB, 3.73 s, cpu 3.75 s, some refused
+1 ccmain/0000 x 2 1 anon 95 MB, resident 215 MB, 2.17 s, cpu 3.88 s, some refused
+1 ccmain/0000 x 8 1 anon 185 MB, resident 302 MB, 1.02 s, cpu 4.24 s, some refused
+1 ccmain/0000 x 1 2 anon 142 MB, resident 252 MB, 2.07 s, cpu 3.77 s, some refused
+1 ccmain/0000 64MiB 1 2 anon 63 MB, resident 225 MB, 2.07 s, cpu 3.79 s, some refused
+1 ccmain/0000 x 2 2 anon 174 MB, resident 299 MB, 1.10 s, cpu 3.91 s, some refused
+1 ccmain/0000 x 1 8 anon 269 MB, resident 352 MB, 1.71 s, cpu 3.87 s, some refused
+1 ccmain/0000 128MiB 1 8 anon 125 MB, resident 293 MB, 1.71 s, cpu 3.91 s, some refused
+1 ccmain/0000 x 8 8 anon 350 MB, resident 473 MB, 0.52 s, cpu 4.01 s, some refused
+1 ccmain/0000 library 1 1 anon 61 MB, resident 157 MB, 3.75 s, cpu 3.77 s, some refused
+1 ccmain/0000 library 8 1 anon 289 MB, resident 388 MB, 1.01 s, cpu 4.22 s, some refused
+1 ccmain/0000 library 1 8 anon 183 MB, resident 283 MB, 1.70 s, cpu 3.90 s, some refused
+1 ccmain/0000 library 8 8 anon 305 MB, resident 427 MB, 0.52 s, cpu 4.02 s, some refused
+2 govdocs x 1 1 anon 80 MB, resident 93 MB, 3.87 s, cpu 3.87 s
+2 govdocs 48MiB 1 1 anon 50 MB, resident 60 MB, 3.91 s, cpu 3.93 s
+2 govdocs x 2 1 anon 95 MB, resident 105 MB, 2.37 s, cpu 4.15 s
+2 govdocs x 8 1 anon 191 MB, resident 201 MB, 1.20 s, cpu 4.74 s
+2 govdocs x 1 2 anon 160 MB, resident 175 MB, 1.94 s, cpu 3.88 s
+2 govdocs 64MiB 1 2 anon 64 MB, resident 81 MB, 1.97 s, cpu 3.94 s
+2 govdocs x 2 2 anon 188 MB, resident 203 MB, 1.19 s, cpu 4.14 s
+2 govdocs x 1 8 anon 217 MB, resident 260 MB, 0.59 s, cpu 4.03 s
+2 govdocs 128MiB 1 8 anon 126 MB, resident 167 MB, 0.61 s, cpu 4.08 s
+2 govdocs x 8 8 anon 358 MB, resident 391 MB, 0.53 s, cpu 4.08 s
+2 govdocs library 1 1 anon 103 MB, resident 115 MB, 3.90 s, cpu 3.91 s
+2 govdocs library 8 1 anon 305 MB, resident 318 MB, 1.19 s, cpu 4.73 s
+2 govdocs library 1 8 anon 178 MB, resident 211 MB, 0.60 s, cpu 4.05 s
+2 govdocs library 8 8 anon 287 MB, resident 304 MB, 0.53 s, cpu 4.07 s
+2 ccmain/0000 x 1 1 anon 81 MB, resident 198 MB, 3.73 s, cpu 3.73 s, some refused
+2 ccmain/0000 48MiB 1 1 anon 49 MB, resident 173 MB, 3.74 s, cpu 3.75 s, some refused
+2 ccmain/0000 x 2 1 anon 95 MB, resident 219 MB, 2.17 s, cpu 3.88 s, some refused
+2 ccmain/0000 x 8 1 anon 188 MB, resident 307 MB, 1.03 s, cpu 4.26 s, some refused
+2 ccmain/0000 x 1 2 anon 144 MB, resident 245 MB, 2.06 s, cpu 3.74 s, some refused
+2 ccmain/0000 64MiB 1 2 anon 65 MB, resident 227 MB, 2.08 s, cpu 3.80 s, some refused
+2 ccmain/0000 x 2 2 anon 176 MB, resident 286 MB, 1.10 s, cpu 3.90 s, some refused
+2 ccmain/0000 x 1 8 anon 219 MB, resident 349 MB, 1.70 s, cpu 3.87 s, some refused
+2 ccmain/0000 128MiB 1 8 anon 123 MB, resident 297 MB, 1.75 s, cpu 3.92 s, some refused
+2 ccmain/0000 x 8 8 anon 350 MB, resident 488 MB, 0.51 s, cpu 3.97 s, some refused
+2 ccmain/0000 library 1 1 anon 70 MB, resident 149 MB, 3.75 s, cpu 3.77 s, some refused
+2 ccmain/0000 library 8 1 anon 283 MB, resident 380 MB, 1.02 s, cpu 4.24 s, some refused
+2 ccmain/0000 library 1 8 anon 187 MB, resident 283 MB, 1.70 s, cpu 3.90 s, some refused
+2 ccmain/0000 library 8 8 anon 328 MB, resident 427 MB, 0.52 s, cpu 4.02 s, some refused
+3 govdocs x 1 1 anon 79 MB, resident 92 MB, 3.87 s, cpu 3.88 s
+3 govdocs 48MiB 1 1 anon 48 MB, resident 60 MB, 3.88 s, cpu 3.89 s
+3 govdocs x 2 1 anon 94 MB, resident 105 MB, 2.36 s, cpu 4.14 s
+3 govdocs x 8 1 anon 192 MB, resident 204 MB, 1.21 s, cpu 4.77 s
+3 govdocs x 1 2 anon 160 MB, resident 177 MB, 1.95 s, cpu 3.88 s
+3 govdocs 64MiB 1 2 anon 64 MB, resident 79 MB, 1.98 s, cpu 3.95 s
+3 govdocs x 2 2 anon 182 MB, resident 199 MB, 1.18 s, cpu 4.15 s
+3 govdocs x 1 8 anon 203 MB, resident 245 MB, 0.59 s, cpu 4.02 s
+3 govdocs 128MiB 1 8 anon 129 MB, resident 166 MB, 0.60 s, cpu 4.07 s
+3 govdocs x 8 8 anon 368 MB, resident 386 MB, 0.52 s, cpu 4.04 s
+3 govdocs library 1 1 anon 101 MB, resident 113 MB, 3.91 s, cpu 3.92 s
+3 govdocs library 8 1 anon 309 MB, resident 316 MB, 1.19 s, cpu 4.74 s
+3 govdocs library 1 8 anon 180 MB, resident 206 MB, 0.59 s, cpu 4.06 s
+3 govdocs library 8 8 anon 285 MB, resident 296 MB, 0.53 s, cpu 4.07 s
+3 ccmain/0000 x 1 1 anon 79 MB, resident 204 MB, 3.73 s, cpu 3.73 s, some refused
+3 ccmain/0000 48MiB 1 1 anon 50 MB, resident 174 MB, 3.74 s, cpu 3.76 s, some refused
+3 ccmain/0000 x 2 1 anon 96 MB, resident 219 MB, 2.17 s, cpu 3.88 s, some refused
+3 ccmain/0000 x 8 1 anon 192 MB, resident 309 MB, 1.02 s, cpu 4.23 s, some refused
+3 ccmain/0000 x 1 2 anon 146 MB, resident 250 MB, 2.06 s, cpu 3.74 s, some refused
+3 ccmain/0000 64MiB 1 2 anon 64 MB, resident 225 MB, 2.08 s, cpu 3.80 s, some refused
+3 ccmain/0000 x 2 2 anon 181 MB, resident 296 MB, 1.10 s, cpu 3.91 s, some refused
+3 ccmain/0000 x 1 8 anon 249 MB, resident 350 MB, 1.69 s, cpu 3.85 s, some refused
+3 ccmain/0000 128MiB 1 8 anon 124 MB, resident 303 MB, 1.72 s, cpu 3.90 s, some refused
+3 ccmain/0000 x 8 8 anon 312 MB, resident 438 MB, 0.51 s, cpu 3.99 s, some refused
+3 ccmain/0000 library 1 1 anon 71 MB, resident 159 MB, 3.76 s, cpu 3.78 s, some refused
+3 ccmain/0000 library 8 1 anon 281 MB, resident 356 MB, 1.01 s, cpu 4.22 s, some refused
+3 ccmain/0000 library 1 8 anon 179 MB, resident 292 MB, 1.71 s, cpu 3.90 s, some refused
+3 ccmain/0000 library 8 8 anon 285 MB, resident 436 MB, 0.53 s, cpu 4.02 s, some refused

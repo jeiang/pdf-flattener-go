@@ -43,8 +43,8 @@ Median times of a loop that only moves data (`bench/iostrategy`), in GB/s. "tmpf
 
 ## 2. Finding and copying objects
 
-- **Only what pages need is visited** (kept). Copying starts at the pages and follows references.
-  Nothing else in the file is looked at, so its size does not matter.
+- **Only what pages need is visited** (kept). Copying starts at the pages and follows references. Of
+  the rest, only the table of objects is looked at, so its size hardly matters.
 - **Looking up keys with a scan for each** (dropped): `val.raw` was 35% of the time for documents
   that need no conversion, and the lookup of `Type` alone 25%. Now one pass over a dictionary notes
   everything of interest, and what is skipped is passed character by character with a table of the
@@ -69,6 +69,65 @@ Median times of a loop that only moves data (`bench/iostrategy`), in GB/s. "tmpf
   go through at most eight times the size of the file, and for all corpora through 0.77 GB in files
   of 46.8 GB. A round of Common Crawl makes 4.5 million allocations instead of 7.1 million, but
   takes as long as before.
+
+- **What nothing closes ends with its object** (kept). A string without its last bracket was read up
+  to the end of the file, and so was the one of every object behind it. 20,000 pages like that, 1.3
+  to 1.8 MB, took 9 to 20 s, depending on what was left open: strings, strings within strings,
+  comments, arrays. Now a text is read in pieces of 4 KB, and one that did not end in a piece is
+  searched for `endobj` and for the head of another object. These documents take 0.08 to 0.16 s, and
+  the same ones with all brackets 0.02 s. Of the 47,525 documents, 20 come out different, all of
+  them damaged on purpose by fuzzers: seven gain pages that other programs show as well, two lose a
+  page.
+- **A piece of an object does not replace the object** (kept). The rule above had made one more page
+  blank, the second one of `REDHAT-1302365-1`, and that showed only in the last comparison of
+  versions. In that file, pieces like `1 0 obj <</Rect[187.9` stand in the middle of a form field,
+  each cut off by the next one. The last definition of a number wins, so the page, object 1, was
+  gone. Now a dictionary that the next object cuts off counts only if nothing else has its number. 8
+  documents changed, and each has more of what its original shows. In two of them a page had been
+  blank with every version until then. Later the same rule came for a stream that the next object or
+  the end of the file cuts off, and for a piece against a member of an object stream. A test for the
+  first showed that a line end behind such a stream made it count as whole.
+- **What else a damaged table hides** (kept). Comparing the characters of all documents before and
+  after ([testing.md](testing.md#what-looking-did-not-find)) found blank pages whose contents were
+  there:
+  - A reference leads to an object that the table does not know, not even as a free one. That says
+    that the table is wrong, so a new one is made. 54 look-ups in about 32 documents are like that,
+    and in three of these documents the file has the object. If the table calls it free, it was
+    deleted, and stays so.
+  - The object at the place that the table names has another number in its header. That was taken
+    for a wrong table. But if the table has the object with that number at another place, only the
+    header is wrong. 102 look-ups in 68 documents meet such a header, in 6 of these documents that
+    is so.
+- **The last `startxref`, wherever it is** (dropped). Readers look for it in the last 1,024 or 2,048
+  bytes. If there is none, one further in front could still lead to a sound table. That repairs
+  `poppler-85919-0`, and changes 23 other documents. Most of them lose pages, `PDFBOX-3449-1` 8 of
+  14: the pages came with later changes, whose table is what is missing. The rule about streams that
+  are cut off repaired that one document, too.
+- **Long values count each time they are read** (kept), because thousands of objects can lead to the
+  same one ([testing.md](testing.md#reading-with-one-question)). For no document of the corpora is
+  that more than 1.4% of what it may take.
+- **What that did to the speed.** Both rules sit in the innermost loops, and took 0.8% of the cycles
+  for govdocs at first, though no real document needs them. What that is made of, step by step,
+  against the version without the rules:
+
+  | govdocs                                                      | instructions | cycles |
+  | ------------------------------------------------------------ | ------------ | ------ |
+  | a function for blanks and comments that deals with all cases | +1.3%        | +0.8%  |
+  | the same, small enough to be inlined where there is no blank | +1.3%        | +0.65% |
+  | a loop for blanks in front of it, a call only for comments   | +0.85%       | +0.35% |
+  | the head of an object read in one go, not searched for a `%` | +0.4%        | +0.3%  |
+  | operators of page contents filled in place, not returned     | +0.25%       | +0.05% |
+  | **a value has four words instead of seven** (kept with all)  | +0.06%       | -0.75% |
+
+  The first lesson is about calls. Go inlines functions up to a cost of 80, and any call in them
+  counts as 57 or more. The function for blanks had grown from below 80 to 94, and with that, every
+  blank between two words became a call. The second one is about registers. The compiler keeps a
+  struct in registers if it has at most four words and four fields. A larger one is written to
+  memory in pieces of 8 bytes and copied with loads of 16, and such a load waits until both stores
+  have left the store buffer. In the function that follows references, 54% of all time was spent on
+  that, in the one that finds the entries of a page 96%. A value was a slice, a position, the number
+  of an object, and a pointer. Now it points to its source, which has the rest. Reading the
+  structure of a document went from 10.35 to 9.56% of all cycles.
 
 - **Garbage collection** (kept in the command, not in the library): with `GOGC=400` 869 small
   documents take 0.1230 s instead of 0.1335 s user and 0.0374 s instead of 0.0402 s kernel time.
@@ -101,15 +160,15 @@ each position it looks up the last one with the same hash, takes the first match
 enough, and writes each block in the smallest of the three forms.
 
 The first version went from position to position in Go. The current one looks up groups of positions
-with AVX2 and writes with AVX-512. Cycles for each byte of input, for the search, for the rest, and
-for both:
+with AVX2 and writes with AVX-512. Cycles for each byte of input, measured for the search alone, for
+the rest alone, and for both together:
 
-| step                                                                          | govdocs                | Common Crawl           |
-| ----------------------------------------------------------------------------- | ---------------------- | ---------------------- |
-| one position after the other                                                  | 14.2                   | 7.45                   |
-| 32 positions looked up at once                                                | 4.96 + 2.69 = 7.62     | 3.03 + 1.33 = 4.35     |
-| entries of the table with 16 more bits of the hash                            | 4.79 + 2.71 = 7.47     | 2.83 + 1.32 = 4.14     |
-| the next 256 looked up while the matches among the last 256 are chosen (kept) | 3.83 + 2.92 = **6.70** | 2.71 + 1.46 = **4.16** |
+| step                                                                          | govdocs              | Common Crawl         |
+| ----------------------------------------------------------------------------- | -------------------- | -------------------- |
+| one position after the other                                                  | 14.2                 | 7.45                 |
+| 32 positions looked up at once                                                | 4.96, 2.69, 7.62     | 3.03, 1.33, 4.35     |
+| entries of the table with 16 more bits of the hash                            | 4.79, 2.71, 7.47     | 2.83, 1.32, 4.14     |
+| the next 256 looked up while the matches among the last 256 are chosen (kept) | 3.83, 2.92, **6.70** | 2.71, 1.46, **4.16** |
 
 The output became 2.6% smaller for govdocs and 2.9% for Common Crawl. With the faster tables of
 section 3.4 the corpora went from 4.06 s to 3.82 s and from 35.9 s to 34.95 s.
@@ -125,7 +184,7 @@ section 3.4 the corpora went from 4.06 s to 3.82 s and from 35.9 s to 34.95 s.
   | candidates compared in vectors                                      | 2.45 to 2.53 |
   | four candidates loaded into one register                            | 2.19 to 2.36 |
   | no look at the candidate, but 16 more bits of the hash in the entry | 1.90         |
-  | two hashes out of each load (kept)                                  | **1.81**     |
+  | hashes read back two with each load (kept)                          | **1.81**     |
   | nothing but the stores, nothing but the loads                       | 1.13, 1.41   |
 
   Where these 16 bits are the same, the strings nearly always are, too. When the hash was a single
@@ -326,7 +385,7 @@ in the middle of a row. In govdocs there were 40,527. A counter for each reason 
 - Images whose rows begin at full bytes had been left to the plain decoder.
 - 49 images with fine patterns are refused by the encoder of section 3.3, because more than half of
   their bytes change. They were decoded a second time in Go, 2.3% of the time of govdocs. Now the
-  pixels are made from the bytes already listed.
+  pixels are made from the bytes already listed, if the encoder refuses with the first part of them.
 
 What is left are 22,552 rows at the very end of the data, where a vector load would run over it, and
 140 with faults. Padding a copy of the end would save at most 0.15%. govdocs went from 4.18 s to
@@ -437,8 +496,13 @@ that come back within 64 rows of their place, "noise" the wrong ink relative to 
 
 With three flipped bits it saves 34.8% and 49.6%, and stopping 6.4% and 7.7%. If the codes are good
 up to the end, the number of rows from there is known, and so is the exact place on the page. The
-search may read at most 64 times the data and takes about 4 ms for a damaged image. All 30 pages of
-the fax are nearly complete now; one of them had 66 of 660 rows before.
+search takes about 4 ms for a damaged image. All 30 pages of the fax are nearly complete now; one of
+them had 66 of 660 rows before.
+
+The search may read at most 64 times the data, and at most 2^28 bits, which take two seconds. In all
+corpora, 59 images need it. It reads 3.6 million bits for one of them at most, and no more than 14.5
+times the data. The second limit came late: a file with 1 MB of codes in which no place is right
+took 3.7 s, and nothing of that counted ([testing.md](testing.md#the-slowest-data)).
 
 Three mistakes on the way: a trial that stopped as soon as it had read enough lost the exact place
 (41% and 51%). Trials with too many rows were accepted (48% and 62%). And after a search without
@@ -469,6 +533,16 @@ that would have been wrong pay for it.
 
 Of all images in the files of the corpora, shown or not, 1,362 are Group 3 and 99,985 are Group 4,
 64,014 of these in the stress corpus. Three documents changed.
+
+### 4.7 Rows that begin with nothing
+
+A row in two dimensions can begin with a white and a black run of no pixels, and some encoders write
+that. The decoder has read a code then, but still stands in front of the first pixel. That matters
+for the next code, which looks for a change of the row above to the right of that place: one at the
+first pixel counts. Here it was skipped, as if the first pixel had been passed, and everything was
+wrong up to the next blank rows. Pages 3 and 4 of `PDFIUM-962-0` had no top. 1 documents changed.
+440,000 random images had not shown it, because the encoder of the test never wrote such rows. It
+does now.
 
 ## 5. The arithmetic decoder (MQ)
 
@@ -534,7 +608,7 @@ In ms:
 | step                                              | text     | black     | stress |
 | ------------------------------------------------- | -------- | --------- | ------ |
 | Go, pixel by pixel with templates                 | 3789     | 884       | 12,586 |
-| new state encoding of the decoder alone (dropped) | 3929     | 1065      | 13,374 |
+| new state encoding of the decoder by itself       | 3929     | 1065      | 13,374 |
 | Go, context windows made for every word (dropped) | 10,322   | 856       | 34,885 |
 | windows and decoder loop in AVX2                  | 3702     | 262       | 12,721 |
 | windows only near ink, constant ones in runs      | 2898     | 201.5     | 9703   |
@@ -553,7 +627,8 @@ In ms:
   until its interval gets too small. A run of at least 16 such pixels is worth the detour. Tried 11,
   13, 16, 19: 2930, 2921, 2898, 2886 ms for text and 205, 210, 201, 214 for black. The stress set
   skips 9.78 billion of its 20.9 billion pixels that way.
-- **Rows narrow enough for registers** (dropped): no change.
+- **A loop of its own for rows of up to 64 pixels**, which stay in registers (kept, for letters): no
+  change for these images.
 - **Straight from the bitmap to the encoder** (kept): the page is the region if one covers it, and
   the encoder reads the decoder's big-endian words. Filling, clearing, combining, and converting
   bitmaps go away. govdocs 6.63 s to 6.37 s, Common Crawl 55.8 s to 53.5 s.
@@ -613,7 +688,7 @@ Once 16 regions wait, or no more images can come, the loop runs until one of the
 go back to the plain decoder only at the end of a row: going back in the middle got 5 of 38 images
 wrong, as the state at that point is not one that the plain loop has.
 
-What stays with the plain decoder, for one round of Common Crawl: regions of less than 64 pixels in
+What stays with the plain decoder, for one round of Common Crawl: regions of up to 64 pixels in
 width, 1.5 billion pixels in 1.1 million regions, mostly letters in symbol dictionaries; regions of
 less than 65,536 pixels, 0.8 billion; documents with fewer than six images, 2.2 billion; and what is
 left over at the end of a batch, 1.6 billion.
@@ -625,7 +700,7 @@ left over at the end of a batch, 1.6 billion.
 - **Large bitmaps come from a pool and are not cleared** (kept) if a generic region writes every row
   anyway. Common Crawl had allocated 1.64 GB of bitmaps in each round.
 
-Together govdocs 4.63 s to 4.50 s, Common Crawl 37.52 s to 37.20 s.
+What both bring together is the last row of the table above.
 
 ### 6.4 Refinement
 
@@ -836,9 +911,9 @@ mostly JPEG 2000. Billions of cycles for each round over it:
 | memory for sources allocated at once (26% fewer allocations)                  | 63.0     |
 | AVX-512 for both directions of the 9-7 transform                              | 62.3     |
 
-- **A row in one pass** (kept). The two halves of a row used to be interleaved first, then came one
-  pass for each of the four lifting steps of the 9-7 transform. That took 27 cycles for 16 samples.
-  Now the steps follow each other in one pass from the halves to the finished row.
+- **Several steps in one pass** (kept). The two halves of a row used to be interleaved first, then
+  came one pass for each of the four lifting steps of the 9-7 transform. That took 27 cycles for 16
+  samples. Now the steps follow each other on the way from the halves to the finished row.
 - **One pass is not what AVX2 wants.** By its instructions, one pass should take about 6 cycles for
   16 samples. It took 15.7. The steps form a chain, so most instructions wait for a long time in the
   scheduler of the vector unit, which has 2 x 32 places, and they are full after two rounds of the
@@ -970,8 +1045,8 @@ than they should.
 - **Tag trees** (kept) are read from the first node that is not settled down, not from the root.
 - **Code-blocks sorted by counting** (kept) into 128 classes by the work they have left: 1100 cycles
   for each pass over 43 blocks. Sorting them exactly by insertion took 2100.
-- **Stuffed bits** (kept) are looked for in 8 bytes at a time, and what comes before one is taken at
-  once: 1.05 instead of 1.42 G cycles in a round of Common Crawl.
+- **Stuffed bits** in the data of code-blocks (kept) are looked for in 8 bytes at a time, and what
+  comes before one is taken at once: 1.05 instead of 1.42 G cycles in a round of Common Crawl.
 - **Lists of code-blocks and data that start with their usual size** (kept), and the parts of a tile
   joined without clearing the memory first.
 - **Which streams are copied next to their dictionary** instead of being written from where they
@@ -995,9 +1070,8 @@ one of these takes about 0.9 us, as long as 256 samples. Nanoseconds for each un
 | tiles of one pixel, up to 32 components and levels | 23,000                   | 0.7 to 1.4                                            |
 | one row of 8 million samples                       | 16.5                     | the same                                              |
 
-Of 33 extreme shapes, 10 are now refused at the limit of 1 GiB, and the slowest of the others takes
-1.5 s. No real image comes near the limit: the results for all documents of the corpora are the
-same.
+Of 33 extreme shapes, 10 are refused with a limit of 1 GiB, and the slowest of the others takes 1.5
+s. No real image comes near the limit: the results for all documents of the corpora are the same.
 
 ## 8. Brotli, LZW, and run lengths
 
@@ -1172,7 +1246,419 @@ instead of 900 with groups of four, which matters because every string and strea
 | AES    | 3.165   | 41.1             |
 | RC4    | 3.015   | 36.8             |
 
-## 11. Failures and wrong turns
+## 11. Memory
+
+The first goal was time. Memory was measured but not looked after: `8c9d616` took up to 667 MB for
+one of 9,642 documents, and hostile files took tens of GB. This library is to run where memory is
+scarce, so that became the second goal. None of what follows changes a result, but for one document
+of the 47,525 ([11.8](#118-hostile-documents)).
+
+### 11.1 How it was measured
+
+- **Own memory**: the most that the process of the command ever has, as Linux reports it, minus the
+  input if that is mapped, which files from 1 MB on are. The system can take back the pages of a
+  mapped file whenever it needs them. A program that does nothing has 5 to 7.5 MB.
+- **All 9,642 documents** of govdocs and Common Crawl for the distribution, and **the 200 that need
+  most** to compare versions. "20/47/63" are the median, 99%, and the largest of these 200, in MB.
+  Each document is converted by a process of its own.
+- **Who holds it**: a version of the pool that notes who asked for each buffer and lists all that
+  are in use in the moment when they are most. Sums over the 200 documents, in MB.
+- **What does not come back**: a version that lists the buffers that are still out when a document
+  is done.
+- **What a limit does**: control groups in which the kernel ends a process that takes more
+  ([benchmarks.md](benchmarks.md#24-memory)).
+
+### 11.2 Step by step
+
+Every version of the command, measured again in one go, with the garbage collector as Go sets it
+(`GOGC=100`):
+
+| commit    | what                                                                     | 1 goroutine | 2 goroutines | 8 goroutines | CPU with 8, s | govdocs on one core, 10^9 cycles | Common Crawl, 996 documents |
+| --------- | ------------------------------------------------------------------------ | ----------- | ------------ | ------------ | ------------- | -------------------------------- | --------------------------- |
+| `8c9d616` | the version before this work                                             | 29/174/321  | 41/261/328   | 81/392/667   | 34.0          | 17.06                            | 16.55                       |
+| `2016ea6` | corrections; time counts against the limits                              | 29/174/315  | 41/264/333   | 77/396/665   | 34.0          | 17.18                            | 16.59                       |
+| `7992f7f` | buffers of the size that is needed                                       | 29/138/263  | 39/174/269   | 76/319/577   | 33.8          | 17.14                            | 16.57                       |
+| `d638ca7` | LZW and run lengths in pieces of 1 MB                                    | 29/138/263  | 38/190/277   | 74/301/563   | 33.7          | 17.10                            | 16.57                       |
+| `e0e1e29` | a limit for the JBIG2 pixels that a goroutine holds                      | 29/102/179  | 39/158/205   | 75/287/382   | 34.0          | 17.14                            | 16.56                       |
+| `de8d36d` | JBIG2 regions as lists                                                   | 29/80/159   | 39/125/190   | 72/257/306   | 33.5          | 17.49                            | 16.65                       |
+| `2588e48` | JPEG 2000: slabs that need two rows of blocks; blank rows without memory | 29/96/161   | 37/121/190   | 68/296/312   | 33.2          | 17.57                            | 16.72                       |
+| `f136245` | begin with a part only if there is room                                  | 29/98/155   | 37/138/171   | 68/278/298   | 33.2          | 17.39                            | 16.72                       |
+| `01df230` | one pool for all kinds of data                                           | 22/86/115   | 31/92/133    | 57/172/212   | 32.3          | 17.48                            | 16.68                       |
+| `0363e9c` | large results in order for `Append`, too                                 | 23/85/115   | 30/87/135    | 57/166/210   | 32.2          | 17.43                            | 16.64                       |
+| `06b2330` | one limit for all memory of a document                                   | 23/85/115   | 30/88/137    | 57/160/211   | 32.3          | 17.30                            | 16.66                       |
+| `3a00358` | JPEG symbols of a strip instead of the whole run                         | 20/87/115   | 28/94/135    | 51/158/211   | 32.3          | 17.51                            | 16.71                       |
+| `84cb090` | results in pieces                                                        | 20/53/115   | 27/79/135    | 51/149/212   | 32.2          | 17.45                            | 16.68                       |
+| `c3af074` | smaller batches: 8 MB of results for each goroutine                      | 19/49/86    | 27/83/113    | 51/199/258   | 31.9          | 17.42                            | 16.69                       |
+| `21534c4` | contents of a page only once                                             | 20/48/77    | 27/75/113    | 51/215/256   | 31.8          | 17.44                            | 16.71                       |
+| `7dbec4d` | JPEG 2000: blocks in the order in which the image needs them             | 20/47/71    | 28/75/113    | 51/205/260   | 31.7          | 17.35                            | 16.62                       |
+| `82bab7e` | JPEG 2000: coefficients of 16 bits                                       | 19/45/75    | 24/75/113    | 45/203/258   | 32.0          | 17.42                            | 16.86                       |
+| `8e16957` | batches: 4 MB for each goroutine                                         | 18/46/59    | 25/67/93     | 47/153/217   | 32.3          | 17.59                            | 16.93                       |
+| `b24005a` | JPEG 2000: one buffer for a row of coefficients                          | 19/47/59    | 24/65/95     | 45/157/217   | 32.5          | 17.66                            | 16.92                       |
+| `8722d7e` | packed lists                                                             | 19/47/61    | 25/58/87     | 46/118/200   | 32.2          | 17.70                            | 16.93                       |
+| `15120fb` | large buffers that nobody uses are given back                            | 19/47/67    | 25/58/93     | 45/121/198   | 32.2          | 17.79                            | 16.96                       |
+| `4af48d7` | all limits for hostile files                                             | 19/48/61    | 25/59/89     | 46/120/206   | 32.3          | 17.69                            | 16.90                       |
+
+The last two columns are what each version costs with `-workers 1`: cycles in user mode, the mean of
+two runs, which differ by 1.3% at most (`docs/data/memory-steps.tsv`).
+
+The first two rows are corrections from before memory was a goal, the last two are for hostile
+files. With one goroutine nothing changed after the batches of 4 MB. With eight, the packed lists
+took another quarter off the 99%. The first smaller batches (`c3af074`) helped with one goroutine
+and did harm with eight, until they were halved. The last column is not only the work on memory:
+other changes came in between.
+
+### 11.3 Who holds it
+
+In the moment when most is in use. `06b2330` is the first version in which all buffers came from one
+pool, so that this could be seen, and "now" is `4af48d7`:
+
+|                                                          | 1 goroutine, before | now | 8, before | now  |
+| -------------------------------------------------------- | ------------------- | --- | --------- | ---- |
+| JPEG 2000: coefficients                                  | 468                 | 158 | 1800      | 629  |
+| JPEG: symbols that wait for their codes                  | 293                 | 84  | 972       | 192  |
+| JPEG 2000: rows of the wavelet transform and other state | 104                 | 105 | 600       | 582  |
+| results of all other conversions                         | 119                 | 89  | 365       | 338  |
+| JBIG2: pages, letters, and other state                   | 106                 | 80  | 330       | 302  |
+| JBIG2: lists of changed bytes                            | 77                  | 34  | 308       | 125  |
+| JPEG: coded data and tables                              | 45                  | 101 | 188       | 466  |
+| data that was decrypted or unpacked                      | 72                  | 72  | 175       | 172  |
+| objects on their way into the file                       | 19                  | 18  | 148       | 149  |
+| JBIG2: results that wait for the rest of the batch       | 252                 | 97  | 147       | 182  |
+| what is too small for the list                           | 1                   | 3   | 131       | 168  |
+| all                                                      | 1556                | 841 | 5163      | 3305 |
+
+A third of what was in use with eight goroutines were coefficients of JPEG 2000, a fifth symbols
+that waited for the codes of a JPEG. These wait as finished bits now. In `6666030.pdf`, which needs
+most, it is letters: 51 MB of them, strips of 300 x 5000 pixels each, then 31 MB of results that
+wait for their turn and 18 MB of pages.
+
+### 11.4 The pool and the garbage collector
+
+- **Buffers of the size that is needed** (kept). The pool had slices of 2^n bytes only, and results
+  stayed in the slices in which they had grown: 181 MB for 14 MB of finished images in one document.
+  Now there are four sizes for each power of two, and a result that is much smaller than its buffer
+  moves.
+- **One pool for all kinds of data** (kept) instead of a `sync.Pool` for each type and size. Go
+  empties those with every second collection, and a document that keeps little in memory has many
+  collections. So buffers were made again and again. With the input, the 200 documents took
+  70/249/320 before and 66/233/240 after, and 5.92 instead of 6.05 s.
+- **When to give memory back.** The pool drops what nobody has used while a certain amount of new
+  memory was asked for. For real documents it makes no difference whether that is 64, 32, 16, 8, or
+  4 MB. It does for hostile ones ([11.8](#118-hostile-documents)).
+- **Leaks** (fixed). Go frees what is not given back, but until then the pool makes new buffers. In
+  the 200 documents 234 MB of JBIG2 dictionaries that images share did not come back, 120 MB from
+  decoders for single JBIG2 images, 20 MB of buffers that had grown while objects were written, 18
+  MB of lists, 8 MB of fax rows, and 7 MB of decrypted data.
+- **What a program keeps** (fixed). The buffers of the goroutines that copy objects went back to
+  their pool whatever their size. After one document of 408 MB, 256 MB stayed for good. Now only
+  small ones go back, and after each of the 200 documents 3.0 to 4.7 MB are left of a program that
+  begins with 2.9.
+- **What a busy program keeps** (fixed). The pool gave memory back when 64 MB of new memory were
+  needed, and after the last document. A service in which documents overlap without a gap comes to
+  neither. While four goroutines went on with small documents, one of 4 to 58 MB was converted, and
+  48 to 145 MB stayed for good. Now the end of a document gives back what nobody has used for a
+  second, and 3 to 4 MB are left two seconds later. It costs one look at the clock for each
+  document.
+- **Buffers of more than 64 MB** (kept). The pool left them to the garbage collector, which falls
+  behind with that. A collection has to wait while such a buffer is being cleared, and this waiting
+  counts as its own time, of which it may have half at most. After that, it leaves garbage where it
+  is. 400 images that each needed 242 MB for a moment took up to 2.2 GB with one goroutine. Without
+  a memory limit it was 1.0 GB, because then there are fewer collections. Now one of these buffers
+  may lie idle for each document in progress: 0.25 GB, and 1.7 instead of 5.6 s. To keep 256 or 384
+  MB of them took more in 8 of 27 hostile documents, up to 1,089 instead of 783 MB. To drop each one
+  with the next search took about 80 MB less in 8, but 720 instead of 495 MB where they are needed
+  again and again.
+- **Growing by four** (kept). A slice that is full moves to one of twice the size, and until that is
+  done there are both. What a filter unpacks has a known limit, so from 16 MB on the new one has
+  four times the size there. Pages that nobody has written to are not there, so that costs nothing,
+  and hostile documents need 5 to 25% less.
+- **How often to collect garbage.** The rest of the memory is garbage or on its way there. With the
+  final code, eight goroutines:
+
+  | garbage collector                       | own memory | elapsed, s | CPU, s |
+  | --------------------------------------- | ---------- | ---------- | ------ |
+  | `GOGC=100`, which is Go's default       | 47/121/192 | 5.94       | 32.6   |
+  | `GOGC=400`                              | 47/124/201 | 5.73       | 31.6   |
+  | the same with a memory limit of 512 MiB | 47/126/209 | 5.71       | 31.6   |
+  | the same with a memory limit of 256 MiB | 47/122/203 | 5.71       | 31.5   |
+  | the same with a memory limit of 128 MiB | 47/119/172 | 5.80       | 32.4   |
+
+  Before there was one pool, 400 instead of 100 cost 20 MB for the largest documents. A limit close
+  to what a document needs does harm: with 50 MiB for `6666030.pdf`, an earlier version ran the
+  collector all the time, took 3.8 instead of 1.2 s of CPU time, and 336 instead of 170 MB.
+
+- **A memory limit that moves** (kept, for the command). While more is in use than the limit, each
+  collection ends above it, so Go begins the next one at once. A hostile document may hold more than
+  256 MiB, and memory that nobody has written to counts, too: one with a character map of 100 MB had
+  20,995 collections and took 5.8 s instead of 0.9. Real documents of that size are rare. The
+  largest, a file of 408 MB, took 2.1 instead of 1.1 s of CPU time, but for 465 instead of about
+  1,000 MB of memory. Now the limit is at least a sixteenth more than what the last collection left
+  (`keepBelow` in `cmd/pdfflatten`). 81 hostile documents, and 254 with 24 streams of 150 MB each
+  behind up to three filters, every version in turn for each document:
+
+  | memory limit                            | most, MB  | all, s       | CPU, s       |
+  | --------------------------------------- | --------- | ------------ | ------------ |
+  | 256 MiB                                 | 844 / 855 | 49.5 / 211.7 | 65.1 / 317.5 |
+  | a sixteenth above what is in use (kept) | 712 / 785 | 42.8 / 203.7 | 52.0 / 311.9 |
+  | the same and 16 MB                      | 700 / 948 | 40.1 / 202.1 | 48.1 / 311.3 |
+
+  A quarter instead of a sixteenth took up to 1,125 MB, a fixed limit of 512 or 768 MiB up to 975
+  and 988, and none at all 3,426. For the 200 documents nothing changes with any of these: they
+  leave so little garbage that it does not matter when it is collected.
+
+- **One limit for several documents at a time** (dropped). With `-j 8`, 256 MiB for all of them
+  together make a list of JPEG 2000 documents take 1.99 instead of 1.19 s and one of JBIG2 documents
+  2.43 instead of 1.65 s, for 359 and 385 instead of 624 and 683 MB. Each document at a time has a
+  limit of its own.
+- **A limit that grows with the goroutines** (kept, for the command). All of this was measured with
+  one document in each process. A process that goes on with the next one keeps its buffers, and with
+  256 MiB it took what it was given: up to 256 MB for all of govdocs, one document after the other.
+  How much less is enough? The largest of the 200 documents and the CPU time for all of them, and
+  all of govdocs in one process:
+
+  | limit, MiB | 1 goroutine   | 2 goroutines  | 8 goroutines   | govdocs in one process, 1 goroutine | 8 goroutines   |
+  | ---------- | ------------- | ------------- | -------------- | ----------------------------------- | -------------- |
+  | 256        | 59 MB, 28.3 s | 86 MB, 29.1 s | 204 MB, 32.2 s | 180 MB, 3.88 s                      | 256 MB, 1.20 s |
+  | 128        | 65 MB, 28.2 s | 82 MB, 28.9 s | 167 MB, 32.7 s | 128 MB, 3.87 s                      | 127 MB, 1.22 s |
+  | 96         | 63 MB, 28.2 s | 92 MB, 29.0 s | 170 MB, 33.4 s | 96 MB, 3.87 s                       | 98 MB, 1.27 s  |
+  | 64         | 59 MB, 28.1 s | 72 MB, 30.6 s | 171 MB, 38.9 s | 64 MB, 3.90 s                       | 99 MB, 1.41 s  |
+  | 48         | 49 MB, 29.3 s | 70 MB, 31.1 s | 169 MB, 47.3 s | 49 MB, 3.91 s                       | 98 MB, 1.57 s  |
+
+  With one goroutine, 64 MiB are as good as 256, with two it is 96, and with eight 128. So the first
+  rule was 64 MiB for each document at a time and 8 MiB for each of its goroutines. That was too
+  little for scans, which are rare among the 200: 40 documents with JBIG2 took 8% more time with
+  eight goroutines, and 5.62 instead of 5.09 s of CPU time. With 12 MiB for each goroutine that was
+  5.42 s, with 16 MiB 5.07 s. The largest of these documents and the CPU time for all of them, a
+  mean of five rounds:
+
+  | limit, MiB                    | 1 goroutine   | 2 goroutines  | 4 goroutines   | 8 goroutines   |
+  | ----------------------------- | ------------- | ------------- | -------------- | -------------- |
+  | 256                           | 65 MB, 4.16 s | 94 MB, 4.29 s | 136 MB, 4.47 s | 208 MB, 5.04 s |
+  | 64, and 16 for each goroutine | 67 MB, 4.16 s | 92 MB, 4.29 s | 127 MB, 4.52 s | 188 MB, 5.07 s |
+  | 48, and 16 for each goroutine | 62 MB, 4.17 s | 79 MB, 4.31 s | 116 MB, 5.00 s | 178 MB, 5.18 s |
+  | 32, and 20 for each goroutine | 52 MB, 4.17 s | 73 MB, 5.08 s | 113 MB, 5.00 s | 189 MB, 5.12 s |
+
+  Now the command sets 64 MiB for each document at a time and 16 MiB for each of its goroutines, but
+  at most 256 MiB. All of govdocs in one process take 80 instead of 178 MB with one goroutine, 96
+  instead of 241 with two, 129 instead of 245 with four, and 191 instead of 257 with eight, and at
+  most 2% more time. With `-j 8` nothing changes: eight limits together are more than is needed.
+
+- **Collect garbage sooner** (dropped): `GOGC=200` instead of 400 makes no difference that is larger
+  than that between two runs. With `GOGC=100`, eight documents at a time take 275 instead of 330 MB
+  and 1% more CPU time, but the 869 small documents one after another 0.12 instead of 0.11 s.
+
+### 11.5 JPEG 2000
+
+- **Cut the image 32 rows further down** (kept). A slab of 128 rows starts a few rows early, for the
+  wavelet transform. That took it into the row of code-blocks before its own two. Now that border is
+  inside of the first of them, and each slab needs two rows of blocks instead of three. For a page
+  in color at 300 dpi, coefficients take 12 instead of 21 MB with one goroutine and 65 instead of
+  105 with eight.
+- **Coefficients of 16 bits** (kept) where a block has no more than 14 bit planes. Of all samples in
+  the 200 documents, 63% are in rows that are blank, 11% in blocks without data, which take no
+  memory now, 26% in blocks with up to 14 planes, and next to none in others. Rows of coefficients
+  went from 496 to 160 MB with one goroutine and from 1,887 to 607 with eight, everything together
+  from 1,284 to 997 and from 4,804 to 3,760. Time stayed the same: the vector code reads and writes
+  half as many bytes, but has to widen them.
+- **Blocks in the order in which the image needs them** (kept). A goroutine that had to wait decoded
+  what was left of its own slab, one sub-band after the other. Now all take from one list. 7% less
+  memory for coefficients with eight goroutines, and 0.7% less time.
+- **One buffer for a row of coefficients** instead of one for each sub-band (kept): these had 149 MB
+  of the 3,760, now an eighth of that.
+- **Symbols of a strip instead of the whole run** (kept). The JPEG encoder collects symbols until
+  the codes are known. After that, each strip of eight rows becomes bits before the next one is
+  touched. 293 to 120 MB, 997 to 429 with eight goroutines.
+- **Slabs of 64 or 32 rows** instead of up to 128 (dropped): 4,602 and 4,441 instead of 4,830 MB for
+  0.9% and 2% more time.
+- **Give a row of blocks to the next slab without the wait for the end of this one** (not done). It
+  can help only where one goroutine works alone, and 1 to 2% of the memory is all there is to save.
+
+### 11.6 JBIG2
+
+A page at 600 dpi has 4 MB of pixels, and a goroutine decodes up to 16 at a time.
+
+- **Lists instead of pixels** (kept). The encoder for images with two colors only wants to know
+  which bytes differ from the row above. So the first large region of an image becomes a list of
+  these while it is decoded, 32 rows at a time. A list takes a tenth to a third of the pixels.
+- **Packed lists** (kept). An entry had 4 bytes for the position and one for the change, in a slice
+  that doubled. Now it has 2 and 1, in runs of 4,096 entries that never move. For half of the images
+  a list takes less than 5.1 to 5.9 times the size of the coded data, before 8 to 11 times. With
+  eight goroutines, 99% of 127 documents with many JBIG2 images take less than 112 MB instead
+  of 165. It costs 0.8% of the CPU time of govdocs, where the lists are short, and saves 1% in
+  the 127.
+- **A limit for the pixels that a goroutine holds** (16 MB, kept). It opens another image of its
+  batch only if there is room. Elapsed time in s, eight documents at a time:
+
+  | MB for each goroutine | 4     | 8     | 16    | 32    | no limit |
+  | --------------------- | ----- | ----- | ----- | ----- | -------- |
+  | govdocs               | 0.591 | 0.524 | 0.475 | 0.467 | 0.465    |
+  | the 127 documents     | 1.86  | 1.76  | 1.670 | 1.651 | 1.646    |
+
+  With packed lists 12 instead of 16 MB cost another 0.4 and 1.5%, 8 MB 5.5 and 8%, and the peaks
+  were the same.
+
+- **Smaller batches.** The images of a batch are converted together, those with the most data first.
+  So their results have to wait for each other. Batches of 256 images became batches that end where
+  the results are expected to take some MB for each goroutine. The 127 documents one at a time, 99%
+  and the largest in MB, and seconds for all:
+
+  | results for each goroutine | 8 MB             | 5 MB             | 4 MB (kept)      | 2 MB             |
+  | -------------------------- | ---------------- | ---------------- | ---------------- | ---------------- |
+  | 1 goroutine                | 46, 73, 12.85 s  | 43, 69, 12.95 s  | 43, 65, 12.99 s  | 43, 59, 13.84 s  |
+  | 2 goroutines               | 75, 117, 6.99 s  | 75, 103, 7.18 s  | 69, 93, 7.26 s   | 65, 91, 7.72 s   |
+  | 8 goroutines               | 215, 264, 2.60 s | 208, 220, 2.62 s | 153, 217, 2.66 s | 124, 210, 2.80 s |
+
+  Eight documents at a time take the same time with all of them. Batches of a fixed number of images
+  (128, 64, 32) had been worse: few large images and many small ones need different numbers.
+
+- **A window that moves on** instead of batches that end (not done): as soon as the first image is
+  written, another one could begin. It needs goroutines that write while others decode, or lanes
+  that stop in the middle. Too much code for what is left.
+
+### 11.7 Results on their way into the file
+
+- **Begin with a part only if there is room** (kept). Goroutines went up to eight parts ahead of the
+  one to be written next, whatever these took. Now all that is taken and not yet written may take 8
+  MB for each goroutine, as estimated from the data. With 16, 8, 4, or 2 MB, a list of JPEG 2000
+  documents takes 1.467, 1.485, 1.51, or 1.67 s, and one of JBIG2 documents 2.36, 2.38, 2.38, or
+  2.49 s.
+- **Pieces instead of one slice** (kept). A slice that doubles takes three times its size while it
+  moves. Now results stay in the pieces in which they were made. With one goroutine, 99% of the 200
+  documents take less than 57 instead of 85 MB.
+- **LZW and run lengths go straight to the encoder** (kept), 1 MB at a time.
+- **Contents of a page only once** (kept). Those of a page with annotations or hidden layers were
+  copied up to five times on their way into the result. A page with 13 MB of them took 90 MB,
+  now 48.
+- **Large results in order for `Append`, too** (kept). It had held all of them, and then the file
+  that it made of them.
+
+### 11.8 Hostile documents
+
+The documents of [testing.md](testing.md#6-documents-made-to-do-harm) that were made to take much:
+
+- **What nobody uses was most of it.** One of them made 1,744 MB of buffers. No more than 571 MB
+  were in use at any time, and 1.1 GB lay in the pool. A memory limit did not help, because the pool
+  keeps them out of reach of the garbage collector while a document is in progress. Several rules
+  were tried:
+
+  | MB for four of these documents                                            |                               |
+  | ------------------------------------------------------------------------- | ----------------------------- |
+  | drop what was not used while half as much as is in use was asked for      | 1,336 / 1,506 / 1,210 / 1,616 |
+  | drop what was not used while 64 MB were asked for, whatever the size      | 960 / 1,890 / 1,660 / 1,370   |
+  | the same, but a large buffer counts as 8 MB                               | 1,375 / 1,506 / 1,242 / 1,220 |
+  | of buffers from 1 MB on, only 64 MB may lie idle for each document (kept) | 569 to 804 for all            |
+
+  The last one is with a memory limit, which works then. To count idle buffers of all sizes instead
+  of only the large ones cost 0.3 to 1.1% of the CPU time.
+
+- **One large stream at a time** (dropped). The memory that large streams take together must not
+  grow with the number of goroutines. The first rule was that a stream which needs more than 32 MiB
+  runs alone. A document with ten JBIG2 pages of 41 MB needed 2.8 instead of 0.43 s then. Now there
+  are steps: 16 MiB without asking, then 64, then 256, and as many at the same time as have
+  `MaxStream` together. For that document:
+
+  |                                                  | ms    | MB  |
+  | ------------------------------------------------ | ----- | --- |
+  | no rule                                          | 434   | 267 |
+  | above 16 MiB, one at a time                      | 2,765 | 148 |
+  | steps; the pixels of a page count from the start | 2,774 | 412 |
+  | steps; memory counts when it is taken (kept)     | 677   | 228 |
+
+  Steps mean that a stream is decoded again from the start if it needs more than it has. 26 of the
+  47,525 documents have such streams. The worst of them, a fax image of more than 64 MB, takes 628
+  instead of 276 ms.
+
+- **Count what is really there** (kept). JBIG2 images were charged with all their pixels, although
+  most of them become lists, and not at all with what a dictionary needs besides pixels: contexts,
+  code tables, and lists of symbols. Images made for it took 2,151 MB with a limit of 1 MB. And the
+  estimate for JPEG 2000 left out what tiny tiles take: for 20,000 random headers it was as low as
+  6% of the truth. Now it is 53% at worst, 69% for all but one in a thousand, and at least 165% for
+  the images of the corpora.
+- **What a JBIG2 image claims counts like what it has** (kept). A page of 8 x 8 pixels in an image
+  that says it has 45,000 x 45,000 has to come out with that size, which took 253 MB for each
+  goroutine: 1.9 GB for a file of 113 KB. Such images take turns now, as other large ones do, and
+  need 0.5 GB.
+- **What is decoded counts until it is read** (kept). The limit that large streams share ended when
+  a stream was decoded. But page contents are read after that, and each goroutine can have some. 24
+  pages with contents of 150 MB each, a file of 56 MB, took 1.0 GB, and could have taken 2 GB. An
+  attempt that had failed also held on to its buffer while it waited for a larger limit. Now it
+  takes 0.5 GB, and 0.46 instead of 0.25 s, because fewer are read at the same time.
+- **Give back what an attempt has left behind before the next one begins** (dropped): 2 MB less in
+  one of four documents, nothing in those that were made to do harm.
+- **A default of 256 MiB instead of 1 GiB for `MaxStream`** (kept). It decides how much a hostile
+  document can take. One document of the corpora has a stream that stays as it is with 256 MiB and
+  is converted with 1 GiB. With 64 MiB 21 documents differ, with 32 MiB 43, with 16 MiB 89, with 4
+  MiB 269, and with 1 MiB 1,013, of which one is refused.
+
+### 11.9 What it cost
+
+The version before this work and the last one in turn, six rounds each with eight cores and two with
+one. The medians (`docs/data/last.tsv`):
+
+|                              | version   | elapsed, s | user, s | kernel, s | MB allocated |
+| ---------------------------- | --------- | ---------- | ------- | --------- | ------------ |
+| govdocs                      | `8c9d616` | 0.463      | 3.68    | 0.05      | 706          |
+|                              | this one  | 0.470      | 3.73    | 0.03      | 430          |
+| Common Crawl                 | `8c9d616` | 4.206      | 32.4    | 0.96      | 9017         |
+|                              | this one  | 4.057      | 31.7    | 0.46      | 3669         |
+| 142 documents with JPEG 2000 | `8c9d616` | 1.192      | 9.48    | 0.03      | 1637         |
+|                              | this one  | 1.190      | 9.43    | 0.01      | 722          |
+| govdocs, one core            | `8c9d616` | 3.507      | 3.49    | 0.04      | 414          |
+|                              | this one  | 3.611      | 3.58    | 0.03      | 181          |
+| Common Crawl, one core       | `8c9d616` | 30.07      | 29.5    | 0.51      | 5428         |
+|                              | this one  | 30.16      | 29.8    | 0.22      | 1789         |
+
+With eight cores, govdocs takes 1.5% longer than before and Common Crawl 3.5% less. Of the 1.3 s of
+CPU time that it saves there, 0.5 s are in the kernel, which has fewer pages to clear and to hand
+out.
+
+On one core, two runs of the same program can differ by 5%, and cycles say more than time: 4.0% more
+for govdocs, and 2.3% more for the first 996 documents of Common Crawl. The columns at the end of
+the [table above](#112-step-by-step) show where they come from. For govdocs it is 2.0% for the lists
+of JBIG2 regions and 1.0% for the batches of 4 MB, for Common Crawl 1.4% for the coefficients of 16
+bits.
+
+### 11.10 Results that wait for the disk
+
+A process with `GOMEMLIMIT=48MiB` ran in a control group of 80 MB, and the next time the kernel
+killed it. It had 48 MB itself. The kernel's report said what the other 34 MB were: results on their
+way to the disk. Such pages count as memory of the group, and cannot be dropped before the disk has
+them. If too many come together, the kernel stops whoever writes for 2 to 4 s, and if there is still
+nothing to drop, it ends the process. `cp` has the same trouble: beside a busy disk, it was killed
+in a group of 16 MB. All files of govdocs, or 996 of Common Crawl, in one process that writes to an
+SSD with btrfs. The median of three runs:
+
+| goroutines, documents at a time | memory of the group | govdocs, left to the system | started at once | Common Crawl, left to the system | started at once |
+| ------------------------------- | ------------------- | --------------------------- | --------------- | -------------------------------- | --------------- |
+| 1, 1                            | 96 MB               | 6.11 s, 2 of 3 killed       | 4.29 s          | 6.90 s                           | 4.05 s          |
+| 1, 1                            | 192 MB              | 7.86 s                      | 4.27 s          | 5.48 s                           | 4.06 s          |
+| 1, 1                            | 384 MB              | 7.92 s                      | 4.27 s          | 4.05 s                           | 4.03 s          |
+| 1, 1                            | 768 MB              | 7.90 s                      | 4.24 s          | 7.42 s                           | 4.03 s          |
+| 1, 1                            | 1536 MB             | 7.94 s                      | 4.22 s          | 5.36 s                           | 4.00 s          |
+| 1, 1                            | no limit            | 3.83 s                      | 4.20 s          | 3.62 s                           | 4.01 s          |
+| 8, 8                            | 512 MB              | 0.60 s                      | 0.65 s          | 0.58 s                           | 0.63 s          |
+| 8, 8                            | 1024 MB             | 2.50 s                      | 0.64 s          | 2.20 s                           | 0.63 s          |
+| 8, 8                            | 2048 MB             | 0.55 s                      | 0.62 s          | 0.52 s                           | 0.61 s          |
+| 8, 8                            | 4096 MB             | 0.54 s                      | 0.63 s          | 0.52 s                           | 0.60 s          |
+| 8, 8                            | no limit            | 0.52 s                      | 0.62 s          | 0.50 s                           | 0.61 s          |
+
+It is not because the groups were new: of 16 runs, eight in a row in each of two groups with 96 MB,
+14 were killed.
+
+- **Start to write each part to the disk at once** (kept, for groups with less than 4 GiB). `File`
+  calls `sync_file_range`, which does not wait until the data is there. After that, none of 70 runs
+  in groups of 64 to 160 MB was killed, and all took the same time. But the kernel does work now
+  that would come later otherwise, or never, if the file is deleted soon. That is a tenth of the
+  time with one goroutine and a fifth with eight. So it happens only where the kernel was seen to
+  wait: with 2 GB it still did, with 4 GB not.
+- **Only when a file is complete** (dropped). Files with tens of MB still made the kernel wait: 5.74
+  instead of 4.08 s for Common Crawl in 80 MB.
+- **After each part, up to its last byte** (dropped). The next part begins in the page where this
+  one ends, and had to wait until that was written: 4.37 instead of 4.22 s for govdocs. Now whole
+  megabytes go, and the rest with the last part.
+- **Wait for what is more than 32 MB behind** (dropped): no difference.
+
+## 12. Failures and wrong turns
 
 What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing found are in
 [testing.md](testing.md#2-fuzzing).
@@ -1207,6 +1693,16 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
   document, and nothing was left to explain. Looking at every difference in all 47,525 found ten
   more mistakes, most of them in 2 to 50 documents
   ([testing.md](testing.md#what-looking-at-pages-found)).
+- **A comparison of pages compared their numbers.** MuPDF prints a digest of each page, and a script
+  put those of two versions side by side. It took the wrong column, the one with the number of the
+  page, and found that nothing had changed. Poppler's pictures, compared as files, said something
+  else.
+- **A difference that has an explanation can still be a mistake.** 1,548 documents in which a
+  program had seen a page change were looked at one by one, and the original beside them in three
+  programs. At least twelve were wrong and got past that. If the original is damaged, or the
+  programs do not agree with each other, a reason is found too easily. What helped was a narrower
+  question, whether something is _missing_, with two of three programs as witnesses, and counting
+  characters ([testing.md](testing.md#what-looking-did-not-find)).
 - **A random sample was none.** 4,000 documents were to be drawn by lot, and the same ones each
   time: `shuf --random-source=<(yes)`. But a source without chance gives a block of the list, and
   3,861 of them came from one part of the stress corpus. Counting the directories in the sample
@@ -1223,9 +1719,11 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
   of the veraPDF corpus. A file of 6.0 GB was taken for an archive because of its name,
   `poppler-44085-1.xz-0.pdf`, and is a document of 2,000 pages. Both showed only when the totals of
   different runs did not agree.
-- **A clock in a test also measures the machine.** A fuzz test called every image a failure that
-  took more than 3 seconds. On a laptop with 24 busy threads for 11 cores, it found one that takes
-  0.35 seconds. The clocks are at 20 seconds now.
+- **A clock in a test also measures the machine and the instrumentation.** A fuzz test called every
+  image a failure that took more than 3 seconds, and later more than 20. Each time it found one that
+  takes less than half a second. What the fuzzer adds to the code to see its branches makes the loop
+  for such pixels ten times slower, and the laptop had 24 busy threads for 11 cores. Now images may
+  only be a quarter as large in that test.
 - **`perf` loses samples at high rates**, and not the same share in each run. Shares within one run
   can be compared, sums of samples across runs cannot.
 - **A set of thousands of images is not a document.** The decoder for 16 fax images in step looked
@@ -1240,6 +1738,8 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
   to 60 cycles predicted, then 118, 124, 116, and 92 measured.
 - **One estimate promised too little**: 4 to 6% for JBIG2 images in step. Counting pixels in real
   documents instead of looking at one kernel said over 20%, and that is what came out.
+- **The number of instructions did not see the best step of a series.** Values of four words need as
+  many as those of seven, and 1% fewer cycles, because no load waits for a store (section 2).
 - **"Vectors do not help arithmetic decoding"** was in these notes and true only for one stream.
 - **What limits a kernel cannot be seen from its counters.** The fax step looked bound by latency:
   the scheduler was full, loads waited, the critical path was long. Cutting all dependencies changed
@@ -1261,6 +1761,7 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
   wrongly on machines with the other byte order.
 - **Go copies arrays with loads of 16 bytes**, also those that it has just filled with stores of 8.
   Such a load waits for all stores before it (section 7.6). Arguments do not have that problem.
+  Structs of more than four words do (section 2).
 - **A register that is used one symbol too early or too late** gives results that are nearly right.
   The JBIG2 loop looked ahead with the current symbol instead of the last. The version for lanes,
   written without being assembled, had two such mistakes.
@@ -1287,6 +1788,11 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
 - The first random images for JBIG2 in step never ran out of data in the middle of a chunk, so that
   path was not tested. Images with single pixels, made by an encoder, do.
 - The reader inside a fuzz test was wrong twice, not the code it checked.
+- **One goroutine, four times.** After the last corrections, all documents were flattened with 1, 2,
+  5, and 8 goroutines, and the results were the same. Of course: there are two programs that do
+  this, and the one that was used takes no number of goroutines and says nothing about being given
+  one. It was noticed when its code was read for something else. The check was made again with the
+  other one ([testing.md](testing.md#every-document-of-the-corpora)).
 - The encoder in the test for LZW always started over before its table was full. A comparison with
   the old decoder on random codes found a fault right there, before it was committed. The test has
   encoders now that go on with a full table.
@@ -1329,11 +1835,42 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
   any document of the corpora has is 432,000.
 - **Random changes find a loop by luck.** An image that shares data with itself hung once in 75,000
   variants of real documents. Making each reference lead back finds it in ten seconds.
+- **A guard around most of the code is none.** Each stage ran in a function that turns a panic into
+  an error, but for a short one between two of them, which reads the size of each image. A document
+  that reached its limit there ended the program. All tests, searches, and the comparison of 47,525
+  documents had passed, until 148,000 variants with grown lists ran once more after the last change
+  ([testing.md](testing.md#loops-and-growth)). One guard surrounds all stages now.
 - **The race detector finds only what runs at the same time.** 460 documents, chosen because each
   used a decoder of its own, passed. A decoder that went back to its pool a moment too early showed
   only when all documents ran with several goroutines each, which small ones do not normally get
   ([testing.md](testing.md#pointers-and-data-races)). `defer` runs after the last line of a
   function, so nothing on that line may give away what the deferred function still needs.
+- **"In proportion to the size" was a belief.** Reading, scanning, and the search for the end of
+  inline images were taken for linear, since each looks at a byte once. But an object that hides
+  those behind it has them all read again, and so has the next one. Files of ten and a hundred times
+  the size showed it at once, and random repetitions at three sizes found three more places
+  ([testing.md](testing.md#loops-and-growth)).
+- **What is safe once can be a hole four hundred times.** 2,835 images with absurd sizes and 236
+  chains of filters were harmless, one in each document. With 400 copies and eight goroutines, two
+  kinds of them were not
+  ([testing.md](testing.md#filters-in-a-row-and-sizes-that-are-only-claimed)). After the repair the
+  same was done with 24 copies, because it is faster, and all was well. With 400 once more, a third
+  kind took up to 2.2 GB: garbage needs time to pile up.
+- **What a hundred million random documents had not found, one question did**: what multiplies this
+  loop, and does it count? It was asked for each loop and each function that reads something, and
+  every answer became a document ([testing.md](testing.md#reading-with-one-question)). Random data
+  finds what is wrong with one value, seldom what is wrong with twenty thousand that agree.
+- **The most important check had no test.** A tile of a JPEG 2000 image can have no resolution at
+  all. Without the check for that, a file of 3 KB takes 351 s. It was found by thinking, tried by
+  hand, and committed with 44 others. Taking each of them away again showed that 14 had no test,
+  this one among them.
+- **A count that is too high is a mistake as well.** Each annotation counted for 1,000 bytes, twice
+  what its time is worth. A page with 32,768 links was refused with a limit of 4 MiB. No test showed
+  that, but a run over all documents that prints what each one counted.
+- **A position that is off by a few bytes passed every test.** While reading was made linear, a
+  function returned the place of the word `obj` instead of that of the number before it. For 62
+  documents, the scan of files without a table ended in a caught panic, but in no test. The
+  comparison of all results takes 45 seconds, and showed it in the first run.
 - **What the first of several goroutines finds must not depend on which one that is.** Fonts were
   kept by the place of their dictionary, together with the reference that had led there. If two
   references lead to the same font, the result depended on who came first. Comparing 40 runs showed
@@ -1398,12 +1935,26 @@ What went wrong on the way, sorted by what it teaches. Mistakes that fuzzing fou
 - **MuPDF carries state over `q` and `Q`**: the rule of the last clip, and a path that was never
   painted. Two annotations with such paths cancelled each other's bounding box, and the second one
   was gone. Each form is now followed by an empty clip.
+- **Letters that the standard fonts lack** have to be named, and no name works everywhere. MuPDF
+  finds `Alpha` but not `uni0391`, Poppler lacks `Omega`, and Ghostscript `sigma1`, so a few keep
+  the form with the number. Without `Widths`, Poppler gives such letters none and draws all of them
+  in one place. A page with all Greek, Cyrillic, and other Latin letters under both kinds of names
+  showed what to use.
+- **Lines**: a width of 0 is the thinnest line, not no line. Positive leader lines go up if the line
+  runs from left to right. `CO` moves the caption.
+- **Appearances that are there and useless**: a check box that looks the same on and off, a field
+  whose appearance leaves no room for its text, a form without data. Viewers make a new one for the
+  first two if the document asks for it, and for the last one always. A field without a value keeps
+  what it has.
+- **An array of parameters for a single filter** is ignored by other programs. In the one document
+  of the corpora in which such an array has anything in it, `PDFBOX-3932-0`, a prediction was undone
+  that had never been made.
 - **AES with keys of 256 bits in name only**: in a document of version 4, a filter called `AESV3`
   has a key of 128 bits, as version 4 always does.
 - **Behind a `<` in a damaged object**, everything up to the next `>` is a string in hexadecimal,
   whatever it is. Copied as it was, readers disagreed about it. Now only its digits are written.
 
-## 12. Not done
+## 13. Not done
 
 Each of these is expected to save 2% of the CPU time of Common Crawl or less. Some of the numbers
 are measured, some are upper bounds, and some are estimates from profiles. For govdocs, 16 fax

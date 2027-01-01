@@ -1,0 +1,16 @@
+1 goroutines, 64 MB: 0 of 200 fail
+1 goroutines, 96 MB: 0 of 200 fail
+1 goroutines, 128 MB: 0 of 200 fail
+1 goroutines, 192 MB: 1 of 200 fail
+1 goroutines, 256 MB: 0 of 200 fail
+2 goroutines, 64 MB: 2 of 200 fail
+2 goroutines, 96 MB: 0 of 200 fail
+2 goroutines, 128 MB: 0 of 200 fail
+2 goroutines, 192 MB: 0 of 200 fail
+2 goroutines, 256 MB: 0 of 200 fail
+8 goroutines, 64 MB: 41 of 200 fail
+8 goroutines, 96 MB: 7 of 200 fail
+8 goroutines, 128 MB: 2 of 200 fail
+8 goroutines, 192 MB: 0 of 200 fail
+8 goroutines, 256 MB: 0 of 200 fail
+

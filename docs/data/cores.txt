@@ -1,51 +1,51 @@
 ## taskset -c 0-0 speed -n 3 -j 1 -workers 1 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-3.4079 s, 329 MB/s in, 493 documents/s, 13836 pages/s
-per round: user 3.3800 s, kernel 0.0306 s, 348330 allocations, 410.0 MB allocated, 1 collections in all
-best times of the documents: 3.3860 s in all
+3.5824 s, 313 MB/s in, 469 documents/s, 13162 pages/s
+per round: user 3.5532 s, kernel 0.0276 s, 481191 allocations, 182.6 MB allocated, 0 collections in all
+best times of the documents: 3.5619 s in all
 
 ## taskset -c 0-0 speed -n 1 -j 1 -workers 1 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-29.5056 s, 413 MB/s in, 270 documents/s, 3841 pages/s
-per round: user 28.9148 s, kernel 0.4933 s, 6839916 allocations, 5207.4 MB allocated, 0 collections in all
-best times of the documents: 29.5049 s in all
+29.7977 s, 409 MB/s in, 267 documents/s, 3803 pages/s
+per round: user 29.5060 s, kernel 0.1940 s, 5077254 allocations, 1838.2 MB allocated, 0 collections in all
+best times of the documents: 29.7971 s in all
 
 ## taskset -c 0-1 speed -n 3 -j 2 -workers 2 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-1.7304 s, 648 MB/s in, 971 documents/s, 27248 pages/s
-per round: user 3.4405 s, kernel 0.0405 s, 373344 allocations, 538.8 MB allocated, 1 collections in all
+1.7937 s, 625 MB/s in, 937 documents/s, 26287 pages/s
+per round: user 3.5856 s, kernel 0.0302 s, 506828 allocations, 257.8 MB allocated, 0 collections in all
 
 ## taskset -c 0-1 speed -n 1 -j 2 -workers 2 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-15.2351 s, 800 MB/s in, 523 documents/s, 7439 pages/s
-per round: user 29.7516 s, kernel 0.6321 s, 7007991 allocations, 6719.0 MB allocated, 0 collections in all
+15.0953 s, 807 MB/s in, 527 documents/s, 7508 pages/s
+per round: user 29.8638 s, kernel 0.2413 s, 5265667 allocations, 1991.3 MB allocated, 0 collections in all
 
 ## taskset -c 0-3 speed -n 3 -j 4 -workers 4 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.8888 s, 1261 MB/s in, 1891 documents/s, 53050 pages/s
-per round: user 3.5324 s, kernel 0.0465 s, 380581 allocations, 630.0 MB allocated, 1 collections in all
+0.9058 s, 1238 MB/s in, 1856 documents/s, 52053 pages/s
+per round: user 3.6127 s, kernel 0.0322 s, 514308 allocations, 343.1 MB allocated, 0 collections in all
 
 ## taskset -c 0-3 speed -n 1 -j 4 -workers 4 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-7.8391 s, 1554 MB/s in, 1016 documents/s, 14457 pages/s
-per round: user 30.5501 s, kernel 0.7182 s, 7040355 allocations, 7491.1 MB allocated, 0 collections in all
+7.7161 s, 1579 MB/s in, 1032 documents/s, 14688 pages/s
+per round: user 30.4506 s, kernel 0.3153 s, 5297124 allocations, 2701.8 MB allocated, 0 collections in all
 
 ## taskset -c 0-5 speed -n 3 -j 6 -workers 6 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.5972 s, 1877 MB/s in, 2815 documents/s, 78953 pages/s
-per round: user 3.5863 s, kernel 0.0471 s, 385428 allocations, 696.4 MB allocated, 1 collections in all
+0.6122 s, 1831 MB/s in, 2746 documents/s, 77012 pages/s
+per round: user 3.6510 s, kernel 0.0344 s, 517921 allocations, 411.3 MB allocated, 1 collections in all
 
 ## taskset -c 0-5 speed -n 1 -j 6 -workers 6 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-5.3359 s, 2283 MB/s in, 1492 documents/s, 21240 pages/s
-per round: user 31.1752 s, kernel 0.7504 s, 7068107 allocations, 8312.7 MB allocated, 0 collections in all
+5.2630 s, 2315 MB/s in, 1513 documents/s, 21534 pages/s
+per round: user 30.9618 s, kernel 0.3811 s, 5323585 allocations, 3187.1 MB allocated, 0 collections in all
 
 ## taskset -c 0-7 speed -n 3 -j 8 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.4622 s, 2425 MB/s in, 3637 documents/s, 102003 pages/s
-per round: user 3.6754 s, kernel 0.0606 s, 388830 allocations, 755.0 MB allocated, 1 collections in all
+0.4679 s, 2396 MB/s in, 3592 documents/s, 100762 pages/s
+per round: user 3.7109 s, kernel 0.0335 s, 521087 allocations, 462.0 MB allocated, 1 collections in all
 
 ## taskset -c 0-7 speed -n 1 -j 8 -workers 8 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-4.1863 s, 2910 MB/s in, 1902 documents/s, 27072 pages/s
-per round: user 32.2375 s, kernel 0.9664 s, 7086587 allocations, 9152.7 MB allocated, 0 collections in all
+4.0558 s, 3003 MB/s in, 1963 documents/s, 27943 pages/s
+per round: user 31.6246 s, kernel 0.4787 s, 5350412 allocations, 3698.2 MB allocated, 0 collections in all

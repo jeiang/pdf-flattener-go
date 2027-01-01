@@ -1,24 +1,24 @@
 ## ccitt govdocs
 12326 images, 142.07 MB coded, 2272.0 MB of pixels
-pixels                      2338.5 ms    60.8 MB/s coded   0.97 GB/s of pixels, 6186152184 pixels black
-changes between rows         973.2 ms   146.0 MB/s coded   2.33 GB/s of pixels
-libtiff                     4732.4 ms    30.0 MB/s coded   0.48 GB/s of pixels, 6195253075 pixels black
+pixels                      2361.4 ms    60.2 MB/s coded   0.96 GB/s of pixels, 6186152184 pixels black
+changes between rows         974.1 ms   145.8 MB/s coded   2.33 GB/s of pixels
+libtiff                     4756.4 ms    29.9 MB/s coded   0.48 GB/s of pixels, 6195253075 pixels black
 ## jbig2 govdocs
 757 images, 18.83 MB coded, 515.9 MB of pixels
-one by one                  1776.4 ms    10.6 MB/s coded   0.29 GB/s of pixels, 3361488383 pixels black
-16 at the same time          695.9 ms    27.1 MB/s coded   0.74 GB/s of pixels, 3361488383 pixels black
-jbig2dec                   11626.8 ms     1.6 MB/s coded   0.04 GB/s of pixels, 3361488383 pixels black
+one by one                  1888.2 ms    10.0 MB/s coded   0.27 GB/s of pixels, 3361488383 pixels black
+16 at the same time          804.1 ms    23.4 MB/s coded   0.64 GB/s of pixels, 3361488383 pixels black
+jbig2dec                   11607.5 ms     1.6 MB/s coded   0.04 GB/s of pixels, 3361488383 pixels black
 ## ccitt ccmain
 20418 images, 297.00 MB coded, 5650.6 MB of pixels
-pixels                      4813.2 ms    61.7 MB/s coded   1.17 GB/s of pixels, 4225126063 pixels black
-changes between rows        1883.7 ms   157.7 MB/s coded   3.00 GB/s of pixels
-libtiff                    10156.8 ms    29.2 MB/s coded   0.56 GB/s of pixels, 4227482225 pixels black
+pixels                      4829.9 ms    61.5 MB/s coded   1.17 GB/s of pixels, 4225126063 pixels black
+changes between rows        1848.7 ms   160.7 MB/s coded   3.06 GB/s of pixels
+libtiff                    10154.5 ms    29.2 MB/s coded   0.56 GB/s of pixels, 4227482225 pixels black
 ## jbig2 ccmain
 4243 images, 58.26 MB coded, 3127.1 MB of pixels
-one by one                  9017.3 ms     6.5 MB/s coded   0.35 GB/s of pixels, 999776835 pixels black
-16 at the same time         6534.2 ms     8.9 MB/s coded   0.48 GB/s of pixels, 999776835 pixels black
-jbig2dec                   62711.6 ms     0.9 MB/s coded   0.05 GB/s of pixels, 999776835 pixels black
+one by one                  9267.4 ms     6.3 MB/s coded   0.34 GB/s of pixels, 999776835 pixels black
+16 at the same time         6771.2 ms     8.6 MB/s coded   0.46 GB/s of pixels, 999776835 pixels black
+jbig2dec                   62623.9 ms     0.9 MB/s coded   0.05 GB/s of pixels, 999776835 pixels black
 ## jpx a12
-90 images, 920.6 Msamples, 0.04 bit/sample: 445 ms, OpenJPEG 2553 ms, 5.73x, 0.5 ns/sample
+90 images, 920.6 Msamples, 0.04 bit/sample: 456 ms, OpenJPEG 2565 ms, 5.63x, 0.5 ns/sample
 ## jpx w8
-426 images, 1280.9 Msamples, 0.23 bit/sample: 1451 ms, OpenJPEG 6590 ms, 4.54x, 1.1 ns/sample
+426 images, 1280.9 Msamples, 0.23 bit/sample: 1508 ms, OpenJPEG 6608 ms, 4.38x, 1.2 ns/sample

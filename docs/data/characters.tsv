@@ -1,0 +1,540 @@
+document	in the original	in the result	fewer	more	fewer with Options.Screen	remark
+ccmain/1111/1111100.pdf	2249	2228	21	0	0	
+ccmain/2222/2222814.pdf	515	516	0	1		
+ccmain/3333/3333352.pdf	3340	3322	18	0	18	
+ccmain/3333/3333472.pdf	0	11739	0	11739		pdftotext fails on the original
+ccmain/3333/3333735.pdf	2866	2857	9	0	0	
+ccmain/4444/4444314.pdf	2254	2233	21	0	0	
+ccmain/5555/5555669.pdf	1148	1148	1	1	1	
+ccmain/7777/7777301.pdf	120887	120797	90	0	0	
+govdocs/666/666778.pdf	1434	1420	14	0	0	
+pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/pdmodel/interactive/annotation/Annotations.pdf	574	47	527	0	0	
+pdfjs/test/pdfs/160F-2019.pdf	2249	2236	13	0	0	
+pdfjs/test/pdfs/bug1815476.pdf	1444	1436	8	0	0	
+pdfjs/test/pdfs/bug1865341.pdf	7	9	0	2		
+pdfjs/test/pdfs/bug1978317.pdf	0	16449	0	16449		
+pdfjs/test/pdfs/checkbox-bad-appearance.pdf	38	38	1	1	1	
+pdfjs/test/pdfs/checkbox_no_appearance.pdf	1	0	1	0	1	
+pdfjs/test/pdfs/crypt_filters.pdf	0	195	0	195		
+pdfjs/test/pdfs/issue22487.pdf	0	25	0	25		
+pdfjs/test/pdfs/issue9418.pdf	0	99	0	99		pdftotext fails on the original
+pdfjs/test/pdfs/poppler-395-0-fuzzed.pdf	0	191	0	191		pdftotext fails on the original
+pdfjs/test/pdfs/poppler-67295-0.pdf	0	13	0	13		pdftotext fails on the original
+pdfjs/test/pdfs/poppler-90-0-fuzzed.pdf	24	11	13	0	13	
+pdfjs/test/pdfs/poppler-91414-0-53.pdf	0	6	0	6		pdftotext fails on the original
+pdfjs/test/pdfs/poppler-91414-0-54.pdf	0	6	0	6		pdftotext fails on the original
+pdfjs/test/pdfs/saslprep-r6.pdf	0	16	0	16		pdftotext fails on the original
+poppler/unittestcases/ClarityOCGs.pdf	504	218	286	0	286	
+poppler/unittestcases/checkbox_issue_159.pdf	312	296	16	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-foreign-file.out.pdf	478	434	44	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-no-acroform-with-p.out.pdf	478	434	44	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-no-acroform-with-p.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-no-acroform.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-rotated-180.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-rotated-270.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-rotated-90.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/annotations-same-file.out.pdf	478	434	44	0	0	
+qpdf/qpdf/qtest/qpdf/bad40.pdf	0	6	0	6		pdftotext fails on the original
+qpdf/qpdf/qtest/qpdf/bad7.pdf	0	6	0	6		pdftotext fails on the original
+qpdf/qpdf/qtest/qpdf/button-set-broken-out.pdf	185	187	1	3	1	
+qpdf/qpdf/qtest/qpdf/button-set-broken.pdf	185	186	1	2	1	
+qpdf/qpdf/qtest/qpdf/button-set-out.pdf	184	185	2	3	2	
+qpdf/qpdf/qtest/qpdf/button-set.pdf	185	185	2	2	2	
+qpdf/qpdf/qtest/qpdf/choice-huge-bbox-out.pdf	19	0	19	0	19	
+qpdf/qpdf/qtest/qpdf/choice-huge-bbox.pdf	19	0	19	0	4	
+qpdf/qpdf/qtest/qpdf/default-da-q-out.pdf	478	434	44	0	0	
+qpdf/qpdf/qtest/qpdf/default-da-q.pdf	240	217	23	0	1	
+qpdf/qpdf/qtest/qpdf/direct-dr-out.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/direct-dr.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/direct-pages.pdf	0	12	0	12		
+qpdf/qpdf/qtest/qpdf/field-types.pdf	185	185	2	2	2	
+qpdf/qpdf/qtest/qpdf/fields-pages-out.pdf	437	415	22	0	0	
+qpdf/qpdf/qtest/qpdf/fields-split-1.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/fields-two-pages.pdf	437	415	22	0	0	
+qpdf/qpdf/qtest/qpdf/form-bad-fields-array.pdf	320	322	0	2		
+qpdf/qpdf/qtest/qpdf/form-document-defaults.pdf	322	322	2	2	2	
+qpdf/qpdf/qtest/qpdf/form-empty-from-odt.pdf	322	322	2	2	2	
+qpdf/qpdf/qtest/qpdf/form-errors.pdf	322	322	2	2	2	
+qpdf/qpdf/qtest/qpdf/form-fields-and-annotations-shared.pdf	323	235	88	0	0	
+qpdf/qpdf/qtest/qpdf/form-fields-and-annotations.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/form-filled-with-atril.pdf	339	339	2	2	2	
+qpdf/qpdf/qtest/qpdf/form-mod1.pdf	322	322	2	2	2	
+qpdf/qpdf/qtest/qpdf/incremental-3.pdf	6	0	6	0	6	
+qpdf/qpdf/qtest/qpdf/issue-99b.pdf	0	6	0	6		pdftotext fails on the original
+qpdf/qpdf/qtest/qpdf/issue-m6ghb.pdf	0	4	0	4		
+qpdf/qpdf/qtest/qpdf/json-changed-form-fields-and-annotations.pdf	239	217	22	0	0	
+qpdf/qpdf/qtest/qpdf/json-changed-need-appearances.pdf	203	204	1	2	1	
+qpdf/qpdf/qtest/qpdf/kept-some-fields.pdf	245	223	22	0	0	
+qpdf/qpdf/qtest/qpdf/linearized-no-pages.pdf	0	6	0	6		pdftotext fails on the original
+qpdf/qpdf/qtest/qpdf/more-choices.pdf	215	203	14	2	14	
+qpdf/qpdf/qtest/qpdf/need-appearances-more-out.pdf	203	204	1	2	1	
+qpdf/qpdf/qtest/qpdf/need-appearances-more.pdf	203	204	1	2	1	
+qpdf/qpdf/qtest/qpdf/need-appearances-more2.pdf	203	204	1	2	1	
+qpdf/qpdf/qtest/qpdf/need-appearances-more3.pdf	189	204	1	16	1	
+qpdf/qpdf/qtest/qpdf/need-appearances-out.pdf	203	204	1	2	1	
+qpdf/qpdf/qtest/qpdf/need-appearances-utf8.pdf	205	206	1	2	1	
+qpdf/qpdf/qtest/qpdf/need-appearances.pdf	203	204	1	2	1	
+qpdf/qpdf/qtest/qpdf/need-appearances2.pdf	203	204	1	2	1	
+qpdf/qpdf/qtest/qpdf/nontrivial-crypt-filter-decrypted.pdf	25	6	19	0	0	
+qpdf/qpdf/qtest/qpdf/nontrivial-crypt-filter.pdf	25	6	19	0	0	
+qpdf/qpdf/qtest/qpdf/object-stream-self-ref.pdf	0	6	0	6		pdftotext fails on the original
+qpdf/qpdf/qtest/qpdf/other-file-first.pdf	676	632	44	0	0	
+qpdf/qpdf/qtest/qpdf/overlay-copy-annotations-p1.pdf	254	232	22	0	0	
+qpdf/qpdf/qtest/qpdf/overlay-copy-annotations-p2.pdf	261	239	22	0	0	
+qpdf/qpdf/qtest/qpdf/overlay-copy-annotations-p5.pdf	257	235	22	0	0	
+qpdf/qpdf/qtest/qpdf/overlay-copy-annotations-p6.pdf	266	244	22	0	0	
+qpdf/qpdf/qtest/qpdf/overlay-copy-annotations.pdf	4055	3703	352	0	0	
+qpdf/qpdf/qtest/qpdf/remove-acroform-out.pdf	337	339	0	2		
+qpdf/qpdf/qtest/qpdf/resolved-field-conflicts.pdf	956	868	88	0	0	
+qpdf/qpdf/qtest/qpdf/resource-from-dr.pdf	215	203	14	2	14	
+qpdf/qpdf/qtest/qpdf/rotated-shared-annotations-1.pdf	323	235	88	0	0	
+qpdf/qpdf/qtest/qpdf/rotated-shared-annotations-2.pdf	323	235	88	0	0	
+qpdf/qpdf/qtest/qpdf/stream-line-enders.pdf	0	6	0	6		
+qpdf/qpdf/qtest/qpdf/xref-compressed-in-compressed.pdf	230	231	1	2	1	
+qpdf/qpdf/qtest/storage/field-types.pdf	185	185	2	2	2	
+qpdf/qpdf/qtest/storage/form.pdf	322	322	2	2	2	
+safedocs/Miscellaneous Targeted Test PDFs/LinkAnnot-appearances.pdf	43	30	13	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-1002-0.pdf	831	809	22	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-1002-1.pdf	831	809	22	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-1002-2.pdf	831	809	22	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-1002-3.pdf	831	809	22	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-1002-4.pdf	831	809	22	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-101-0.pdf	445	435	10	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-142-0.pdf	1028	993	35	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-1630-0.pdf	1857	1852	5	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-1760-10.pdf	2099	1700	399	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-186-1.pdf	134401	133558	843	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2003-3.pdf	64	60	4	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2003-4.pdf	64	60	4	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2019-0.pdf	29	15	14	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2019-1.pdf	29	15	14	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-202-0.pdf	0	196249	0	196249		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-2126-4.pdf	312	296	16	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2203-0.pdf	1077	1050	27	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2261-0.pdf	17512	17016	496	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2370-0.pdf	16610	2934	13676	0	13676	
+stress/batch1/batch1/PDFBOX/PDFBOX-2470-0.pdf	6092	6074	18	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2497-3.pdf	0	637	0	637		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-2504-0.pdf	268155	267915	240	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2505-0.pdf	30	0	30	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2507-1.pdf	29	15	14	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2661-4.pdf	6	0	6	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2699-0.pdf	29	15	14	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2720-1.pdf	0	127	0	127		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-2720-3.pdf	0	4404	0	4404		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-2720-5.pdf	0	27392	0	27392		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-2755-1.pdf	3400	3388	12	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2830-0.pdf	19	0	19	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2841-0.pdf	11690	11679	11	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2857-0.pdf	4582	4553	29	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2858-0.pdf	11730	11719	11	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2858-1.pdf	11690	11679	11	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2858-2.pdf	11690	11679	11	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2863-0.pdf	11746	11735	11	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2863-1.pdf	11690	11679	11	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2863-2.pdf	11730	11719	11	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2866-0.pdf	9021	8780	241	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2909-0.pdf	1472	1303	169	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-2942-1.pdf	0	3010862	0	3010862		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3051-0.pdf	16437	16449	0	12		
+stress/batch1/batch1/PDFBOX/PDFBOX-3094-0.pdf	8966	8964	2	0	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-3094-1.pdf	8966	8964	2	0	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-3094-2.zip-1.pdf	3851	3850	1	0	1	
+stress/batch1/batch1/PDFBOX/PDFBOX-3094-2.zip-2.pdf	8510	8508	2	0	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-3094-2.zip-3.pdf	8966	8964	2	0	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-3094-2.zip-4.pdf	4659	4658	1	0	1	
+stress/batch1/batch1/PDFBOX/PDFBOX-3264-0.pdf	0	715	0	715		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3332-2.pdf	956	1011	0	55		
+stress/batch1/batch1/PDFBOX/PDFBOX-3333-13.pdf	956	1011	0	55		
+stress/batch1/batch1/PDFBOX/PDFBOX-3333-8.pdf	1107	1004	103	0	103	
+stress/batch1/batch1/PDFBOX/PDFBOX-3347-0.pdf	1095	1085	10	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3353-14.pdf	14	0	14	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3353-15.pdf	1674	1855	0	181		
+stress/batch1/batch1/PDFBOX/PDFBOX-3353-16.pdf	51	37	14	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3353-20.pdf	543	37	506	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3353-21.pdf	543	37	506	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3353-22.pdf	543	37	506	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3361-2.pdf	0	127	0	127		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3361-5.pdf	0	4404	0	4404		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3361-8.pdf	0	27392	0	27392		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3452-0.pdf	113315	113497	0	182		
+stress/batch1/batch1/PDFBOX/PDFBOX-3454-0.pdf	3502	3489	13	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3546-0.pdf	0	10272	0	10272		
+stress/batch1/batch1/PDFBOX/PDFBOX-3586-0.pdf	4174	4089	85	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3586-1.pdf	4187	4089	98	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3587-0.zip-5.pdf	1137	1140	0	3		
+stress/batch1/batch1/PDFBOX/PDFBOX-3587-4.pdf	1137	1140	0	3		
+stress/batch1/batch1/PDFBOX/PDFBOX-3628-0.pdf	3170	3181	0	11		
+stress/batch1/batch1/PDFBOX/PDFBOX-3642-0.pdf	1136	1139	0	3		
+stress/batch1/batch1/PDFBOX/PDFBOX-3732-3.pdf	7	0	7	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3789-1.pdf	0	1322	0	1322		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3797-0.pdf	2524	233	2291	0	2291	
+stress/batch1/batch1/PDFBOX/PDFBOX-3798-0.pdf	8174	10913	0	2739		
+stress/batch1/batch1/PDFBOX/PDFBOX-3849-0.pdf	0	4295	0	4295		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3871-0.pdf	0	4295	0	4295		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-3887-0.pdf	72081	72189	0	108		
+stress/batch1/batch1/PDFBOX/PDFBOX-3891-1.pdf	130970	130933	37	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3891-2.pdf	130970	130933	37	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3891-3.pdf	261940	261866	74	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3891-4.pdf	261940	261866	74	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3891-5.pdf	131889	130933	956	0	919	
+stress/batch1/batch1/PDFBOX/PDFBOX-3891-6.pdf	130970	130933	37	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3915-2.pdf	8824	8791	33	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-3950-1.pdf	30252	28745	1507	0	1507	
+stress/batch1/batch1/PDFBOX/PDFBOX-3995-0.pdf	0	8834	0	8834		
+stress/batch1/batch1/PDFBOX/PDFBOX-4084-1.pdf	18726	8750	10854	878	10854	
+stress/batch1/batch1/PDFBOX/PDFBOX-4085-0.pdf	262	242	20	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4086-0.pdf	3048	3072	9	33	9	
+stress/batch1/batch1/PDFBOX/PDFBOX-4086-1.pdf	3048	3072	9	33	9	
+stress/batch1/batch1/PDFBOX/PDFBOX-4086-2.pdf	6096	6144	18	66	18	
+stress/batch1/batch1/PDFBOX/PDFBOX-4089-1.pdf	51	37	14	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4172-4.pdf	4111	4106	5	0	5	
+stress/batch1/batch1/PDFBOX/PDFBOX-4193-0.pdf	0	9824	0	9824		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-4193-1.pdf	8670	12449	0	3779		
+stress/batch1/batch1/PDFBOX/PDFBOX-4283-0.pdf	0	47	0	47		
+stress/batch1/batch1/PDFBOX/PDFBOX-4372-0.pdf	0	21732	0	21732		pdftotext fails on the original
+stress/batch1/batch1/PDFBOX/PDFBOX-4399-2.pdf	2467	2377	90	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4399-5.pdf	40730	40640	90	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4437-10.zip-1.pdf	4958	4963	0	5		
+stress/batch1/batch1/PDFBOX/PDFBOX-4453-0.pdf	8064	5403	2661	0	2661	
+stress/batch1/batch1/PDFBOX/PDFBOX-4496-0.pdf	2467	2377	90	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4508-0.pdf	19104	19085	19	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4515-0.pdf	553	47	506	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4515-1.pdf	553	47	506	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4631-0.pdf	11968	11959	9	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4636-0.pdf	1065	1065	2	2	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-4637-0.pdf	1065	1065	2	2	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-4638-0.pdf	1065	1065	2	2	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-4638-1.pdf	1065	1065	2	2	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-4638-2.pdf	1065	1065	2	2	2	
+stress/batch1/batch1/PDFBOX/PDFBOX-481-0.pdf	18518	18509	9	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-481-1.pdf	17482	17473	9	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-481-2.pdf	17482	17473	9	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4819-0.pdf	138	216	0	78		
+stress/batch1/batch1/PDFBOX/PDFBOX-4819-1.pdf	138	249	0	111		
+stress/batch1/batch1/PDFBOX/PDFBOX-4819-2.pdf	138	249	0	111		
+stress/batch1/batch1/PDFBOX/PDFBOX-4835-0.pdf	469	389	80	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-492-1.jar-8.pdf	1028	993	35	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-492-2.jar-11.pdf	16229	16210	19	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4922-0.pdf	16818	16592	226	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4985-0.pdf	5799	5781	18	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4985-1.pdf	5799	5781	18	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-4985-2.pdf	5799	5781	18	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-682-0.pdf	20950	20741	209	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-773-0.zip-0.pdf	221663	220987	679	3	679	
+stress/batch1/batch1/PDFBOX/PDFBOX-923-0.pdf	4162	4153	9	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-923-2.pdf	42857	42848	9	0	0	
+stress/batch1/batch1/PDFBOX/PDFBOX-923-3.pdf	4162	4153	9	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-687135-0.pdf	21	0	21	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688139-0.pdf	253798	253789	9	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-688214-0.pdf	0	1924	0	1924		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-689022-0.pdf	0	34358	0	34358		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-689037-0.pdf	2375	2367	8	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-690507-0.pdf	1605	1596	9	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-690526-0.pdf	55457	55136	321	0	321	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-691345-0.pdf	0	2305	0	2305		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-692181-0.pdf	0	103	0	103		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-692591-0.pdf	50275	49941	334	0	334	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-692591-2.pdf	45981	45662	319	0	319	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-692676-1.pdf	45981	45662	319	0	319	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-694526-0.xz-4.pdf	3056	3052	4	0	4	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-694809-0.pdf	2041	2040	1	0	1	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695019-0.pdf	1942	1942	3	3	3	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-1.pdf	0	9843	0	9843		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-3.pdf	0	28253	0	28253		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-31.pdf	0	4985	0	4985		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-55.pdf	3674	7044	0	3370		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-63.pdf	0	10731	0	10731		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-71.pdf	0	25531	0	25531		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-87.pdf	0	25531	0	25531		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-91.pdf	0	9848	0	9848		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695310-0.pdf	33126	33390	0	264		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695319-0.pdf	36	128	0	92		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695327-0.pdf	0	63	0	63		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695832-4.pdf	677	725	0	48		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695832-5.zip-0.pdf	474	487	0	13		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695896-0.pdf	34778	34748	30	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696076-0.zip-1.pdf	281	270	11	0	11	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-696892-0.pdf	1674	1855	0	181		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-697374-0.pdf	12549	12436	113	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698873-0.pdf	74	148	2	76	2	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-698898-0.pdf	0	1149	0	1149		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699207-0.pdf	0	6	0	6		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699212-0.pdf	0	1682	0	1682		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699258-0.pdf	3599	3780	0	181		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699366-0.pdf	3599	3780	0	181		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699620-0.pdf	12547	12536	11	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699675-0.pdf	0	2	0	2		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-699723-0.pdf	0	16	0	16		pdftotext fails on the original
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700403-0.pdf	3599	3780	0	181		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700581-0.zip-1.pdf	0	12	0	12		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700953-0.pdf	5934892	6946770	0	1011878		not finished in two minutes
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-700967-0.pdf	10967	10968	0	1		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-701622-0.pdf	4651	4652	0	1		
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-702122-0.pdf	10971	10900	71	0	0	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-702993-0.pdf	3599	3780	0	181		
+stress/batch2/batch2/TIKA/TIKA-2407-0.pdf	0	4295	0	4295		pdftotext fails on the original
+stress/batch2/batch2/TIKA/TIKA-3224-1.pdf	16395	20676	13	4294	13	
+stress/batch2/batch2/TIKA/TIKA-973-1.tgz-2.pdf	4916	4906	10	0	0	
+stress/batch3/batch3/MOZILLA/MOZILLA-1095804-1.pdf	0	127	0	127		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-1581553-1.pdf	4943	4938	5	0	0	
+stress/batch3/batch3/MOZILLA/MOZILLA-277105-2.pdf	0	5161	0	5161		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-493006-0.zip-0.pdf	0	201	0	201		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-494212-0.zip-0.pdf	0	201	0	201		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-560346-1.zip-0.pdf	0	221	0	221		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-560346-3.pdf	0	584	0	584		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-560346-6.zip-1.pdf	0	32602	0	32602		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-824972-2.pdf	0	676	0	676		pdftotext fails on the original
+stress/batch3/batch3/MOZILLA/MOZILLA-880181-2.pdf	8267	8262	5	0	0	
+stress/batch3/batch3/MOZILLA/MOZILLA-948951-0.pdf	853	859	0	6		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-104815-0.tgz-0.pdf	495	1878	0	1383		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-109855-2.pdf	199	196	3	0	3	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-114063-2.pdf	3917	3916	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-122077-0.pdf	9918	9883	35	0	0	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-124021-1.pdf	6452	6450	2	0	2	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-127493-4.pdf	20	20	1	1	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-128822-1.pdf	39	38	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-128822-2.pdf	39	38	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-136849-1.pdf	292	291	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-137554-0.pdf	23	22	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-31498-1.pdf	2306	1067	1239	0	1239	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-32012-0.zip-3.pdf	118	117	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-34212-0.pdf	203	238	0	35		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-34212-3.pdf	188	213	0	25		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-47668-0.pdf	66	74	0	8		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-47668-2.pdf	20	24	0	4		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-47668-4.pdf	66	74	0	8		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-48272-2.pdf	2080	2079	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-54225-0.7z-0.pdf	0	1885	0	1885		pdftotext fails on the original
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-61961-2.zip-2.pdf	35	33	2	0	2	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-61961-2.zip-3.pdf	35	33	2	0	2	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-67458-0.pdf	0	35	0	35		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-79923-0.pdf	446	488	0	42		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-84963-1.pdf	517	531	0	14		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-84963-5.zip-1.pdf	828	850	0	22		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-90769-1.pdf	34	33	1	0	1	
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-92947-0.xz-1.pdf	0	16	0	16		pdftotext fails on the original
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-92947-0.xz-2.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-92947-0.xz-3.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-94138-2.pdf	494	547	0	53		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-98479-0.zip-4.pdf	27	40	0	13		
+stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-99775-1.pdf	6318	6315	3	0	3	
+stress/batch4/batch4/OOO/OOO-108743-1.pdf	4	12	0	8		
+stress/batch4/batch4/OOO/OOO-108821-3.pdf	104	185	6	87	6	
+stress/batch4/batch4/OOO/OOO-113598-0.pdf	2688	2447	241	0	0	
+stress/batch4/batch4/OOO/OOO-90663-12.pdf	0	4488	0	4488		pdftotext fails on the original
+stress/batch4/batch4/pdf.js/pdf.js-10524-0.pdf	38473	38435	38	0	38	
+stress/batch4/batch4/pdf.js/pdf.js-11395-0.pdf	8	24	0	16		
+stress/batch4/batch4/pdf.js/pdf.js-11909-0.pdf	14	97	0	83		
+stress/batch4/batch4/pdf.js/pdf.js-7303-0.pdf	0	3902	0	3902		pdftotext fails on the original
+stress/batch4/batch4/pdf.js/pdf.js-7413-0.pdf	4671	4655	16	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-7664-0.pdf	22841	22727	114	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-8974-0.pdf	4496	4267	229	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-9418-0.pdf	0	99	0	99		pdftotext fails on the original
+stress/batch4/batch4/pdf.js/pdf.js-9907-0.pdf	22905	22873	32	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-10347-0.pdf	3599	3780	0	181		
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12217-0.pdf	242	224	18	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12228-0.pdf	504	495	9	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12271-0.pdf	242	224	18	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12303-0.pdf	504	495	9	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12308-0.pdf	504	495	9	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12376-0.pdf	504	495	9	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12395-0.pdf	29260	28980	280	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12432-0.pdf	2249	2236	13	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-12475-0.pdf	2249	2236	13	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-1452-0.pdf	19090	19071	19	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-4035-0.pdf	4879	4875	4	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-5616-0.pdf	0	974	0	974		pdftotext fails on the original
+stress/batch4/batch4/pdf.js/pdf.js-LINK-6394-4.pdf	9924	9912	12	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-6810-3.pdf	3599	3780	0	181		
+stress/batch4/batch4/pdf.js/pdf.js-LINK-6811-0.pdf	927	901	26	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-7664-0.pdf	24472	24194	278	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-8162-0.pdf	24472	24194	278	0	0	
+stress/batch4/batch4/pdf.js/pdf.js-LINK-9874-0.pdf	19090	19071	19	0	0	
+stress/batch5/batch5/DSS/DSS-1195-4.pdf	0	198	0	198		pdftotext fails on the original
+stress/batch5/batch5/DSS/DSS-1376-0.pdf	335	300	35	0	0	
+stress/batch5/batch5/DSS/DSS-2035-2.pdf	135	131	4	0	0	
+stress/batch5/batch5/DSS/DSS-2035-3.pdf	266	262	4	0	0	
+stress/batch5/batch5/DSS/DSS-2035-5.pdf	4	0	4	0	0	
+stress/batch5/batch5/DSS/DSS-2035-6.pdf	4	0	4	0	0	
+stress/batch5/batch5/FOP/FOP-2216-4.pdf	185	193	0	8		
+stress/batch5/batch5/FOP/FOP-2216-5.pdf	185	193	0	8		
+stress/batch5/batch5/FOP/FOP-2216-7.pdf	171	179	0	8		
+stress/batch5/batch5/FOP/FOP-2216-8.pdf	171	179	0	8		
+stress/batch5/batch5/FOP/FOP-2216-9.pdf	187	196	0	9		
+stress/batch5/batch5/FOP/FOP-2944-0.pdf	446	437	9	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-1003-0.pdf	25624	25520	104	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-1052-0.pdf	186	188	1	3	1	
+stress/batch5/batch5/PDFIUM/PDFIUM-1381-0.pdf	30	12	18	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-1381-1.pdf	111	12	99	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-1386-0.pdf	248	8	240	0	177	
+stress/batch5/batch5/PDFIUM/PDFIUM-1496-2.pdf	2614	2601	13	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-1513-0.pdf	14	8	6	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-407-0.pdf	10023	9988	35	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-408-0.pdf	2119	2110	9	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-422-0.pdf	8	419	0	411		
+stress/batch5/batch5/PDFIUM/PDFIUM-606-0.pdf	0	21	0	21		
+stress/batch5/batch5/PDFIUM/PDFIUM-829-2.pdf	170	178	0	8		
+stress/batch5/batch5/PDFIUM/PDFIUM-949-0.pdf	25624	25520	104	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-952-0.pdf	3240	3232	8	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-952-1.pdf	3240	3232	8	0	0	
+stress/batch5/batch5/PDFIUM/PDFIUM-953-0.pdf	3240	3232	8	0	0	
+stress/batch5/batch5/REDHAT/REDHAT-1033440-0.pdf	0	2300	0	2300		pdftotext fails on the original
+stress/batch5/batch5/REDHAT/REDHAT-1061012-0.pdf	9210	9165	45	0	0	
+stress/batch5/batch5/REDHAT/REDHAT-1164389-0.pdf	0	2817	0	2817		
+stress/batch5/batch5/REDHAT/REDHAT-1167020-11.pdf	778	786	0	8		
+stress/batch5/batch5/REDHAT/REDHAT-1215752-12.pdf	778	786	0	8		
+stress/batch5/batch5/REDHAT/REDHAT-1302365-1.pdf	0	4675	0	4675		
+stress/batch5/batch5/REDHAT/REDHAT-1536856-12.pdf	0	448	0	448		pdftotext fails on the original
+stress/batch5/batch5/REDHAT/REDHAT-1578655-0.zip-2.pdf	0	32	0	32		
+stress/batch5/batch5/REDHAT/REDHAT-1620065-0.pdf	0	3	0	3		pdftotext fails on the original
+stress/batch5/batch5/REDHAT/REDHAT-1628050-0.pdf	963	949	14	0	0	
+stress/batch5/batch5/REDHAT/REDHAT-1635947-0.pdf	12	24	0	12		
+stress/batch5/batch5/REDHAT/REDHAT-480868-1.pdf	56	55	1	0	1	
+stress/batch5/batch5/REDHAT/REDHAT-574832-1.pdf	9001	8992	9	0	0	
+stress/batch5/batch5/REDHAT/REDHAT-591557-0.pdf	2989	2950	39	0	0	
+stress/batch5/batch5/REDHAT/REDHAT-624300-0.pdf	392773	392768	8	3	0	
+stress/batch5/batch5/REDHAT/REDHAT-653428-0.pdf	392773	392768	8	3	0	
+stress/batch5/batch5/REDHAT/REDHAT-668117-0.pdf	4164	4152	12	0	0	
+stress/batch5/batch5/REDHAT/REDHAT-866485-0.pdf	2989	2950	39	0	0	
+stress/batch5/batch5/libvips/libvips-LINK-681-0.pdf	0	56	0	56		pdftotext fails on the original
+stress/batch5/batch5/ocrmypdf/ocrmypdf-320-0.pdf	3599	3780	0	181		
+stress/batch5/batch5/openpdf/openpdf-296-3.pdf	244	255	0	11		
+stress/batch5/batch5/pdfcpu/pdfcpu-239-2.pdf	0	190829	0	190829		pdftotext fails on the original
+stress/batch5/batch5/pdfcpu/pdfcpu-90-0.pdf	2863	2858	5	0	0	
+stress/batch5/batch5/pdfcpu/pdfcpu-LINK-170-0.pdf	2671	2636	35	0	0	
+stress/batch5/batch5/pikepdf/pikepdf-98-0.pdf	1189	1187	2	0	2	
+stress/batch5/batch5/poppler/poppler-100535-0.pdf	312	296	16	0	0	
+stress/batch5/batch5/poppler/poppler-100535-2.pdf	101	101	1	1	1	
+stress/batch5/batch5/poppler/poppler-101505-0.pdf	5	9	5	9	5	
+stress/batch5/batch5/poppler/poppler-101523-0.pdf	0	17	0	17		
+stress/batch5/batch5/poppler/poppler-104798-0.gz-0.pdf	0	3130	0	3130		
+stress/batch5/batch5/poppler/poppler-106844-0.pdf	6947	6938	9	0	0	
+stress/batch5/batch5/poppler/poppler-10898-0.pdf	7636	7634	2	0	2	
+stress/batch5/batch5/poppler/poppler-14433-0.pdf	31	21	10	0	0	
+stress/batch5/batch5/poppler/poppler-16215-0.pdf	3879	3880	0	1		
+stress/batch5/batch5/poppler/poppler-17444-0.pdf	336	348	0	12		
+stress/batch5/batch5/poppler/poppler-17470-0.pdf	10026	10038	0	12		
+stress/batch5/batch5/poppler/poppler-17913-0.pdf	0	6	0	6		
+stress/batch5/batch5/poppler/poppler-19915-0.pdf	6904	6887	17	0	0	
+stress/batch5/batch5/poppler/poppler-21071-0.pdf	17969	17963	6	0	0	
+stress/batch5/batch5/poppler/poppler-21634-2.pdf	3905	3884	21	0	0	
+stress/batch5/batch5/poppler/poppler-22485-0.pdf	6272	23185	0	16913		
+stress/batch5/batch5/poppler/poppler-22493-1.pdf	6259	6264	0	5		
+stress/batch5/batch5/poppler/poppler-36618-0.pdf	22	0	22	0	0	
+stress/batch5/batch5/poppler/poppler-36660-0.pdf	2037	1964	73	0	0	
+stress/batch5/batch5/poppler/poppler-38761-0.pdf	24618	24580	38	0	0	
+stress/batch5/batch5/poppler/poppler-42823-0.pdf	40730	40640	90	0	0	
+stress/batch5/batch5/poppler/poppler-43306-0.gz-0.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-1.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-10.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-11.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-12.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-13.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-14.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-15.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-16.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-2.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-3.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-4.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-5.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-6.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-7.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-8.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-43306-0.gz-9.pdf	0	4	0	4		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-44488-0.pdf	0	9154	0	9154		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-4925-0.pdf	442	404	38	0	0	
+stress/batch5/batch5/poppler/poppler-57817-0.zip-4.pdf	80	88	0	8		
+stress/batch5/batch5/poppler/poppler-57817-0.zip-5.pdf	80	88	0	8		
+stress/batch5/batch5/poppler/poppler-57817-0.zip-6.pdf	80	88	0	8		
+stress/batch5/batch5/poppler/poppler-63190-1.pdf	1864	1807	57	0	57	
+stress/batch5/batch5/poppler/poppler-66451-0.pdf	1	0	1	0	0	
+stress/batch5/batch5/poppler/poppler-67295-0.pdf	0	13	0	13		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-67296-0.pdf	0	13	0	13		
+stress/batch5/batch5/poppler/poppler-75979-1.pdf	1	0	1	0	1	
+stress/batch5/batch5/poppler/poppler-84988-0.zip-0.pdf	1855	3442	0	1587		
+stress/batch5/batch5/poppler/poppler-84988-0.zip-1.pdf	12444	15318	0	2874		
+stress/batch5/batch5/poppler/poppler-84988-0.zip-2.pdf	1345	2187	0	842		
+stress/batch5/batch5/poppler/poppler-84988-0.zip-3.pdf	0	1753	0	1753		
+stress/batch5/batch5/poppler/poppler-84988-0.zip-4.pdf	51197	52816	0	1619		
+stress/batch5/batch5/poppler/poppler-86783-0.pdf	3600	3528	72	0	0	
+stress/batch5/batch5/poppler/poppler-86783-1.pdf	3600	3528	72	0	0	
+stress/batch5/batch5/poppler/poppler-88988-2.pdf	778	786	0	8		
+stress/batch5/batch5/poppler/poppler-88988-3.pdf	778	786	0	8		
+stress/batch5/batch5/poppler/poppler-88990-0.pdf	778	786	0	8		
+stress/batch5/batch5/poppler/poppler-89422-0.pdf	0	12	0	12		
+stress/batch5/batch5/poppler/poppler-90982-0.pdf	76	66	10	0	10	
+stress/batch5/batch5/poppler/poppler-91004-0.pdf	3151	3137	14	0	0	
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-10.pdf	0	10	0	10		
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-16.pdf	0	11	0	11		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-36.pdf	6	12	0	6		
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-40.pdf	11	10	1	0	1	
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-50.pdf	19	19	5	5	5	
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-52.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-53.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-54.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-56.pdf	0	12	0	12		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-57.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-63.pdf	18	53	0	35		
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-64.pdf	18	57	0	39		
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-65.pdf	0	14	0	14		
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-66.pdf	26	52	0	26		
+stress/batch5/batch5/poppler/poppler-91414-0.zip-2.gz-67.pdf	26	50	0	24		
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-10.pdf	0	10	0	10		
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-16.pdf	0	11	0	11		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-36.pdf	6	12	0	6		
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-40.pdf	11	10	1	0	1	
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-50.pdf	19	19	5	5	5	
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-52.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-53.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-54.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-56.pdf	0	12	0	12		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-57.pdf	0	6	0	6		pdftotext fails on the original
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-63.pdf	18	53	0	35		
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-64.pdf	18	57	0	39		
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-65.pdf	0	14	0	14		
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-66.pdf	26	52	0	26		
+stress/batch5/batch5/poppler/poppler-91414-1.zip-2.gz-67.pdf	26	50	0	24		
+stress/batch5/batch5/poppler/poppler-93569-0.pdf	3436	3398	38	0	0	
+stress/batch5/batch5/poppler/poppler-93569-2.pdf	3436	3398	38	0	0	
+stress/batch5/batch5/poppler/poppler-95391-0.pdf	542	535	9	2	0	
+stress/batch5/batch5/qpdf/qpdf-391-0.pdf	0	3108	0	3108		pdftotext fails on the original
+stress/batch5/batch5/sumatrapdf/sumatrapdf-1123-0.pdf	1437	1435	2	0	2	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-1367-0.pdf	508504	507923	581	0	581	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-LINK-399-0.pdf	80178	79859	319	0	0	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-LINK-416-0.pdf	508504	507923	581	0	581	
+stress/batch5/batch5/sumatrapdf/sumatrapdf-LINK-836-0.pdf	1747	1760	0	13		
+stress/batch5/batch5/tabula-java/tabula-java-LINK-6-0.pdf	5420	5390	30	0	0	
+stress/batch6/batch6/evince/evince-1067-0.pdf	26755	26103	652	0	0	
+stress/batch6/batch6/evince/evince-1314-0.pdf	2617	2603	14	0	0	
+stress/batch6/batch6/evince/evince-1446-0.pdf	1249	1231	18	0	0	
+stress/batch6/batch6/evince/evince-657-0.pdf	6947	6938	9	0	0	
+stress/batch6/batch6/evince/evince-767-0.pdf	26	35	0	9		
+stress/batch6/batch6/evince/evince-LINK-1084-0.pdf	45804	45794	10	0	0	
+stress/batch6/batch6/evince/evince-LINK-1503-0.pdf	29710	29691	19	0	0	
+stress/batch6/batch6/evince/evince-LINK-171-0.pdf	484362	484353	9	0	0	
+stress/batch6/batch6/evince/evince-LINK-24-0.pdf	31	21	10	0	0	
+stress/batch6/batch6/evince/evince-LINK-451-0.pdf	6532	6513	19	0	0	
+stress/batch6/batch6/evince/evince-LINK-46-2.pdf	1759	1714	45	0	0	
+stress/batch6/batch6/evince/evince-LINK-885-0.pdf	24472	24194	278	0	0	
+stress/batch6/batch6/evince/evince-LINK-885-1.pdf	15319	15123	196	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-159-0.pdf	312	296	16	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-225-0.pdf	76	66	10	0	10	
+stress/batch6/batch6/poppler-gitlab/poppler-245-0.pdf	40730	40640	90	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-420-0.pdf	6947	6938	9	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-437-0.pdf	3436	3398	38	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-504-0.tgz-0.pdf	0	3130	0	3130		
+stress/batch6/batch6/poppler-gitlab/poppler-564-0.pdf	0	9154	0	9154		pdftotext fails on the original
+stress/batch6/batch6/poppler-gitlab/poppler-706-0.zip-2.pdf	0	638	0	638		pdftotext fails on the original
+stress/batch6/batch6/poppler-gitlab/poppler-725-0.pdf	1169	1150	19	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-859-0.zip-0.pdf	0	421	0	421		pdftotext fails on the original
+stress/batch6/batch6/poppler-gitlab/poppler-902-0.pdf	177	189	1	13	1	
+stress/batch6/batch6/poppler-gitlab/poppler-LINK-199-0.pdf	19090	19071	19	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-LINK-199-1.pdf	13321	13302	19	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-LINK-539-0.pdf	6617	6599	18	0	0	
+stress/batch6/batch6/poppler-gitlab/poppler-LINK-770-1.pdf	0	594914	0	594914		
+stress/batch6/batch6/poppler-gitlab/poppler-LINK-82-0.pdf	948	714	241	7	0	
+verapdf/Isartor test files/PDFA-1b/6.5 Annotations/6.5.3 Annotation dictionaries/isartor-6-5-3-t04-fail-b.pdf	14	19	0	5		
+verapdf/Isartor test files/PDFA-1b/6.5 Annotations/6.5.3 Annotation dictionaries/isartor-6-5-3-t04-fail-c.pdf	14	19	0	5		
+verapdf/PDF_A-2b/6.3 Annotations/6.3.3 Annotation appearances/veraPDF test suite 6-3-3-t01-fail-m.pdf	0	5	0	5		
+verapdf/PDF_A-4/6.3 Annotations/6.3.3 Annotation appearances/veraPDF test suite 6-3-3-t01-fail-m.pdf	0	5	0	5		

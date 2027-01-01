@@ -1,139 +1,155 @@
 ## perf stat -e cycles:u,instructions:u,ex_ret_ops:u,de_src_op_disp.all:u speed -n 3 -j 8 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.4643 s, 2415 MB/s in, 3621 documents/s, 101551 pages/s
-per round: user 3.6744 s, kernel 0.0503 s, 388503 allocations, 762.7 MB allocated, 1 collections in all
+0.4670 s, 2401 MB/s in, 3599 documents/s, 100957 pages/s
+per round: user 3.6952 s, kernel 0.0406 s, 521206 allocations, 444.6 MB allocated, 1 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 govdocs':
 
-    71,891,500,325      cycles:u
-   176,261,404,166      instructions:u
-   181,272,993,836      ex_ret_ops:u
-   228,497,683,289      de_src_op_disp.all:u
+    72,227,577,808      cycles:u
+   186,603,274,439      instructions:u
+   191,785,424,638      ex_ret_ops:u
+   240,078,302,518      de_src_op_disp.all:u
 
-       2.014913342 seconds time elapsed
+       2.021556048 seconds time elapsed
 
-      14.704662000 seconds user
-       0.459404000 seconds sys
+      14.820021000 seconds user
+       0.343293000 seconds sys
+
+
 
 ## perf stat -e cycles:u,de_no_dispatch_per_slot.no_ops_from_frontend:u,de_no_dispatch_per_slot.backend_stalls:u,ex_no_retire.load_not_complete:u,ex_no_retire.not_complete:u speed -n 3 -j 8 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.4633 s, 2420 MB/s in, 3628 documents/s, 101764 pages/s
-per round: user 3.6761 s, kernel 0.0597 s, 388908 allocations, 777.5 MB allocated, 1 collections in all
+0.4793 s, 2339 MB/s in, 3507 documents/s, 98369 pages/s
+per round: user 3.7025 s, kernel 0.0481 s, 521324 allocations, 443.3 MB allocated, 1 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 govdocs':
 
-    71,757,443,616      cycles:u
-    51,613,154,718      de_no_dispatch_per_slot.no_ops_from_frontend:u
-   150,627,500,206      de_no_dispatch_per_slot.backend_stalls:u
-    17,876,289,872      ex_no_retire.load_not_complete:u
-    30,476,534,293      ex_no_retire.not_complete:u
+    72,284,180,292      cycles:u
+    54,706,594,592      de_no_dispatch_per_slot.no_ops_from_frontend:u
+   138,716,882,311      de_no_dispatch_per_slot.backend_stalls:u
+    17,189,661,204      ex_no_retire.load_not_complete:u
+    29,758,925,703      ex_no_retire.not_complete:u
 
-       2.018148681 seconds time elapsed
+       2.070077183 seconds time elapsed
 
-      14.725480000 seconds user
-       0.475568000 seconds sys
+      14.856691000 seconds user
+       0.358305000 seconds sys
+
+
 
 ## perf stat -e cycles:u,ex_ret_brn:u,ex_ret_brn_misp:u,ls_any_fills_from_sys.dram_io_all:u,ls_any_fills_from_sys.local_ccx:u,ls_any_fills_from_sys.local_l2:u speed -n 3 -j 8 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.4679 s, 2396 MB/s in, 3592 documents/s, 100764 pages/s
-per round: user 3.6875 s, kernel 0.0604 s, 388503 allocations, 782.3 MB allocated, 1 collections in all
+0.4741 s, 2365 MB/s in, 3546 documents/s, 99453 pages/s
+per round: user 3.7252 s, kernel 0.0476 s, 521754 allocations, 442.1 MB allocated, 1 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 govdocs':
 
-    71,954,079,098      cycles:u                                                                (83.35%)
-    20,295,932,666      ex_ret_brn:u                                                            (83.29%)
-       568,358,673      ex_ret_brn_misp:u                                                       (83.34%)
-        79,969,894      ls_any_fills_from_sys.dram_io_all:u                                        (83.37%)
-       133,573,589      ls_any_fills_from_sys.local_ccx:u                                        (83.33%)
-     3,449,805,830      ls_any_fills_from_sys.local_l2:u                                        (83.32%)
+    72,539,585,659      cycles:u                                                                (83.32%)
+    21,968,385,073      ex_ret_brn:u                                                            (83.32%)
+       578,983,274      ex_ret_brn_misp:u                                                       (83.32%)
+        52,084,550      ls_any_fills_from_sys.dram_io_all:u                                        (83.33%)
+       118,757,916      ls_any_fills_from_sys.local_ccx:u                                        (83.33%)
+     3,577,354,155      ls_any_fills_from_sys.local_l2:u                                        (83.38%)
 
-       2.039771939 seconds time elapsed
+       2.050774062 seconds time elapsed
 
-      14.766089000 seconds user
-       0.496411000 seconds sys
+      14.908506000 seconds user
+       0.370564000 seconds sys
+
+
 
 ## perf stat -e cycles:u,ls_l1_d_tlb_miss.all:u,ls_l1_d_tlb_miss.all_l2_miss:u speed -n 3 -j 8 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.4647 s, 2412 MB/s in, 3617 documents/s, 101456 pages/s
-per round: user 3.6884 s, kernel 0.0644 s, 388473 allocations, 771.9 MB allocated, 1 collections in all
+0.4698 s, 2386 MB/s in, 3578 documents/s, 100358 pages/s
+per round: user 3.7147 s, kernel 0.0389 s, 520894 allocations, 450.7 MB allocated, 1 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 govdocs':
 
-    71,896,204,629      cycles:u
-       963,212,152      ls_l1_d_tlb_miss.all:u
-         3,721,011      ls_l1_d_tlb_miss.all_l2_miss:u
+    72,278,103,980      cycles:u
+       534,985,816      ls_l1_d_tlb_miss.all:u
+         3,183,706      ls_l1_d_tlb_miss.all_l2_miss:u
 
-       2.033313153 seconds time elapsed
+       2.030947255 seconds time elapsed
 
-      14.754208000 seconds user
-       0.509442000 seconds sys
+      14.919777000 seconds user
+       0.300130000 seconds sys
+
+
 
 ## perf stat -e cycles:u,instructions:u,ex_ret_ops:u,de_src_op_disp.all:u speed -n 3 -j 8 -workers 8 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-4.1200 s, 2957 MB/s in, 1932 documents/s, 27508 pages/s
-per round: user 32.4669 s, kernel 0.7063 s, 7063388 allocations, 7097.2 MB allocated, 1 collections in all
+4.0144 s, 3034 MB/s in, 1983 documents/s, 28232 pages/s
+per round: user 31.6109 s, kernel 0.2997 s, 5318232 allocations, 3371.3 MB allocated, 0 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 ccmain':
 
-   632,729,584,276      cycles:u
- 1,588,145,174,803      instructions:u
- 1,600,042,870,754      ex_ret_ops:u
- 1,953,094,990,839      de_src_op_disp.all:u
+   615,176,065,785      cycles:u
+ 1,617,870,549,611      instructions:u
+ 1,629,934,531,561      ex_ret_ops:u
+ 1,987,348,842,191      de_src_op_disp.all:u
 
-      18.791908912 seconds time elapsed
+      17.484331760 seconds time elapsed
 
-     129.913441000 seconds user
-       4.900121000 seconds sys
+     126.516220000 seconds user
+       2.706168000 seconds sys
+
+
 
 ## perf stat -e cycles:u,de_no_dispatch_per_slot.no_ops_from_frontend:u,de_no_dispatch_per_slot.backend_stalls:u,ex_no_retire.load_not_complete:u,ex_no_retire.not_complete:u speed -n 3 -j 8 -workers 8 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-4.1218 s, 2955 MB/s in, 1931 documents/s, 27496 pages/s
-per round: user 32.4160 s, kernel 0.6748 s, 7063156 allocations, 7018.8 MB allocated, 1 collections in all
+4.0254 s, 3026 MB/s in, 1978 documents/s, 28155 pages/s
+per round: user 31.6944 s, kernel 0.2923 s, 5317267 allocations, 3383.8 MB allocated, 0 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 ccmain':
 
-   632,164,834,276      cycles:u
-   385,025,124,777      de_no_dispatch_per_slot.no_ops_from_frontend:u
- 1,457,672,517,961      de_no_dispatch_per_slot.backend_stalls:u
-   156,830,121,016      ex_no_retire.load_not_complete:u
-   280,410,891,935      ex_no_retire.not_complete:u
+   616,596,948,578      cycles:u
+   389,883,762,926      de_no_dispatch_per_slot.no_ops_from_frontend:u
+ 1,321,101,372,117      de_no_dispatch_per_slot.backend_stalls:u
+   142,675,355,628      ex_no_retire.load_not_complete:u
+   265,077,561,383      ex_no_retire.not_complete:u
 
-      18.646090463 seconds time elapsed
+      17.477944436 seconds time elapsed
 
-     129.837620000 seconds user
-       4.686282000 seconds sys
+     126.828706000 seconds user
+       2.601403000 seconds sys
+
+
 
 ## perf stat -e cycles:u,ex_ret_brn:u,ex_ret_brn_misp:u,ls_any_fills_from_sys.dram_io_all:u,ls_any_fills_from_sys.local_ccx:u,ls_any_fills_from_sys.local_l2:u speed -n 3 -j 8 -workers 8 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-4.1534 s, 2933 MB/s in, 1917 documents/s, 27287 pages/s
-per round: user 32.4115 s, kernel 0.7107 s, 7062876 allocations, 7037.9 MB allocated, 1 collections in all
+4.0379 s, 3017 MB/s in, 1972 documents/s, 28067 pages/s
+per round: user 31.6418 s, kernel 0.2814 s, 5317117 allocations, 3435.1 MB allocated, 0 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 ccmain':
 
-   632,327,243,901      cycles:u                                                                (83.34%)
-   166,762,295,728      ex_ret_brn:u                                                            (83.32%)
-     4,552,749,442      ex_ret_brn_misp:u                                                       (83.33%)
-     1,010,784,625      ls_any_fills_from_sys.dram_io_all:u                                        (83.34%)
-     2,420,535,460      ls_any_fills_from_sys.local_ccx:u                                        (83.34%)
-    34,502,529,728      ls_any_fills_from_sys.local_l2:u                                        (83.33%)
+   615,814,120,791      cycles:u                                                                (83.32%)
+   173,079,437,962      ex_ret_brn:u                                                            (83.34%)
+     4,603,966,877      ex_ret_brn_misp:u                                                       (83.33%)
+       661,440,691      ls_any_fills_from_sys.dram_io_all:u                                        (83.34%)
+     1,898,226,142      ls_any_fills_from_sys.local_ccx:u                                        (83.34%)
+    35,758,499,482      ls_any_fills_from_sys.local_l2:u                                        (83.33%)
 
-      18.802899400 seconds time elapsed
+      17.550001728 seconds time elapsed
 
-     129.784338000 seconds user
-       4.870672000 seconds sys
+     126.683449000 seconds user
+       2.566491000 seconds sys
+
+
 
 ## perf stat -e cycles:u,ls_l1_d_tlb_miss.all:u,ls_l1_d_tlb_miss.all_l2_miss:u speed -n 3 -j 8 -workers 8 ccmain
 7961 documents, 113333 pages, 12181.4 MB in, 12182.7 MB out
-4.2232 s, 2884 MB/s in, 1885 documents/s, 26836 pages/s
-per round: user 32.4753 s, kernel 0.5905 s, 7066019 allocations, 7355.8 MB allocated, 1 collections in all
+4.0095 s, 3038 MB/s in, 1986 documents/s, 28266 pages/s
+per round: user 31.6303 s, kernel 0.2953 s, 5316606 allocations, 3440.2 MB allocated, 0 collections in all
 
  Performance counter stats for 'speed -n 3 -j 8 -workers 8 ccmain':
 
-   634,120,538,852      cycles:u
-     3,304,958,758      ls_l1_d_tlb_miss.all:u
-        43,398,489      ls_l1_d_tlb_miss.all_l2_miss:u
+   615,933,582,098      cycles:u
+     2,686,151,767      ls_l1_d_tlb_miss.all:u
+        31,269,128      ls_l1_d_tlb_miss.all_l2_miss:u
 
-      18.650413582 seconds time elapsed
+      17.481655049 seconds time elapsed
 
-     130.010930000 seconds user
-       4.334123000 seconds sys
+     126.709012000 seconds user
+       2.601973000 seconds sys
+
+

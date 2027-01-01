@@ -49,7 +49,6 @@ pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/encryption/PasswordSample-40b
 pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/pdfparser/PDFBOX-6041-example.pdf	document has no pages	
 pdfbox/pdfbox/src/test/resources/org/apache/pdfbox/pdmodel/interactive/digitalsignature/sign_me_protected.pdf	password required	
 pdfjs/test/pdfs/bug1020226.pdf	document has no pages	
-pdfjs/test/pdfs/poppler-85140-0.pdf	document has no pages	
 pdfjs/test/pdfs/pr6531_1.pdf	password required	
 pdfjs/test/pdfs/print_protection.pdf	password required	
 pdfjs/test/pdfs/REDHAT-1531897-0.pdf	document has no pages	
@@ -124,6 +123,7 @@ stress/batch1/batch1/PDFBOX/PDFBOX-4155-0.pdf	password required
 stress/batch1/batch1/PDFBOX/PDFBOX-423-0.pdf	password required	
 stress/batch1/batch1/PDFBOX/PDFBOX-4339-0.pdf	document has no pages	MuPDF
 stress/batch1/batch1/PDFBOX/PDFBOX-4348-0.pdf	unsupported encryption	
+stress/batch1/batch1/PDFBOX/PDFBOX-4351-0.pdf	document has no pages	
 stress/batch1/batch1/PDFBOX/PDFBOX-4354-1.pdf	document has no pages	
 stress/batch1/batch1/PDFBOX/PDFBOX-4360-0.pdf	document has no pages	
 stress/batch1/batch1/PDFBOX/PDFBOX-4421-0.pdf	unsupported encryption	
@@ -133,7 +133,6 @@ stress/batch1/batch1/PDFBOX/PDFBOX-4421-3.pdf	unsupported encryption
 stress/batch1/batch1/PDFBOX/PDFBOX-4436-4.pdf	password required	
 stress/batch1/batch1/PDFBOX/PDFBOX-4436-5.pdf	password required	
 stress/batch1/batch1/PDFBOX/PDFBOX-4452-0.pdf	document has no pages	MuPDF
-stress/batch1/batch1/PDFBOX/PDFBOX-4452-1.pdf	document has no pages	
 stress/batch1/batch1/PDFBOX/PDFBOX-537-0.pdf	document has no pages	
 stress/batch1/batch1/PDFBOX/PDFBOX-606-0.pdf	not a PDF file	
 stress/batch1/batch1/PDFBOX/PDFBOX-697-1.pdf	password required	
@@ -173,7 +172,7 @@ stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-49.pdf	document has no
 stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-67.pdf	password required	MuPDF, Poppler
 stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-69.pdf	password required	
 stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-77.pdf	unsupported encryption	
-stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-83.pdf	password required	
+stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-83.pdf	unsupported encryption	
 stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-89.pdf	password required	
 stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695040-0.zip-97.pdf	password required	
 stress/batch2/batch2/GHOSTSCRIPT/GHOSTSCRIPT-695101-1.pdf	password required	
@@ -280,7 +279,6 @@ stress/batch3/batch3/MOZILLA/MOZILLA-619987-2.pdf	not a PDF file
 stress/batch3/batch3/MOZILLA/MOZILLA-619987-3.pdf	document has no pages	
 stress/batch3/batch3/MOZILLA/MOZILLA-708887-0.pdf	not a PDF file	
 stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-101270-1.pdf	password required	
-stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-104815-1.zip-1.pdf	document has no pages	Poppler, Ghostscript
 stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-114840-0.pdf	password required	
 stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-127236-1.pdf	password required	
 stress/batch4/batch4/LIBRE_OFFICE/LIBRE_OFFICE-132006-0.pdf	password required	
@@ -365,13 +363,11 @@ stress/batch5/batch5/poppler/poppler-105969-0.pdf	document has no pages	Poppler
 stress/batch5/batch5/poppler/poppler-105970-0.pdf	not a PDF file	
 stress/batch5/batch5/poppler/poppler-105972-0.pdf	document has no pages	Poppler
 stress/batch5/batch5/poppler/poppler-106059-0.pdf	document has no pages	Poppler
-stress/batch5/batch5/poppler/poppler-106060-0.pdf	document has no pages	Poppler
 stress/batch5/batch5/poppler/poppler-106061-0.pdf	document has no pages	Poppler
 stress/batch5/batch5/poppler/poppler-106072-0.pdf	document has no pages	Poppler
 stress/batch5/batch5/poppler/poppler-106112-0.pdf	document has no pages	
 stress/batch5/batch5/poppler/poppler-21270-0.pdf	password required	
 stress/batch5/batch5/poppler/poppler-76439-0.pdf	document has no pages	
-stress/batch5/batch5/poppler/poppler-85140-0.pdf	document has no pages	
 stress/batch5/batch5/poppler/poppler-92017-0.pdf	password required	
 stress/batch5/batch5/poppler/poppler-95331-0.pdf	not a PDF file	
 stress/batch5/batch5/poppler/poppler-96027-0.pdf	document has no pages	

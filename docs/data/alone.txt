@@ -1,23 +1,23 @@
 ## speed -n 3 -j 1 -workers 1 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-3.4026 s, 329 MB/s in, 494 documents/s, 13857 pages/s
-per round: user 3.3867 s, kernel 0.0418 s, 348246 allocations, 378.7 MB allocated, 0 collections in all
-best times of the documents: 3.3941 s in all
+3.5654 s, 314 MB/s in, 471 documents/s, 13224 pages/s
+per round: user 3.5467 s, kernel 0.0273 s, 480720 allocations, 177.1 MB allocated, 0 collections in all
+best times of the documents: 3.5482 s in all
 
 ## speed -n 3 -j 1 -workers 1 0000
 996 documents, 16248 pages, 1377.6 MB in, 1430.5 MB out
-3.3443 s, 412 MB/s in, 298 documents/s, 4858 pages/s
-per round: user 3.3479 s, kernel 0.0488 s, 506203 allocations, 1211.1 MB allocated, 2 collections in all
-best times of the documents: 3.3373 s in all
+3.3985 s, 405 MB/s in, 293 documents/s, 4781 pages/s
+per round: user 3.3861 s, kernel 0.0321 s, 819255 allocations, 600.5 MB allocated, 1 collections in all
+best times of the documents: 3.3938 s in all
 
 ## speed -n 3 -j 1 -workers 8 govdocs
 1681 documents, 47150 pages, 1121.1 MB in, 1130.8 MB out
-0.8505 s, 1318 MB/s in, 1976 documents/s, 55438 pages/s
-per round: user 4.1941 s, kernel 0.0739 s, 392213 allocations, 567.8 MB allocated, 1 collections in all
-best times of the documents: 0.8209 s in all
+0.8706 s, 1288 MB/s in, 1931 documents/s, 54158 pages/s
+per round: user 4.2763 s, kernel 0.0466 s, 527056 allocations, 255.3 MB allocated, 0 collections in all
+best times of the documents: 0.8439 s in all
 
 ## speed -n 3 -j 1 -workers 8 0000
 996 documents, 16248 pages, 1377.6 MB in, 1430.5 MB out
-0.6887 s, 2000 MB/s in, 1446 documents/s, 23591 pages/s
-per round: user 3.8971 s, kernel 0.1016 s, 541520 allocations, 1147.7 MB allocated, 1 collections in all
-best times of the documents: 0.6764 s in all
+0.6931 s, 1987 MB/s in, 1437 documents/s, 23441 pages/s
+per round: user 3.8841 s, kernel 0.0555 s, 860981 allocations, 662.3 MB allocated, 1 collections in all
+best times of the documents: 0.6774 s in all

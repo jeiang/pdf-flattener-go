@@ -1,21 +1,21 @@
 ## taskset -c 1 speed -n 100 -j 1 -workers 1 -list govdocs-unconverted.txt
 657 documents, 6045 pages, 48.0 MB in, 40.7 MB out
-0.0217 s, 2212 MB/s in, 30247 documents/s, 278297 pages/s
-per round: user 0.0222 s, kernel 0.0001 s, 26333 allocations, 8.1 MB allocated, 16 collections in all
-best times of the documents: 0.0210 s in all
+0.0209 s, 2302 MB/s in, 31487 documents/s, 289707 pages/s
+per round: user 0.0215 s, kernel 0.0000 s, 26707 allocations, 7.4 MB allocated, 15 collections in all
+best times of the documents: 0.0202 s in all
 
 ## speed -n 100 -j 8 -workers 1 -list govdocs-unconverted.txt
 657 documents, 6045 pages, 48.0 MB in, 40.7 MB out
-0.0030 s, 16160 MB/s in, 221008 documents/s, 2033478 pages/s
-per round: user 0.0229 s, kernel 0.0002 s, 26390 allocations, 11.3 MB allocated, 22 collections in all
+0.0028 s, 17172 MB/s in, 234843 documents/s, 2160767 pages/s
+per round: user 0.0222 s, kernel 0.0002 s, 26774 allocations, 11.8 MB allocated, 23 collections in all
 
 ## taskset -c 1 speed -n 100 -j 1 -workers 1 -list govdocs-small.txt
 869 documents, 7906 pages, 63.9 MB in, 54.9 MB out
-0.0757 s, 845 MB/s in, 11484 documents/s, 104478 pages/s
-per round: user 0.0762 s, kernel 0.0003 s, 41463 allocations, 21.4 MB allocated, 28 collections in all
-best times of the documents: 0.0739 s in all
+0.0743 s, 860 MB/s in, 11692 documents/s, 106374 pages/s
+per round: user 0.0756 s, kernel 0.0001 s, 47100 allocations, 12.6 MB allocated, 17 collections in all
+best times of the documents: 0.0727 s in all
 
 ## speed -n 100 -j 8 -workers 1 -list govdocs-small.txt
 869 documents, 7906 pages, 63.9 MB in, 54.9 MB out
-0.0112 s, 5721 MB/s in, 77755 documents/s, 707398 pages/s
-per round: user 0.0804 s, kernel 0.0005 s, 41726 allocations, 32.1 MB allocated, 31 collections in all
+0.0111 s, 5762 MB/s in, 78319 documents/s, 712533 pages/s
+per round: user 0.0792 s, kernel 0.0003 s, 47383 allocations, 23.3 MB allocated, 25 collections in all
