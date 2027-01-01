@@ -951,7 +951,7 @@ func TestFile(t *testing.T) {
 		if got, err := os.ReadFile(name); err != nil || !bytes.Equal(got, want) {
 			t.Errorf("got %d bytes, want %d: %v", len(got), len(want), err)
 		}
-		if st, err := os.Stat(name); err != nil || st.Mode() != 0o600 {
+		if st, err := os.Stat(name); err != nil || st.Mode() != 0o600 && runtime.GOOS != "windows" {
 			t.Errorf("mode %v: %v", st.Mode(), err)
 		}
 		if all, err := os.ReadDir(filepath.Dir(name)); err != nil || len(all) != 1 {
