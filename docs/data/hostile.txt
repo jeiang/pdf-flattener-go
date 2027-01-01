@@ -165,3 +165,39 @@ MB	seconds	CPU seconds		document
 492	4.75	5.43	flattened	chains2/FRA-image.pdf
 380	5.14	5.38	flattened	chains2/LFA-image.pdf
 378	5.14	5.39	flattened	chains2/FFA-image.pdf
+
+## made by hand, with -max-stream 64, 10 of 82 with the most memory
+510	1.66	4.71	refused	huge/properties.pdf
+483	0.33	0.40	refused	huge/refs-many.pdf
+454	0.22	0.27	refused	bombs/kids.pdf
+404	0.90	0.94	flattened	huge/layers-off.pdf
+350	0.28	0.45	refused	slow1g/dictionaries.pdf
+305	0.59	0.83	refused	slow1g/lzw.pdf
+268	0.18	0.26	flattened	huge/items-chosen.pdf
+265	0.09	0.39	refused	bombs/layers.pdf
+260	0.60	0.83	refused	slow256m/dictionaries.pdf
+201	1.01	1.32	refused	slow256m/lzw.pdf
+
+## 24 streams with a chain of filters each, with -max-stream 64, 10 of 254 with the most memory
+636	1.78	1.82	refused	chains2/HRA-image.pdf
+614	1.21	1.01	refused	chains2/RA-image.pdf
+612	0.94	1.02	refused	chains2/RRA-image.pdf
+609	0.98	1.14	refused	chains2/ARA-image.pdf
+446	0.57	0.57	refused	chains2/LAA-image.pdf
+358	0.62	0.51	flattened	chains2/LAH-image.pdf
+344	1.28	1.22	refused	chains2/FAH-read.pdf
+344	0.48	0.58	refused	chains2/RRA-read.pdf
+342	2.92	2.99	flattened	chains2/LAH-read.pdf
+332	0.36	0.27	refused	chains2/HFA-image.pdf
+
+## made by hand, with GOGC=100 and GOMEMLIMIT=off, 10 of 82 with the most memory
+1627	2.27	2.91	refused	slow1g/dictionaries.pdf
+1323	4.23	5.38	refused	slow1g/lzw.pdf
+1248	18.03	18.87	refused	slow256m/lzw.pdf
+1112	0.38	0.38	refused	bombs/kids.pdf
+1111	0.71	0.74	flattened	huge/refs-many.pdf
+1011	0.73	1.03	refused	slow256m/dictionaries.pdf
+896	0.46	0.45	refused	huge/garbage.pdf
+876	0.71	0.72	refused	huge/intents.pdf
+850	0.57	0.55	flattened	huge/entries.pdf
+850	0.52	0.53	flattened	huge/names.pdf

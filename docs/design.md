@@ -332,7 +332,7 @@ is possible.
   much for one of up to 16 MiB. The garbage collector adds what is no longer in use. The worst files
   that were made to find out take 0.8 GB with the command, 0.6 GB if `-max-stream` is 64, and 1.6 GB
   in a program that does not set a memory limit
-  ([testing.md](testing.md#6-documents-made-to-do-harm)).
+  ([testing.md](testing.md#6-documents-made-to-do-harm), `docs/data/hostile.txt`).
 - **Time** ends with the second limit, but that can be far away: a file of 54 KB takes 58 s with the
   default `MaxStream`. A running call cannot be cancelled. Whoever flattens the files of strangers
   should lower `MaxStream` and `Workers`, set a memory limit, and do it in a process that can be

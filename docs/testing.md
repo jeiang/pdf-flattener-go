@@ -126,21 +126,25 @@ compared with a second implementation where there is one: with Go's library for 
 decoder that follows the standard step by step for arithmetic code, with the way that makes pixels
 for fax images.
 
-Million runs with the last version of each package. None failed:
+Million runs with the last version of each package, but for the two cells with a star. None found a
+mistake:
 
 |                             | with assembly, on the machine of the benchmarks | in Go, on an Apple M3 |
 | --------------------------- | ----------------------------------------------- | --------------------- |
-| whole documents             | running                                         | running               |
-| DEFLATE decoder             | 49.8                                            | 40.5                  |
-| DEFLATE encoders            | 31.6                                            | 11.5                  |
-| CCITT                       | 49.5                                            | running               |
+| whole documents             | 1.7                                             | 51.4\*                |
+| DEFLATE decoder             | 9.0                                             | 57.4                  |
+| DEFLATE encoders            | 2.1                                             | 15.6                  |
+| CCITT                       | 5.3                                             | 59.2                  |
 | arithmetic decoder          | 70.7                                            | 37.3                  |
-| JBIG2                       | 6.7                                             | 6.2                   |
-| JPEG 2000                   | 14.0                                            | 24.9                  |
-| Brotli, which is only in Go | 59.3                                            | 28.1                  |
+| JBIG2                       | 2.1                                             | 32.4                  |
+| JPEG 2000                   | 0.4                                             | 25.5                  |
+| Brotli, which is only in Go | 4.0                                             | 28.1\*                |
 
-Versions before that had about 1.9 billion more. Four files for JPEG 2000 that made them fail or run
-for minutes are part of `go test` now.
+The first column is a last round of three to four minutes for each with `572501c`. Only the
+arithmetic decoder was not part of it, as it has not changed since its run. The stars: whole
+documents were fuzzed there with `9506f9c`, three commits before the last, and Brotli before two
+changes to how it keeps its buffers. Versions before that had more than 1.6 billion runs. Four files
+for JPEG 2000 that made them fail or run for minutes are part of `go test` now.
 
 What no other test had found:
 
@@ -171,6 +175,14 @@ What no other test had found:
 The fuzzer seemed to hang at times: by default it spends a minute on making each interesting input
 smaller. `-fuzzminimizetime 1x` avoids that. With `1s` its processes are stopped and started again
 all the time, and half as many new inputs are found.
+
+It also ends a call after 60 s and then reports that its process "hung or terminated unexpectedly".
+In the last round JBIG2 failed that way, beside 35 other busy processes. The input is a known one
+that reaches the limit for work. That is 0.35 s for one decoding, but the target makes twelve, and
+the counters of the fuzzer make each four times as slow. Go hides what the process prints. With that
+written to a file and a quarter of a processor for each worker, two of two runs ended the same way,
+with `panic: deadlocked!` from Go's `internal/fuzz/worker.go`. The three inputs pass in 4 s, and the
+first one also when it is given 134 s.
 
 ## 3. Conformance and other decoders
 
