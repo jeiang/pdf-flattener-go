@@ -1,5 +1,8 @@
 # Documentation
 
+How to use the library is in its Go documentation: `go doc -all github.com/jeiang/pdf-flattener-go`.
+This directory has the rest.
+
 |                                  |                                                                                                |
 | -------------------------------- | ---------------------------------------------------------------------------------------------- |
 | [design.md](design.md)           | what flattening keeps and drops, how a document passes through, how the cores are used, limits |
