@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+failed=0
 
 emulate() { # GOARCH emulator [option...]
   local arch=$1 package name
@@ -16,10 +17,13 @@ emulate() { # GOARCH emulator [option...]
     name=$(basename "$package")
     [ -e "$work/$arch-$name" ] || GOARCH=$arch go test -vet=off -c -o "$work/$arch-$name" "$package"
     printf '%-24s %-12s ' "$*" "$name"
-    (cd "$package" && "$@" "$work/$arch-$name" -test.run Test 2>"$work/err" | tail -1) || {
-      cat "$work/err"
-      exit 1
-    }
+    if (cd "$package" && "$@" "$work/$arch-$name" -test.run Test >"$work/log" 2>&1); then
+      echo PASS
+    else
+      failed=1
+      echo FAIL
+      cat "$work/log"
+    fi
   done
 }
 
@@ -27,3 +31,4 @@ emulate amd64 qemu-x86_64 -cpu Haswell
 emulate amd64 qemu-x86_64 -cpu Nehalem
 emulate amd64 qemu-x86_64 -cpu max
 emulate s390x qemu-s390x
+exit "$failed"
